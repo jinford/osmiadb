@@ -34,12 +34,23 @@ const (
 	Unknown Outcome = "unknown"
 )
 
-// typeInvoke is the type of the event that starts an operation.
-const typeInvoke = "invoke"
+// typeInvoke is the type of the event that starts an operation, and
+// typeStep the type of the event of a statement that a Transaction sends.
+const (
+	typeInvoke = "invoke"
+	typeStep   = "step"
+)
 
-// Event is one event of the history: the start of an operation, or its end.
-// The history holds the events in the order in which they happened. Each
-// event is one line of JSON in a kept history.
+// How the client ended a Transaction: with CommitTx or with RollbackTx.
+const (
+	FinishCommit   = "commit"
+	FinishRollback = "rollback"
+)
+
+// Event is one event of the history: the start of an operation, a statement
+// that a Transaction sends, or the end of an operation. The history holds
+// the events in the order in which they happened. Each event is one line of
+// JSON in a kept history.
 type Event struct {
 	// Index is the position of the event in the history, from 0.
 	Index int `json:"index"`
@@ -48,19 +59,31 @@ type Event struct {
 	Op int `json:"op"`
 	// Worker is the worker of the load that ran the operation.
 	Worker int `json:"worker"`
-	// Type is "invoke" for the start, and the Outcome for the end.
+	// Type is "invoke" for the start, "step" for a statement of a
+	// Transaction, and the Outcome for the end.
 	Type string `json:"type"`
 	// Entry is the entry that the operation sent to the Journal, and
 	// Request is the request that the operation sent to a server. Only the
-	// start has one of them.
+	// start has one of them. The request of a Transaction has no statements.
 	Entry   *EntryRecord `json:"entry,omitempty"`
 	Request *Request     `json:"request,omitempty"`
+	// Step is the statement that a Transaction sends. The client records it
+	// before it sends it, so the history has each statement that a commit
+	// can hold. Only an event of the type "step" has it.
+	Step *Step `json:"step,omitempty"`
 	// LSN is the LSN that Append gave the entry. It is 0 when Append gave
 	// none.
 	LSN logentry.LSN `json:"lsn,omitzero"`
 	// Response is the answer of the server to a request whose outcome is
-	// OK. Only the end has it.
+	// OK. For a Transaction, it holds the results that the client got,
+	// whatever the outcome. Only the end has it.
 	Response *Response `json:"response,omitempty"`
+	// Finish is how the client ended a Transaction: FinishCommit when it
+	// sent CommitTx, FinishRollback when it sent RollbackTx, and "" when it
+	// sent neither. Cut says that the client cut its connection while the
+	// request ran. Only the end has them.
+	Finish string `json:"finish,omitempty"`
+	Cut    bool   `json:"cut,omitempty"`
 	// Code and Reason are the code and the reason of the error that ended a
 	// request, such as "already_exists" and "UNIQUE_VIOLATION". Reason is
 	// "" when the error has no reason.
@@ -182,10 +205,13 @@ type Op struct {
 	// LSN is the LSN that Append gave the entry, or 0 when it gave none.
 	LSN logentry.LSN
 	// Response is the answer of the server to a request whose outcome is
-	// OK. Code and Reason are the code and the reason of the error that
-	// ended a request.
+	// OK, and for a Transaction, the results that the client got. Code and
+	// Reason are the code and the reason of the error that ended a request.
 	Response     *Response
 	Code, Reason string
+	// Finish and Cut are the Finish and the Cut of the end.
+	Finish string
+	Cut    bool
 	// Error is the error that ended the operation, or why its outcome is
 	// unknown.
 	Error string
@@ -199,9 +225,12 @@ type Op struct {
 const errNoEnd = "the history has no end of the operation"
 
 // Ops returns the operations of the history h, in the order of their starts.
-// An operation that has no end has the outcome Unknown. Ops fails when h is
-// not a history that the harness records: when an event is out of order,
-// when an operation starts twice or ends twice, or when an end has no start.
+// An operation that has no end has the outcome Unknown. The request of a
+// Transaction gets the statements of its events of the type "step", in their
+// order. Ops fails when h is not a history that the harness records: when an
+// event is out of order, when an operation starts twice or ends twice, when
+// an end has no start, or when a statement is not of a Transaction that has
+// started and has not ended.
 func Ops(h []Event) ([]Op, error) {
 	var ops []Op
 	ended := map[int]bool{}
@@ -223,8 +252,27 @@ func Ops(h []Event) ([]Op, error) {
 					return nil, fmt.Errorf("event %d starts operation %d: %w", i, ev.Op, err)
 				}
 				op.Entry = e
+			case ev.Request.Method == MethodTransaction:
+				req := *ev.Request
+				req.Steps = nil
+				op.Request = &req
 			}
 			ops = append(ops, op)
+			continue
+		}
+		if ev.Type == typeStep {
+			switch {
+			case ev.Op < 0 || ev.Op >= len(ops) || ended[ev.Op]:
+				return nil, fmt.Errorf("event %d is a statement of operation %d, which has not started or has ended", i, ev.Op)
+			case ops[ev.Op].Request == nil || ops[ev.Op].Request.Method != MethodTransaction:
+				return nil, fmt.Errorf("event %d is a statement of operation %d, which is not a Transaction", i, ev.Op)
+			case ev.Step == nil:
+				return nil, fmt.Errorf("event %d is a statement of operation %d, and has no statement", i, ev.Op)
+			case ev.Worker != ops[ev.Op].Worker:
+				return nil, fmt.Errorf("event %d is a statement of operation %d of worker %d, and operation %d is of worker %d", i, ev.Op, ev.Worker, ev.Op, ops[ev.Op].Worker)
+			}
+			req := ops[ev.Op].Request
+			req.Steps = append(req.Steps, *ev.Step)
 			continue
 		}
 		switch o := Outcome(ev.Type); o {
@@ -242,8 +290,9 @@ func Ops(h []Event) ([]Op, error) {
 			op := &ops[ev.Op]
 			op.Outcome, op.LSN, op.Error = o, ev.LSN, ev.Error
 			op.Response, op.Code, op.Reason, op.Ended = ev.Response, ev.Code, ev.Reason, i
+			op.Finish, op.Cut = ev.Finish, ev.Cut
 		default:
-			return nil, fmt.Errorf("event %d has the type %q; the types are invoke, ok, fail, and unknown", i, ev.Type)
+			return nil, fmt.Errorf("event %d has the type %q; the types are invoke, step, ok, fail, and unknown", i, ev.Type)
 		}
 	}
 	return ops, nil
@@ -367,14 +416,20 @@ func (r *recorder) request(worker int, req *Request) (int, error) {
 	return op, nil
 }
 
-// answer records the end of the operation op of worker, which sent a
-// request: the response of an operation whose outcome is OK, or the error
-// with its code and its reason.
-func (r *recorder) answer(op, worker int, o Outcome, res *Response, code, reason string, err error) {
-	ev := Event{Op: op, Worker: worker, Type: string(o), Response: res, Code: code, Reason: reason}
-	if err != nil {
-		ev.Error = err.Error()
-	}
+// step records the statement s that the Transaction op of worker sends
+// next. The worker records it before it sends it.
+func (r *recorder) step(op, worker int, s Step) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.add(Event{Op: op, Worker: worker, Type: typeStep, Step: &s})
+	return r.sinkErr
+}
+
+// answer records the end ev of the operation op of worker, which sent a
+// request: its outcome in Type, the response, the error with its code and
+// its reason, and how a Transaction ended.
+func (r *recorder) answer(op, worker int, ev Event) {
+	ev.Op, ev.Worker = op, worker
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.add(ev)

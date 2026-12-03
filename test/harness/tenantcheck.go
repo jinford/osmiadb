@@ -33,7 +33,7 @@ func (c *txChecker) checkTenantWrites(lsn logentry.LSN, i int, ch *entryChanges)
 	}
 	report := func(what string, others []string) {
 		if len(others) > 0 {
-			c.add("TN-1", "the committed entry at LSN %d of the batch of operation %d with the tenant %s %s %d rows of other tenants, such as %s", lsn, op.ID, tn, what, len(others), others[0])
+			c.add("TN-1", "the committed entry at LSN %d of the transaction of operation %d with the tenant %s %s %d rows of other tenants, such as %s", lsn, op.ID, tn, what, len(others), others[0])
 		}
 	}
 	var others []string
@@ -105,17 +105,17 @@ func describeTenantRow(key, tn string) string {
 }
 
 // checkTenantReads checks TN-1 on the reads of the operations with a tenant
-// ID that succeeded: each row that a read of a table with a tenant column
+// ID that the server answered: each row that a read of a table with a tenant column
 // returns has the tenant ID of the operation in its tenant column.
 func (c *txChecker) checkTenantReads() {
 	for i, op := range c.ops {
-		tn := op.Request.Tenant
-		if tn == "" || op.Outcome != OK || op.Response == nil {
+		tn, res := op.Request.Tenant, results(op)
+		if tn == "" || len(res) == 0 {
 			continue
 		}
 		for j, s := range c.statements[i] {
 			q, ok := s.(*syntax.Query)
-			if !ok || j >= len(op.Response.Results) {
+			if !ok || j >= len(res) {
 				continue
 			}
 			// observations reports a read of another form.
@@ -127,14 +127,13 @@ func (c *txChecker) checkTenantReads() {
 			if !ok {
 				continue
 			}
-			res := op.Response.Results[j]
-			pos := slices.IndexFunc(res.Columns, func(rc Column) bool { return rc.Name == col })
+			pos := slices.IndexFunc(res[j].Columns, func(rc Column) bool { return rc.Name == col })
 			if pos < 0 {
 				c.add("TN-1", "statement %d of operation %d with the tenant %s reads the table %s, and its result has no tenant column %s", j, op.ID, tn, name, col)
 				continue
 			}
 			var others []string
-			for _, row := range res.Rows {
+			for _, row := range res[j].Rows {
 				if id := valueTenant(row[pos]); id != tn {
 					others = append(others, fmt.Sprintf("a row of the tenant %q", id))
 				}
@@ -208,9 +207,9 @@ func (c *txChecker) purges() []purge {
 	return out
 }
 
-// checkPurgedReads checks TN-2 on the reads that succeeded. A read follows
-// a committed PURGE TENANT when the purge is not after the earliest state
-// that the read can see: when a batch that succeeded before the read
+// checkPurgedReads checks TN-2 on the reads that the server answered. A
+// read follows a committed PURGE TENANT when the purge is not after the
+// earliest state that the read can see: when a batch that succeeded before the read
 // started is committed at the LSN of the purge or after it, or when the
 // purge is committed in an earlier life of the server, whose start applied
 // every committed entry. Such a read returns no row of the tenant of a table
@@ -223,7 +222,8 @@ func (c *txChecker) checkPurgedReads() {
 	}
 	done := c.done()
 	for i, op := range c.ops {
-		if op.Outcome != OK || op.Response == nil {
+		res := results(op)
+		if len(res) == 0 {
 			continue
 		}
 		var follows []purge
@@ -238,7 +238,7 @@ func (c *txChecker) checkPurgedReads() {
 		}
 		for j, s := range c.statements[i] {
 			q, ok := s.(*syntax.Query)
-			if !ok || j >= len(op.Response.Results) {
+			if !ok || j >= len(res) {
 				continue
 			}
 			name, _, err := readOf(q)
@@ -249,14 +249,13 @@ func (c *txChecker) checkPurgedReads() {
 			if !ok {
 				continue
 			}
-			res := op.Response.Results[j]
-			tenantPos := slices.IndexFunc(res.Columns, func(rc Column) bool { return rc.Name == col })
-			writerPos := slices.IndexFunc(res.Columns, func(rc Column) bool { return rc.Name == writerColumn })
+			tenantPos := slices.IndexFunc(res[j].Columns, func(rc Column) bool { return rc.Name == col })
+			writerPos := slices.IndexFunc(res[j].Columns, func(rc Column) bool { return rc.Name == writerColumn })
 			if tenantPos < 0 || writerPos < 0 {
 				continue
 			}
 			var purged []string
-			for _, row := range res.Rows {
+			for _, row := range res[j].Rows {
 				tn := valueTenant(row[tenantPos])
 				wrote, ok := c.writerCommit(row[writerPos])
 				if !ok {

@@ -208,3 +208,32 @@ func TestTheScenesOfAServerProcessComeBackFromItsFile(t *testing.T) {
 		t.Errorf("readScenes of a file that is not an object of counts = %v, want an error", s)
 	}
 }
+
+// TestCountTxScenesCountsTheScenesOfInteractiveTransactionsAndCuts checks
+// the scenes of the interactive transactions and of the cuts of the
+// connections: a Transaction with TX_CONFLICT, which is no batch with it, a
+// cut in the middle of a batch and of a Transaction, and a cut after
+// CommitTx.
+func TestCountTxScenesCountsTheScenesOfInteractiveTransactionsAndCuts(t *testing.T) {
+	interactive := func(o Outcome, reason, finish string, cut bool) Op {
+		op := txOpOf(0, 0, 0, 1, o, reason, "UPDATE t0 SET n = 1 WHERE k = 1")
+		op.Request.Method, op.Finish, op.Cut = MethodTransaction, finish, cut
+		return op
+	}
+	cutBatch := txOpOf(1, 0, 2, 3, Unknown, "", "UPDATE t0 SET n = 1 WHERE k = 1")
+	cutBatch.Cut = true
+	got := countTxScenes([]Op{
+		interactive(Fail, "TX_CONFLICT", FinishCommit, false),
+		interactive(Fail, "", "", true),
+		interactive(Unknown, "", FinishCommit, true),
+		interactive(Unknown, "", FinishCommit, true),
+		interactive(Fail, "", FinishRollback, false),
+		cutBatch,
+	}, 10)
+	want := Scenes{SceneInteractiveConflict: 1, SceneTxConflict: 0, SceneCutInRequest: 2, SceneCutAfterCommit: 2, SceneBatchUnknown: 1}
+	for name, n := range want {
+		if got[name] != n {
+			t.Errorf("the scene %s has the count %d, want %d", name, got[name], n)
+		}
+	}
+}

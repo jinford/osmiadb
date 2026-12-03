@@ -13,8 +13,9 @@ var completionFlag = flag.Bool("completion", false, "run the completion run of t
 // with a new seed. It needs the test-only build, and runs only with the flag
 // -completion. It passes when the checkers find no violation, when the run
 // injects each fault as many times as the size says, when each scene of the
-// faults happens, when each scene of the load of batches on a server
-// happens, and when each scene of the storage engine happens. At the end, it
+// faults happens, when each scene of the load of batches and interactive
+// transactions on a server happens, and when each scene of the storage
+// engine happens. At the end, it
 // measures the cost that the range deletions of PURGE TENANT add to the
 // reads, and writes it on a line that starts with purgeCostLine. The cost
 // has no limit, so the test does not judge it.
@@ -37,7 +38,7 @@ func TestCompletionRun(t *testing.T) {
 	t.Logf("scenes of the completion run: %v", rep.Scenes)
 	checkFaults(t, size, 1, rep.Injected, rep.Scenes)
 	if missing := rep.Scenes.Missing(harness.TxSceneNames); len(missing) > 0 {
-		t.Errorf("the scenes %v of the load of batches on a server did not happen", missing)
+		t.Errorf("the scenes %v of the load of batches and interactive transactions on a server did not happen", missing)
 	}
 	if missing := rep.Scenes.Missing(harness.EngineSceneNames); len(missing) > 0 {
 		t.Errorf("the scenes %v of the storage engine did not happen", missing)
