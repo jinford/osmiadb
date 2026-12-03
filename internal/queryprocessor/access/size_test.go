@@ -9,6 +9,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
@@ -76,9 +77,12 @@ func TestTheSizeOfATableCountsEachKeyOfTheTable(t *testing.T) {
 		tbl.Def = def
 		other := docs(t, 10, tenanted)
 		m := &memTxn{keys: map[string][]byte{}}
+		written := map[catalog.ObjectID]map[int64][]types.Value{tbl.Def.ID: {}, other.Def.ID: {}}
 		for id := range int64(40) {
 			for _, into := range []Table{tbl, other} {
-				if err := Apply(m, statement(t), &into, "the rows", Change{New: encoded(t, into, docRow(r, into, id))}); err != nil {
+				rows := written[into.Def.ID]
+				rows[id] = docRowAmong(r, into, id, rows)
+				if err := Apply(m, statement(t), &into, "the rows", Change{New: encoded(t, into, rows[id])}); err != nil {
 					t.Fatal(err)
 				}
 			}
