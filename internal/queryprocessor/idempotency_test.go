@@ -1,0 +1,511 @@
+package queryprocessor
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+)
+
+// keyedRun is a batch with an idempotency key that a test sends: its tenant
+// ID, its key, its TTL, the byte of its hash, and the response that it
+// records. The zero TTL is one hour.
+type keyedRun struct {
+	tn       tenant.ID
+	key      string
+	ttl      time.Duration
+	hash     byte
+	response string
+	// fit, when not nil, runs after the steps of each run, before the
+	// commit.
+	fit func()
+	// responses counts the calls of Response.
+	responses int
+}
+
+// send runs steps as the batch k. It returns the response that Replay got,
+// or nil when the batch ran and committed.
+func (k *keyedRun) send(t testing.TB, l *Processor, steps ...Step) ([]byte, error) {
+	t.Helper()
+	ttl := k.ttl
+	if ttl == 0 {
+		ttl = time.Hour
+	}
+	var replay []byte
+	key := &Idempotency{
+		Key:  k.key,
+		TTL:  ttl,
+		Hash: [sha256.Size]byte{k.hash},
+		Response: func() ([]byte, error) {
+			k.responses++
+			return []byte(k.response), nil
+		},
+		Replay: func(response []byte) error {
+			replay = bytes.Clone(response)
+			return nil
+		},
+	}
+	var fit func([]exec.Result) error
+	if k.fit != nil {
+		fit = func([]exec.Result) error {
+			k.fit()
+			return nil
+		}
+	}
+	_, err := l.ExecuteTx(t.Context(), k.tn, steps, fit, key)
+	return replay, err
+}
+
+// ran runs steps as the batch k, and fails the test unless the batch ran and
+// committed.
+func (k *keyedRun) ran(t testing.TB, l *Processor, steps ...Step) {
+	t.Helper()
+	if replay, err := k.send(t, l, steps...); err != nil || replay != nil {
+		t.Fatalf("the batch with the key %q = %q, %v, want a run that commits", k.key, replay, err)
+	}
+}
+
+// replayed runs steps as the batch k, and fails the test unless the batch
+// got the first response want.
+func (k *keyedRun) replayed(t testing.TB, l *Processor, want string, steps ...Step) {
+	t.Helper()
+	if replay, err := k.send(t, l, steps...); err != nil || string(replay) != want {
+		t.Fatalf("the batch with the key %q = %q, %v, want the first response %q", k.key, replay, err, want)
+	}
+}
+
+// count returns the number of the rows of the table t.
+func count(t *testing.T, l *Processor) int {
+	t.Helper()
+	return len(query(t, l, "SELECT id FROM t").Rows)
+}
+
+// readRecord returns the record of the key name with no tenant ID in the last
+// state of e, and false when the state has none.
+func readRecord(t *testing.T, e *env, name string) (record, bool) {
+	t.Helper()
+	key, err := recordKey(tenant.ID{}, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, found, err := lastState(t, e).Get(key)
+	if err != nil || !found {
+		return record{}, false
+	}
+	r, err := decodeRecord(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, true
+}
+
+const (
+	createIDs = "CREATE TABLE t (id INT64, PRIMARY KEY (id))"
+	insert1   = "INSERT INTO t VALUES (1)"
+	insert2   = "INSERT INTO t VALUES (2)"
+)
+
+// A batch with a recorded key and the same hash runs nothing, and gets the
+// first response. Another hash gets IDEMPOTENCY_KEY_REUSED. The same key of
+// another tenant ID is another record, so its batch runs.
+func TestARecordedKeyReplaysTheFirstResponseOfTheSameRequest(t *testing.T) {
+	metrics := newRecordedMetrics()
+	l := startWith(t, metrics)
+	batch(t, l, step(createIDs))
+	first := &keyedRun{key: "order-1", hash: 1, response: "first"}
+	first.ran(t, l, step(insert1))
+
+	again := &keyedRun{key: "order-1", hash: 1, response: "second"}
+	again.replayed(t, l, "first", step(insert2))
+	if n := count(t, l); n != 1 {
+		t.Fatalf("after the resend, t has %d rows, want 1", n)
+	}
+	other := &keyedRun{key: "order-1", hash: 2, response: "other"}
+	_, err := other.send(t, l, step(insert2))
+	wantReason(t, "a batch with the recorded key and another hash", err, reasons.IdempotencyKeyReused)
+
+	tenantA, err := tenant.Parse("a", "the tenant of the test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ofTenant := &keyedRun{tn: tenantA, key: "order-1", hash: 1, response: "tenant"}
+	ofTenant.ran(t, l, step(insert2))
+	if n := count(t, l); n != 2 {
+		t.Fatalf("after the batch of another tenant ID, t has %d rows, want 2", n)
+	}
+	if again.responses != 0 || other.responses != 0 {
+		t.Errorf("the batches that did not run asked for their responses %d and %d times, want 0", again.responses, other.responses)
+	}
+	metrics.mu.Lock()
+	defer metrics.mu.Unlock()
+	if metrics.commits[kindBatch] != 3 || metrics.records != 2 {
+		t.Errorf("the leader counted %d commits and %d records, want 3 commits (CREATE TABLE and two keyed batches) and 2 records", metrics.commits[kindBatch], metrics.records)
+	}
+}
+
+// The record holds the kind, the hash, the leader time of the entry of the
+// commit, that time plus the TTL, and the response.
+func TestTheRecordHoldsTheLeaderTimeOfItsEntry(t *testing.T) {
+	e := newEnv(t, true)
+	l := e.start(t, &fixedClock{t0})
+	k := &keyedRun{key: "k", ttl: 90 * time.Minute, hash: 7, response: "response"}
+	k.ran(t, l, step("SELECT 1"))
+	r, ok := readRecord(t, e, "k")
+	if !ok {
+		t.Fatal("the state has no record of the key")
+	}
+	at := lastEntry(t, e).LeaderTime
+	if r.kind != recordOfBatch || r.hash != [sha256.Size]byte{7} || !r.committed.Equal(at) || !r.expires.Equal(at.Add(90*time.Minute)) || string(r.response) != "response" {
+		t.Fatalf("the record is %+v, want a batch with the hash 7, the commit time %v, the expiry %v, and the response \"response\"", r, at, at.Add(90*time.Minute))
+	}
+}
+
+// A batch with a key that fails records nothing, so the same request runs
+// again.
+func TestAKeyedBatchThatFailsRecordsNothing(t *testing.T) {
+	e := newEnv(t, true)
+	l := e.start(t, &fixedClock{t0})
+	batch(t, l, step(createIDs), step(insert1))
+	k := &keyedRun{key: "k", hash: 1, response: "r"}
+	_, err := k.send(t, l, step(insert1))
+	wantReason(t, "a keyed batch that inserts a row that exists", err, reasons.UniqueViolation)
+	if _, ok := readRecord(t, e, "k"); ok {
+		t.Fatal("the batch that failed recorded its key")
+	}
+	k.ran(t, l, step(insert2))
+}
+
+// A record is valid until its expiry time. From then on, the same request
+// runs as a new transaction, and records a new first response.
+func TestARequestAtTheExpiryTimeRunsAgain(t *testing.T) {
+	c := &setClock{now: t0}
+	l := newEnv(t, true).start(t, c)
+	batch(t, l, step(createIDs))
+	first := &keyedRun{key: "k", ttl: time.Hour, hash: 1, response: "first"}
+	first.ran(t, l, step(insert1))
+	c.set(t0.Add(time.Hour - time.Nanosecond))
+	(&keyedRun{key: "k", ttl: time.Hour, hash: 1, response: "x"}).replayed(t, l, "first", step(insert2))
+	c.set(t0.Add(time.Hour))
+	(&keyedRun{key: "k", ttl: time.Hour, hash: 1, response: "second"}).ran(t, l, step(insert2))
+	(&keyedRun{key: "k", ttl: time.Hour, hash: 1, response: "y"}).replayed(t, l, "second", step(insert2))
+	if n := count(t, l); n != 2 {
+		t.Fatalf("t has %d rows, want 2", n)
+	}
+}
+
+// A batch that only reads, with a key, records the key. A commit of another
+// transaction into what it read, after its snapshot, does not make it
+// conflict: it conflicts on the key of its record alone.
+func TestAKeyedBatchThatOnlyReadsConflictsOnItsKeyAlone(t *testing.T) {
+	metrics := newRecordedMetrics()
+	e := newEnv(t, true)
+	l, err := startOn(t.Context(), e.log, e.machine.Views(), &fixedClock{t0}, metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch(t, l, step(createIDs))
+	k := &keyedRun{key: "k", hash: 1, response: "read"}
+	k.fit = func() {
+		if k.responses == 0 {
+			batch(t, l, step(insert1))
+		}
+	}
+	k.ran(t, l, step("SELECT id FROM t"))
+	if k.responses != 1 {
+		t.Errorf("the batch ran %d times, want 1", k.responses)
+	}
+	if _, ok := readRecord(t, e, "k"); !ok {
+		t.Error("the batch that only reads did not record its key")
+	}
+	metrics.mu.Lock()
+	defer metrics.mu.Unlock()
+	if n := metrics.conflicts[kindBatch]; n != 0 {
+		t.Errorf("the leader counted %d conflicts, want 0", n)
+	}
+}
+
+// Two batches with one key at the same time run once. The second waits
+// while the first is in progress, and then gets its response. A third one
+// with another request gets IDEMPOTENCY_KEY_REUSED after the first ended.
+func TestBatchesWithOneKeyAtTheSameTimeRunOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newEnv(t, true).start(t, &fixedClock{t0})
+		batch(t, l, step(createIDs))
+		inFit, resume := make(chan struct{}), make(chan struct{})
+		first := &keyedRun{key: "k", hash: 1, response: "first"}
+		first.fit = func() {
+			close(inFit)
+			<-resume
+		}
+		type result struct {
+			replay []byte
+			err    error
+		}
+		firstDone := make(chan result, 1)
+		go func() {
+			replay, err := first.send(t, l, step(insert1))
+			firstDone <- result{replay, err}
+		}()
+		<-inFit
+		second := &keyedRun{key: "k", hash: 1, response: "second"}
+		third := &keyedRun{key: "k", hash: 2, response: "third"}
+		secondDone, thirdDone := make(chan result, 1), make(chan result, 1)
+		go func() {
+			replay, err := second.send(t, l, step(insert1))
+			secondDone <- result{replay, err}
+		}()
+		go func() {
+			replay, err := third.send(t, l, step(insert2))
+			thirdDone <- result{replay, err}
+		}()
+		synctest.Wait()
+		if len(secondDone) != 0 || len(thirdDone) != 0 {
+			t.Fatal("a batch with the key ended while the first one was in progress")
+		}
+		close(resume)
+		if r := <-firstDone; r.err != nil || r.replay != nil {
+			t.Fatalf("the first batch = %q, %v, want a run that commits", r.replay, r.err)
+		}
+		if r := <-secondDone; r.err != nil || string(r.replay) != "first" {
+			t.Fatalf("the second batch = %q, %v, want the first response", r.replay, r.err)
+		}
+		r := <-thirdDone
+		wantReason(t, "the batch of another request", r.err, reasons.IdempotencyKeyReused)
+		if second.responses != 0 || third.responses != 0 {
+			t.Errorf("the batches that waited ran %d and %d times, want 0", second.responses, third.responses)
+		}
+		if n := count(t, l); n != 1 {
+			t.Fatalf("t has %d rows, want 1", n)
+		}
+	})
+}
+
+// The record counts toward the write limit of its transaction, by the bytes
+// of its key and its value. A batch whose record fills the limit exactly
+// commits, and one byte more fails with TX_TOO_LARGE.
+func TestTheRecordCountsTowardTheWriteLimit(t *testing.T) {
+	l := newEnv(t, true).start(t, &fixedClock{t0})
+	key, err := recordKey(tenant.ID{}, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fits := account.WritesMax - len(key) - recordHeader
+	over := &keyedRun{key: "k", hash: 1, response: strings.Repeat("r", fits+1)}
+	_, err = over.send(t, l, step("SELECT 1"))
+	wantLimit(t, "a batch whose record is one byte over the limit", err, reasons.TxTooLarge, "writes")
+	(&keyedRun{key: "k", hash: 1, response: strings.Repeat("r", fits)}).ran(t, l, step("SELECT 1"))
+}
+
+// A removal removes the records whose expiry time passed, and keeps the
+// others. The leader then counts the records that remain.
+func TestARemovalRemovesTheExpiredRecords(t *testing.T) {
+	metrics := newRecordedMetrics()
+	e := newEnv(t, true)
+	c := &setClock{now: t0}
+	l, err := startOn(t.Context(), e.log, e.machine.Views(), c, metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	(&keyedRun{key: "short", ttl: time.Second, hash: 1, response: "s"}).ran(t, l, step("SELECT 1"))
+	(&keyedRun{key: "long", ttl: time.Hour, hash: 1, response: "long"}).ran(t, l, step("SELECT 1"))
+	longKey, err := recordKey(tenant.ID{}, "long")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRecords(t, metrics, 2, -1)
+	c.set(t0.Add(time.Second))
+	if err := l.removeExpired(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readRecord(t, e, "short"); ok {
+		t.Error("the removal kept the expired record")
+	}
+	if _, ok := readRecord(t, e, "long"); !ok {
+		t.Error("the removal removed the valid record")
+	}
+	wantRecords(t, metrics, 1, recordSize(longKey, []byte("long")))
+}
+
+// wantRecords fails the test unless the leader counted n records of bytes
+// bytes. A negative bytes is not checked.
+func wantRecords(t *testing.T, m *recordedMetrics, n, bytes int64) {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.records != n || bytes >= 0 && m.recordBytes != bytes {
+		t.Fatalf("the leader counts %d records of %d bytes, want %d records of %d bytes", m.records, m.recordBytes, n, bytes)
+	}
+}
+
+// A removal leaves the record of a key that a transaction holds: that
+// transaction reads the record, or writes a new one.
+func TestARemovalLeavesTheKeyOfATransactionInProgress(t *testing.T) {
+	e := newEnv(t, true)
+	c := &setClock{now: t0}
+	l := e.start(t, c)
+	(&keyedRun{key: "k", ttl: time.Second, hash: 1, response: "r"}).ran(t, l, step("SELECT 1"))
+	c.set(t0.Add(time.Hour))
+	key, err := recordKey(tenant.ID{}, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, _ := l.inProgress.try(key)
+	if err := l.removeExpired(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readRecord(t, e, "k"); !ok {
+		t.Fatal("the removal removed the record of a key in progress")
+	}
+	release()
+	if err := l.removeExpired(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readRecord(t, e, "k"); ok {
+		t.Fatal("the removal kept the expired record after its key was released")
+	}
+}
+
+// A removal reads each record again before it removes it. A new record that
+// a commit wrote at the key after the removal found the expired one stays.
+func TestARemovalKeepsTheNewRecordOfAnExpiredKey(t *testing.T) {
+	e := newEnv(t, true)
+	c := &setClock{now: t0}
+	l := e.start(t, c)
+	(&keyedRun{key: "k", ttl: time.Second, hash: 1, response: "old"}).ran(t, l, step("SELECT 1"))
+	c.set(t0.Add(time.Hour))
+	key, err := recordKey(tenant.ID{}, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	(&keyedRun{key: "k", ttl: time.Hour, hash: 1, response: "new"}).ran(t, l, step("SELECT 1"))
+	if err := l.removeRecords(t.Context(), [][]byte{key}, c.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r, ok := readRecord(t, e, "k")
+	if !ok || string(r.response) != "new" {
+		t.Fatalf("after the removal, the key has the record %+v, %v, want the new record", r, ok)
+	}
+}
+
+// The removal runs at once, and then every removalInterval, until its
+// context ends.
+func TestTheRemovalRunsEveryInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		metrics := newRecordedMetrics()
+		e := newEnv(t, true)
+		c := &setClock{now: t0}
+		l, err := startOn(t.Context(), e.log, e.machine.Views(), c, metrics)
+		if err != nil {
+			t.Fatal(err)
+		}
+		(&keyedRun{key: "k", ttl: time.Second, hash: 1, response: "r"}).ran(t, l, step("SELECT 1"))
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		var wg sync.WaitGroup
+		wg.Go(func() { done <- l.RemoveExpiredRecords(ctx) })
+		synctest.Wait()
+		if _, ok := readRecord(t, e, "k"); !ok {
+			t.Fatal("the first removal removed a valid record")
+		}
+		c.set(t0.Add(time.Hour))
+		sleep(t, removalInterval-time.Nanosecond)
+		synctest.Wait()
+		if _, ok := readRecord(t, e, "k"); !ok {
+			t.Fatal("a removal ran before the interval passed")
+		}
+		sleep(t, time.Nanosecond)
+		synctest.Wait()
+		if _, ok := readRecord(t, e, "k"); ok {
+			t.Fatal("no removal ran after the interval")
+		}
+		wantRecords(t, metrics, 0, 0)
+		stop()
+		wg.Wait()
+		if err := <-done; err != nil {
+			t.Fatalf("RemoveExpiredRecords = %v after its context ended, want nil", err)
+		}
+	})
+}
+
+// A record whose value does not decode is committed data that the leader
+// cannot read correctly. A batch with its key fails, and the removal returns
+// the error to its owner, which stops the leader.
+func TestARecordThatDoesNotDecodeFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newEnv(t, true).start(t, &fixedClock{t0})
+		key, err := recordKey(tenant.ID{}, "k")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx := begin(t, l)
+		tx.Put(key, []byte{recordOfBatch})
+		if err := l.commit(t.Context(), tx, l.adj.Commit); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (&keyedRun{key: "k", hash: 1}).send(t, l, step("SELECT 1")); err == nil {
+			t.Error("a batch with the key of a record that does not decode ran")
+		}
+		if err := l.RemoveExpiredRecords(t.Context()); err == nil {
+			t.Error("the removal of a record that does not decode returned nil")
+		}
+	})
+}
+
+// A removal whose commit fails with an error of the DB, such as a Journal
+// that is closed, removes the records at the next removal. A removal whose
+// commit fails with another error returns it.
+func TestARemovalThatFailsToCommit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, true)
+		c := &setClock{now: t0}
+		l := e.start(t, c)
+		(&keyedRun{key: "k", ttl: time.Second, hash: 1, response: "r"}).ran(t, l, step("SELECT 1"))
+		c.set(t0.Add(time.Hour))
+		e.log.appendErr = journal.ErrClosed
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		var wg sync.WaitGroup
+		wg.Go(func() { done <- l.RemoveExpiredRecords(ctx) })
+		synctest.Wait()
+		if len(done) != 0 {
+			t.Fatalf("the removal returned %v after a commit that the closed Journal refused, want a wait for the next removal", <-done)
+		}
+		stop()
+		wg.Wait()
+		if err := <-done; err != nil {
+			t.Fatalf("RemoveExpiredRecords = %v after its context ended, want nil", err)
+		}
+		if _, ok := readRecord(t, e, "k"); !ok {
+			t.Fatal("the removal that failed removed the record")
+		}
+
+		e.log.appendErr = errors.New("the disk failed")
+		if err := l.RemoveExpiredRecords(t.Context()); err == nil {
+			t.Fatal("the removal returned nil after a commit that failed with an error outside the DB")
+		}
+	})
+}
+
+// A request that waits for a key in progress stops waiting when its context
+// ends, and fails with the error of the context.
+func TestAWaitForAKeyEndsWithItsContext(t *testing.T) {
+	var keys keysInProgress
+	release, _ := keys.try([]byte("k"))
+	defer release()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := keys.acquire(ctx, []byte("k")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquire after the end of its context = %v, want the error of the context", err)
+	}
+}

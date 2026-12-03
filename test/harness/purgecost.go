@@ -202,7 +202,7 @@ func (m *purgeCostRun) fill() error {
 		}
 		insert(purgeKept(i), rows)
 	}
-	if _, err := m.p.ExecuteTx(m.ctx, tenant.ID{}, steps, nil); err != nil {
+	if _, err := m.p.ExecuteTx(m.ctx, tenant.ID{}, steps, nil, nil); err != nil {
 		return fmt.Errorf("insert the rows: %w", err)
 	}
 	if err := m.flush(); err != nil {
@@ -219,7 +219,7 @@ func (m *purgeCostRun) fill() error {
 
 // run runs the statement sql in a batch with no tenant ID.
 func (m *purgeCostRun) run(sql string, params ...types.Value) error {
-	if _, err := m.p.ExecuteTx(m.ctx, tenant.ID{}, []queryprocessor.Step{{SQL: sql, Params: params}}, nil); err != nil {
+	if _, err := m.p.ExecuteTx(m.ctx, tenant.ID{}, []queryprocessor.Step{{SQL: sql, Params: params}}, nil, nil); err != nil {
 		return fmt.Errorf("%s: %w", sql, err)
 	}
 	return nil

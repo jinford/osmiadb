@@ -86,11 +86,17 @@ func (p *Processor) again(s *snapshot, b batchRun) error {
 			return err
 		}
 	}
+	p.countConflict(b)
+	return nil
+}
+
+// countConflict counts the conflict of the run of the batch b before the run
+// that starts.
+func (p *Processor) countConflict(b batchRun) {
 	p.metrics.TxConflicted(kindBatch)
 	if b.limited {
 		p.metrics.TxHistoryLimitConflicted(kindBatch)
 	}
-	return nil
 }
 
 // failLong fails the batch b with TX_CONFLICT. b conflicted in each of its

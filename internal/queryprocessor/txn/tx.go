@@ -23,11 +23,24 @@
 // reads. The buffer of the writes and the record of the reads hold no count
 // of their own. When the account refuses a write or a read, the transaction
 // fails, and each later read returns the failure.
+//
+// A transaction with an idempotency key writes the record of the key at its
+// commit, in the entry of the commit. The Adjudicator fills the commit time
+// and the expiry time of the record with a mark, so the record has the
+// leader time of the entry. The key of the record is a write of the
+// transaction, and the caller reads it before the statements, so two
+// transactions with the same key conflict. A transaction that wrote nothing
+// else conflicts on the key of its record alone. Its other reads hold at its
+// snapshot, and the record is a key that only a transaction with the same
+// key reads. So a transaction that only reads still never aborts on a
+// conflict with a transaction of another key.
 package txn
 
 import (
+	"errors"
 	"fmt"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
@@ -82,6 +95,9 @@ type Tx struct {
 	// wroteCatalog is true when tx wrote or deleted a key of a kind of the
 	// catalog. Its statements then read the catalog from its writes.
 	wroteCatalog bool
+	// record is the mark of the record of the idempotency key of tx, or
+	// nil when tx has no key.
+	record *commitrequest.Mark
 	// step is the index of the statement that runs, in its batch.
 	step int
 	// closed is true after Close.
@@ -122,8 +138,35 @@ func (t *Tx) Writes() []logentry.Mutation {
 	return mutations
 }
 
-// WroteNothing reports whether t wrote nothing.
-func (t *Tx) WroteNothing() bool { return t.writes.empty() }
+// WroteNothing reports whether t wrote nothing, and writes no record of an
+// idempotency key.
+func (t *Tx) WroteNothing() bool { return t.writes.empty() && t.record == nil }
+
+// Record makes the commit of t write the record of an idempotency key: the
+// mark m of the value LeaderTime, which the Adjudicator fills with the commit
+// time. The account counts the record as a write of the key of m with the
+// value that m fills. When the writes of t would grow over their limit, t
+// fails with TX_TOO_LARGE, and Record returns the failure. A transaction has
+// one record, so a second Record fails.
+func (t *Tx) Record(m commitrequest.Mark) error {
+	switch {
+	case m.Value != commitrequest.LeaderTime:
+		return fmt.Errorf("the record of an idempotency key has a mark of the value %d, and its commit time needs the mark of the leader time", m.Value)
+	case t.record != nil:
+		return errors.New("the transaction has the record of an idempotency key already, and a transaction has one")
+	}
+	if err := t.acct.WriteOfSize(m.Key, markSize(m)); err != nil {
+		return err
+	}
+	t.record = &m
+	return nil
+}
+
+// markSize returns the size of the value that the Adjudicator fills for the
+// mark m of the value LeaderTime.
+func markSize(m commitrequest.Mark) int {
+	return len(m.Prefix) + (1+len(m.Plus))*commitrequest.LeaderTimeBytes + len(m.Suffix)
+}
 
 // Preconditions returns the conditions that the commit of t requires, in the
 // order of the statements that added them.
@@ -378,6 +421,9 @@ func (t *Tx) Recount() error {
 	var writes, reads int64
 	for k, w := range t.writes.writes {
 		writes += account.WriteSize([]byte(k), w.value)
+	}
+	if t.record != nil {
+		writes += int64(len(t.record.Key) + markSize(*t.record))
 	}
 	for _, r := range t.reads.reads {
 		reads += r.size()

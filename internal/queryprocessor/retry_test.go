@@ -115,7 +115,7 @@ func TestABatchRunsAgainFromANewSnapshotAtTheTimeOfItsStart(t *testing.T) {
 	metrics := newRecordedMetrics()
 	l := startW(t, clock, metrics)
 	c := &contender{t: t, l: l, clock: clock, others: [][]Step{{addTen}}, took: time.Millisecond}
-	res, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addOne}, c.fit)
+	res, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addOne}, c.fit, nil)
 	if err != nil {
 		t.Fatalf("batch A: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestABatchThatKeepsConflictingRunsAloneWhenShortAndFailsWhenLong(t *testing
 			metrics := newRecordedMetrics()
 			l := startW(t, clock, metrics)
 			a := &contender{t: t, l: l, clock: clock, others: everyRun, took: c.took}
-			res, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addOne}, a.fit)
+			res, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addOne}, a.fit, nil)
 			wantRuns, wantAlone, wantN := concurrentRuns+1, 1, i64(10*concurrentRuns+1)
 			if c.long {
 				wantReason(t, "batch A", err, reasons.TxConflict)
@@ -202,7 +202,7 @@ func TestALongBatchWhoseTableWasDroppedFailsWithObjectNotFound(t *testing.T) {
 	metrics := newRecordedMetrics()
 	l := startW(t, clock, metrics)
 	a := &contender{t: t, l: l, clock: clock, others: others, took: shortBatch}
-	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addOne}, a.fit)
+	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addOne}, a.fit, nil)
 	wantReason(t, "batch A", err, reasons.ObjectNotFound)
 	if got := nOfW(t, l); got != i64(0) {
 		t.Errorf("n = %v in the table w created again, want 0", got)
@@ -259,13 +259,13 @@ func TestARunAfterAConflictWaitsForTheEntryThatItConflictedWith(t *testing.T) {
 		}
 		aDone, bDone := make(chan error, 1), make(chan error, 1)
 		go func() {
-			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addOne}, fit)
+			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addOne}, fit, nil)
 			aDone <- err
 		}()
 		<-held
 		fsys.shut()
 		go func() {
-			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addTen}, nil)
+			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addTen}, nil, nil)
 			bDone <- err
 		}()
 		synctest.Wait()

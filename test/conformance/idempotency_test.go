@@ -1,0 +1,286 @@
+package conformance
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
+)
+
+// The tests in this file send batches with an idempotency key: a resend of
+// the same request, another request with the same key, two requests with
+// one key at the same time, and a resend after the TTL.
+
+// The faults of the test-only build that the tests of idempotency keys use.
+const (
+	// faultKeyWait holds a request whose key another transaction holds,
+	// before it waits for that transaction.
+	faultKeyWait = "idempotency_key_wait"
+	// faultRemovalTurn holds the removal of the expired records between two
+	// removals, until the test lets it go on.
+	faultRemovalTurn = "idempotency_removal_turn"
+)
+
+// The table of the tests of idempotency keys: one counter, which each batch
+// adds 1 to and reads, so that a batch that runs again changes the counter
+// and its response.
+const (
+	createCounter = "CREATE TABLE counter (id INT64, n INT64, PRIMARY KEY (id))"
+	addToCounter  = "UPDATE counter SET n = n + 1 WHERE id = 1"
+	readCounter   = "SELECT n FROM counter WHERE id = 1"
+)
+
+// keyedAdd returns the request of a batch that adds 1 to the counter and
+// reads it, with the idempotency key key and the TTL ttl. A zero ttl omits
+// the TTL.
+func keyedAdd(key string, ttl time.Duration) *osmiav1.ExecuteTxRequest {
+	req := sqlBatch(addToCounter, readCounter)
+	req.IdempotencyKey = key
+	if ttl != 0 {
+		req.IdempotencyTtl = durationpb.New(ttl)
+	}
+	return req
+}
+
+// counterIs fails the test unless the response res of a batch of keyedAdd
+// read the counter n, with replayed as want.
+func counterIs(t *testing.T, what string, got outcome, res *osmiav1.ExecuteTxResponse, n int64, replayed bool) {
+	t.Helper()
+	if got.code != 0 {
+		t.Fatalf("%s = %v, want a response", what, got)
+	}
+	rows := res.GetResults()[1].GetRows().GetRows()
+	if len(rows) != 1 || rows[0].GetValues()[0].GetInt64Value() != n || res.GetReplayed() != replayed {
+		t.Fatalf("%s = %v, want the counter %d with replayed %v", what, got, n, replayed)
+	}
+}
+
+// startCounter starts a server of the configuration cf with the table
+// counter at 0, and returns a client of the entry point e.
+func startCounter(t *testing.T, s *osmiaServer, e entryPoint) *client {
+	t.Helper()
+	cl := newClient(t, s, e)
+	cl.batch(t, sqlStep(createCounter), sqlStep("INSERT INTO counter VALUES (1, 0)"))
+	return cl
+}
+
+// A resend of a request with a recorded key runs nothing, and gets the first
+// response with replayed. Another request with the key fails with
+// IDEMPOTENCY_KEY_REUSED, and runs nothing. The key of another tenant ID is
+// another key, so the same request with only the tenant ID different runs
+// again. A batch that fails records nothing, so its resend runs again.
+func TestAResendWithARecordedKeyGetsTheFirstResponse(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			cl := startCounter(t, startIn(t, c.configuration), c.entryPoint)
+			got, first := cl.executeTxResponse(t, keyedAdd("order-1", 0))
+			counterIs(t, "the first batch", got, first, 1, false)
+			got, again := cl.executeTxResponse(t, keyedAdd("order-1", 0))
+			counterIs(t, "the resend", got, again, 1, true)
+			again.Replayed = false
+			if !proto.Equal(again, first) {
+				t.Errorf("the resend got %v, want the first response %v", again, first)
+			}
+
+			other := keyedAdd("order-1", 0)
+			other.Statements = append(other.Statements, sqlStep("SELECT 1"))
+			wantError(t, "another request with the key", cl.executeTx(t, other), connect.CodeFailedPrecondition, "IDEMPOTENCY_KEY_REUSED", nil)
+			longer := keyedAdd("order-1", 2*time.Hour)
+			wantError(t, "the request with another TTL", cl.executeTx(t, longer), connect.CodeFailedPrecondition, "IDEMPOTENCY_KEY_REUSED", nil)
+
+			ofTenant := keyedAdd("order-1", 0)
+			ofTenant.Tenant = "acme"
+			got, res := cl.executeTxResponse(t, ofTenant)
+			counterIs(t, "the request with a tenant ID", got, res, 2, false)
+
+			// A batch that fails records nothing.
+			failing := keyedAdd("order-2", 0)
+			failing.Statements = append(failing.Statements, sqlStep("INSERT INTO counter VALUES (1, 0)"))
+			want := failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.counter", "constraint": "_pkey", "stepIndex": "2"}}
+			checkFailure(t, "a keyed batch that fails", cl.executeTx(t, failing), want)
+			checkFailure(t, "the resend of the batch that failed", cl.executeTx(t, failing), want)
+			got, res = cl.executeTxResponse(t, keyedAdd("order-2", 0))
+			counterIs(t, "another request with the key of the batch that failed", got, res, 3, false)
+		},
+	})
+}
+
+// The key has 1 to 255 printable ASCII characters, and the TTL is from 1
+// second to 7 days. A TTL needs a key.
+func TestTheKeyAndTheTTLFollowTheirRules(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints: entryPoints,
+		run: func(t *testing.T, c combination) {
+			cl := startCounter(t, startServer(t), c.entryPoint)
+			for _, tc := range []struct {
+				name   string
+				key    string
+				ttl    *durationpb.Duration
+				reason string
+			}{
+				{"a key of 256 bytes", strings.Repeat("k", 256), nil, "INVALID_VALUE"},
+				{"a key with a line feed", "a\nb", nil, "INVALID_VALUE"},
+				{"a TTL under 1 second", "k", durationpb.New(999 * time.Millisecond), "INVALID_VALUE"},
+				{"a TTL over 7 days", "k", durationpb.New(7*24*time.Hour + time.Second), "INVALID_VALUE"},
+				{"a TTL with no key", "", durationpb.New(time.Hour), "INVALID_REQUEST"},
+			} {
+				req := sqlBatch(addToCounter)
+				req.IdempotencyKey, req.IdempotencyTtl = tc.key, tc.ttl
+				wantError(t, tc.name, cl.executeTx(t, req), connect.CodeInvalidArgument, tc.reason, nil)
+			}
+			for _, key := range []string{" ~" + strings.Repeat("k", 253), "k"} {
+				req := keyedAdd(key, 7*24*time.Hour)
+				if got := cl.executeTx(t, req); got.code != 0 {
+					t.Errorf("a batch with a key of %d bytes and a TTL of 7 days = %v, want a response", len(key), got)
+				}
+			}
+			got, res := cl.executeTxResponse(t, keyedAdd("one-second", time.Second))
+			counterIs(t, "a batch with a TTL of 1 second", got, res, 3, false)
+		},
+	})
+}
+
+// Two requests with one key at the same time run once. The second comes
+// while the first is in progress, waits for it, and gets its response with
+// replayed.
+func TestTwoRequestsWithOneKeyAtTheSameTimeRunOnce(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s, control := startControlledIn(t, c.configuration)
+			cl := startCounter(t, s, c.entryPoint)
+			control(`{"op":"fault","kind":"disk","name":"` + faultKeyWait + `","on":true}`)
+			var (
+				second *osmiav1.ExecuteTxResponse
+				err    error
+				calls  *testworkers.Calls
+			)
+			got, first := heldBatch(t, cl, control, keyedAdd("k", 0), func() {
+				calls = testworkers.Start(1, func(int) error {
+					second, err = cl.db.ExecuteTx(t.Context(), keyedAdd("k", 0))
+					return nil
+				})
+				control(`{"op":"stalled","kind":"disk","name":"` + faultKeyWait + `"}`)
+				control(`{"op":"fault","kind":"disk","name":"` + faultKeyWait + `","on":false}`)
+			})
+			counterIs(t, "the first request", got, first, 1, false)
+			if werr := calls.Wait(); werr != nil {
+				t.Fatal(werr)
+			}
+			counterIs(t, "the second request", record(t, "ExecuteTx", second, err), second, 1, true)
+			if got := cl.batch(t, sqlStep(readCounter)); got[0].GetRows().GetRows()[0].GetValues()[0].GetInt64Value() != 1 {
+				t.Errorf("the counter is %v, want 1", got[0].GetRows())
+			}
+		},
+	})
+}
+
+// A record is valid until its commit time plus its TTL. A resend after that
+// runs as a new transaction, and its response is the first response of the
+// key from then on.
+func TestAResendAfterTheTTLRunsAgain(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints: entryPoints,
+		run: func(t *testing.T, c combination) {
+			cl := startCounter(t, startServer(t), c.entryPoint)
+			got, res := cl.executeTxResponse(t, keyedAdd("k", time.Second))
+			counterIs(t, "the first request", got, res, 1, false)
+			got, res = cl.executeTxResponse(t, keyedAdd("k", time.Second))
+			counterIs(t, "the resend within the TTL", got, res, 1, true)
+			advance(t, cl, time.Second)
+			got, res = cl.executeTxResponse(t, keyedAdd("k", time.Second))
+			counterIs(t, "the resend after the TTL", got, res, 2, false)
+			got, res = cl.executeTxResponse(t, keyedAdd("k", time.Second))
+			counterIs(t, "the resend after the new commit", got, res, 2, true)
+		},
+	})
+}
+
+// The leader removes the expired records, and keeps the valid ones. The
+// metrics of the records count the records that remain. The removal changes
+// no result: a resend of the removed key runs as a new transaction, as it
+// would with the expired record, and a resend of the valid key gets its
+// first response.
+func TestTheRemovalOfTheExpiredRecordsShowsInTheMetrics(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints: entryPoints,
+		run: func(t *testing.T, c combination) {
+			p, control := startControlled(t, []string{"--listen", listenAnyPort, "--in-memory"})
+			control(`{"op":"fault","kind":"clock","name":"` + faultRemovalTurn + `","on":true}`)
+			control(`{"op":"resume"}`)
+			s := awaitServer(t, p)
+			defer control(`{"op":"fault","kind":"clock","name":"` + faultRemovalTurn + `","on":false}`)
+			// The first removal ran when the server started.
+			control(`{"op":"stalled","kind":"clock","name":"` + faultRemovalTurn + `"}`)
+			const records, bytes = "osmia_idempotency_records", "osmia_idempotency_record_bytes"
+			cl := startCounter(t, s, c.entryPoint)
+			if n := gauge(t, s, records); n != 0 {
+				t.Fatalf("before the keyed batches, %s = %v, want 0", records, n)
+			}
+			got, res := cl.executeTxResponse(t, keyedAdd("short", time.Second))
+			counterIs(t, "the batch with a short TTL", got, res, 1, false)
+			got, res = cl.executeTxResponse(t, keyedAdd("long", time.Hour))
+			counterIs(t, "the batch with a long TTL", got, res, 2, false)
+			both := gauge(t, s, bytes)
+			if n := gauge(t, s, records); n != 2 || both <= 0 {
+				t.Fatalf("after two keyed batches, %s = %v and %s = %v, want 2 records of some bytes", records, n, bytes, both)
+			}
+
+			advance(t, cl, time.Second)
+			control(`{"op":"pass","kind":"clock","name":"` + faultRemovalTurn + `"}`)
+			control(`{"op":"stalled","kind":"clock","name":"` + faultRemovalTurn + `"}`)
+			if n, b := gauge(t, s, records), gauge(t, s, bytes); n != 1 || b <= 0 || b >= both {
+				t.Fatalf("after the removal, %s = %v and %s = %v, want 1 record of fewer bytes than %v", records, n, bytes, b, both)
+			}
+			got, res = cl.executeTxResponse(t, keyedAdd("short", time.Second))
+			counterIs(t, "the resend of the removed key", got, res, 3, false)
+			got, res = cl.executeTxResponse(t, keyedAdd("long", time.Hour))
+			counterIs(t, "the resend of the valid key", got, res, 2, true)
+		},
+	})
+}
+
+// The record of the key counts toward the write limit of the transaction. A
+// batch that only reads, whose response has 64 MiB, fails with TX_TOO_LARGE
+// and limit=writes when it has a key, and commits without one.
+func TestTheRecordOfTheKeyCountsTowardTheWriteLimit(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			largeMessages.Lock()
+			defer largeMessages.Unlock()
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			big := strings.Repeat("b", bigValueBytes)
+			setup := sqlSteps(createBig, createSmall, "INSERT INTO big VALUES (1, ?)")
+			setup[2].Params = []*osmiav1.Value{stringValue(big)}
+			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: setup}); got.code != 0 {
+				t.Fatalf("ExecuteTx of the setup = %v, want a response", got)
+			}
+			req, _ := sizedResponse(t, big, responseMaxBytes)
+			req.IdempotencyKey = "k"
+			got := cl.executeTx(t, req)
+			wantError(t, "a keyed batch with a response of 64 MiB", got, connect.CodeResourceExhausted, "TX_TOO_LARGE", map[string]string{"limit": "writes"})
+			req.IdempotencyKey = ""
+			if _, err := cl.db.ExecuteTx(t.Context(), req); err != nil {
+				t.Fatalf("the same batch without a key = %v, want the response", err)
+			}
+		},
+	})
+}

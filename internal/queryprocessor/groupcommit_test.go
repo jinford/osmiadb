@@ -91,6 +91,9 @@ type recordedMetrics struct {
 	history int64
 	// inProgress is the last number in progress of each kind.
 	inProgress map[string]int
+	// records and recordBytes are the last count of the records of the
+	// idempotency keys.
+	records, recordBytes int64
 }
 
 // newRecordedMetrics returns a recordedMetrics with nothing recorded.
@@ -114,6 +117,12 @@ func (m *recordedMetrics) TxCommitTook(d time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.durations = append(m.durations, d)
+}
+
+func (m *recordedMetrics) IdempotencyRecords(n, bytes int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.records, m.recordBytes = n, bytes
 }
 
 func (m *recordedMetrics) TxHistoryLimitConflicted(kind string) {
@@ -173,7 +182,7 @@ func TestCommitsThatArriveTogetherShareOneSync(t *testing.T) {
 		fsys.shut()
 		done := make(chan error, n)
 		commit := func(id int) {
-			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (?)", i64(int64(id)))}, nil)
+			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (?)", i64(int64(id)))}, nil, nil)
 			done <- err
 		}
 		go commit(0)

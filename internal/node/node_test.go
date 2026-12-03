@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/environment/diskerr"
 	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/logging"
@@ -424,5 +426,44 @@ func TestTheNodeInMemoryMakesACheckpointAfterTheSetAmountOfEntries(t *testing.T)
 	}
 	if len(*codes) != 0 {
 		t.Errorf("the process stopped with the exit codes %v", *codes)
+	}
+}
+
+// When the removal of the expired records of the idempotency keys meets
+// committed data that it cannot read correctly, a record that does not
+// decode, the node stops the process through the stop function.
+func TestTheNodeStopsWhenTheRemovalOfTheRecordsFails(t *testing.T) {
+	stops := make(chan error, 1)
+	stop := func(_ context.Context, err error) error {
+		stops <- err
+		return err
+	}
+	s, err := Open(Options{InMemory: true, Clock: clock.Real{}, Stop: stop})
+	if err != nil {
+		t.Fatalf("open the node: %v", err)
+	}
+	prefix, err := keyspace.IdempotencyKeyPrefix(keyspace.NoTenant())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: time.Unix(1, 0), Mutations: []logentry.Mutation{logentry.TablePut{Key: append(prefix, 'k'), Value: []byte{1}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lsn, err := s.journal.Append(t.Context(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.journal.WaitCommitted(t.Context(), lsn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Lead(t.Context()); err != nil {
+		t.Fatalf("lead: %v", err)
+	}
+	if err := <-stops; err == nil || !strings.Contains(err.Error(), "idempotency key") {
+		t.Errorf("the node stopped with %v, want the failure to decode the record", err)
+	}
+	if err := s.Close(t.Context(), false); err != nil {
+		t.Errorf("close: %v", err)
 	}
 }

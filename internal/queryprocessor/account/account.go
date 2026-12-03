@@ -200,6 +200,12 @@ func (t *Transaction) Write(key, value []byte) error {
 	return t.changeWrites(0, WriteSize(key, value))
 }
 
+// WriteOfSize counts the write at key of a value of size bytes, which a
+// later step fills. It refuses the write as Write does.
+func (t *Transaction) WriteOfSize(key []byte, size int) error {
+	return t.changeWrites(0, int64(len(key)+size))
+}
+
 // Replace counts the write of value at key, which replaces old, the last
 // write of t at key. value and old are nil for a delete. It refuses the write
 // as Write does, when the writes grow. A write that does not make the writes

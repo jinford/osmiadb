@@ -42,9 +42,15 @@ func (c *fixedClock) Now() time.Time { return c.now }
 type recordingLog struct {
 	*mem.Log
 	entries [][]byte
+	// appendErr, when not nil, is the error of each Append, which then
+	// takes no entry. Only the goroutine of the test sets it.
+	appendErr error
 }
 
 func (l *recordingLog) Append(ctx context.Context, data []byte) (logentry.LSN, error) {
+	if l.appendErr != nil {
+		return 0, l.appendErr
+	}
 	lsn, err := l.Log.Append(ctx, data)
 	if err == nil {
 		l.entries = append(l.entries, bytes.Clone(data))
@@ -185,7 +191,7 @@ func step(sql string, params ...types.Value) Step { return Step{SQL: sql, Params
 // batch runs the steps as one batch, and fails the test on an error.
 func batch(t testing.TB, l *Processor, steps ...Step) []exec.Result {
 	t.Helper()
-	res, err := l.ExecuteTx(t.Context(), tenant.ID{}, steps, nil)
+	res, err := l.ExecuteTx(t.Context(), tenant.ID{}, steps, nil, nil)
 	if err != nil {
 		t.Fatalf("ExecuteTx: %v", err)
 	}
@@ -500,7 +506,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := e.log.CommittedLSN()
-			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, c.steps, nil)
+			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, c.steps, nil, nil)
 			wantReason(t, "ExecuteTx", err, c.want)
 			if after := e.log.CommittedLSN(); after != before {
 				t.Errorf("the batch committed the entries from LSN %d up to LSN %d, want none", before+1, after)
@@ -580,7 +586,7 @@ func TestADrainedLeaderRefusesBatchesAndQueries(t *testing.T) {
 	if err := l.Drain(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("SELECT * FROM t")}, nil)
+	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("SELECT * FROM t")}, nil, nil)
 	wantReason(t, "ExecuteTx after Drain", err, reasons.LeaderUnavailable)
 	err = l.Query(t.Context(), tenant.ID{}, "SELECT * FROM t", nil, &queryRows{})
 	wantReason(t, "Query after Drain", err, reasons.LeaderUnavailable)

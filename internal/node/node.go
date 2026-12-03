@@ -43,7 +43,9 @@
 // # Role
 //
 // The node of the single-node configuration has no election. It is the
-// leader of one term, from Lead until Close.
+// leader of one term, from Lead until Close. While it leads, it runs the
+// removal of the expired records of the idempotency keys of the Query
+// Processor.
 package node
 
 import (
@@ -147,7 +149,12 @@ type Node struct {
 	// leader is the Query Processor of the leader that Lead started, or
 	// nil.
 	leader *queryprocessor.Processor
-	o      Options
+	// stopRemoval ends the removal of the expired records of the
+	// idempotency keys of the leader, and removed is closed when it ended.
+	// Both are nil until Lead started the leader.
+	stopRemoval context.CancelFunc
+	removed     chan struct{}
+	o           Options
 	// dueSet gets a value when due changes from the zero time, to wake the
 	// goroutine of the time. It holds one value at most.
 	dueSet chan struct{}
@@ -346,7 +353,25 @@ func (n *Node) Lead(ctx context.Context) (*queryprocessor.Processor, error) {
 		n.o.Metrics.ObserveCatalog(lead.CatalogVersions)
 	}
 	n.leader = lead
+	n.removeExpiredRecords(lead)
 	return lead, nil
+}
+
+// removeExpiredRecords starts the removal of the expired records of the
+// idempotency keys of the leader lead, until Close. When the removal fails,
+// the node stops its owner with the error, as the leader cannot keep its
+// promise on the records.
+func (n *Node) removeExpiredRecords(lead *queryprocessor.Processor) {
+	ctx, stop := context.WithCancel(context.Background())
+	n.stopRemoval, n.removed = stop, make(chan struct{})
+	go func() {
+		defer close(n.removed)
+		if err := lead.RemoveExpiredRecords(ctx); err != nil {
+			// Stop returns the error of the stop. This goroutine has no
+			// caller that could get it.
+			_ = n.o.Stop(context.WithoutCancel(ctx), err)
+		}
+	}()
 }
 
 // stateViews is the State Machine as the Query Processor asks it for
@@ -374,8 +399,9 @@ func (a adjudicatorOf) Alone(ctx context.Context) (queryprocessor.Alone, error) 
 	return r, nil
 }
 
-// Close stops the node. It waits until the transactions and the queries of
-// the leader end, so that none reads the state after the stores close. Then
+// Close stops the node. It ends the removal of the expired records of the
+// idempotency keys, and waits until the transactions and the queries of the
+// leader end, so that none reads the state after the stores close. Then
 // it stops passing entries to the State Machine, and closes the Journal and
 // then the State Machine. The Journal first writes out and syncs every entry
 // that it received, so a committed entry and an entry in a group that waits
@@ -395,6 +421,8 @@ func (a adjudicatorOf) Alone(ctx context.Context) (queryprocessor.Alone, error) 
 func (n *Node) Close(ctx context.Context, checkpoint bool) error {
 	var err error
 	if n.leader != nil {
+		n.stopRemoval()
+		<-n.removed
 		if derr := n.leader.Drain(ctx); derr != nil {
 			err = fmt.Errorf("wait for the transactions and the queries of the leader: %w", derr)
 		}

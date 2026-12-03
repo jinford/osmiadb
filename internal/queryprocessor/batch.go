@@ -43,7 +43,15 @@ type Step struct {
 // that does not hold on the next snapshot fails the batch with its error,
 // and the batch does not run again: a schema change, such as a drop of a
 // table that the batch wrote, is not a conflict.
-func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, fit func([]exec.Result) error) ([]exec.Result, error) {
+//
+// When key is not nil, the batch has an idempotency key. ExecuteTx first
+// waits until no other transaction with the key is in progress. Each run
+// reads the record of the key before its steps. When the record is valid,
+// the run ends there: ExecuteTx gives the first response to key.Replay when
+// the record holds the same request, fails with IDEMPOTENCY_KEY_REUSED when
+// it holds another one, and returns no result either way. Otherwise the
+// commit of the run writes the record, with the response of key.Response.
+func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, fit func([]exec.Result) error, key *Idempotency) ([]exec.Result, error) {
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
 		ps, err := parse(s.SQL, len(s.Params), exec.EntryTransaction, tn)
@@ -56,11 +64,30 @@ func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, f
 		return nil, err
 	}
 	defer p.end(kindBatch)
-	results, err := p.runBatch(ctx, &batchRun{req: newRequest(ctx, tn), parsed: parsed, steps: steps, fit: fit})
-	if err != nil {
+	b := &batchRun{req: newRequest(ctx, tn), parsed: parsed, steps: steps, fit: fit}
+	if key != nil {
+		k, err := recordKey(tn, key.Key)
+		if err != nil {
+			return nil, err
+		}
+		release, err := p.inProgress.acquire(ctx, k)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		b.key = &keyOfBatch{Idempotency: *key, record: k}
+	}
+	results, err := p.runBatch(ctx, b)
+	if err != nil || b.key != nil && b.key.replayed {
 		return nil, err
 	}
 	p.metrics.TxCommitted(kindBatch)
+	if b.key != nil {
+		p.records.change(1, b.key.size)
+		if b.key.replaced > 0 {
+			p.records.change(-1, -b.key.replaced)
+		}
+	}
 	return results, nil
 }
 
@@ -86,6 +113,8 @@ type batchRun struct {
 	// seen is the LSN of the last entry when the last run conflicted. The
 	// next run reads the state at seen or after it.
 	seen logentry.LSN
+	// key is the idempotency key of the batch, or nil.
+	key *keyOfBatch
 }
 
 // runConcurrent runs the batch b on the last committed state, at the same
@@ -100,6 +129,9 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 		return nil, err
 	}
 	tx := p.newTx(s, b.req)
+	if done, err := p.recorded(tx, *b); done || err != nil {
+		return nil, abort(tx, err)
+	}
 	if b.runs > 0 {
 		if err := p.again(s, *b); err != nil {
 			return nil, abort(tx, err)
@@ -140,6 +172,9 @@ func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, er
 		return nil, err
 	}
 	tx := p.newTx(s, b.req)
+	if done, err := p.recorded(tx, b); done || err != nil {
+		return nil, abort(tx, err)
+	}
 	if err := p.again(s, b); err != nil {
 		return nil, abort(tx, err)
 	}
@@ -181,6 +216,16 @@ func run(tx *txn.Tx, b batchRun) ([]exec.Result, error) {
 		if err := b.fit(results); err != nil {
 			return nil, err
 		}
+	}
+	if b.key != nil {
+		response, err := b.key.Response()
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Record(recordMark(b.key.record, recordOfBatch, b.key.Hash, b.key.TTL, response)); err != nil {
+			return nil, err
+		}
+		b.key.size = recordSize(b.key.record, response)
 	}
 	return results, nil
 }

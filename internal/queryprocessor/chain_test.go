@@ -40,6 +40,6 @@ func TestAStatementOfOneLongChainRunsInASmallStack(t *testing.T) {
 	}
 
 	path, _ := chain("->'k'")
-	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step(path)}, nil)
+	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step(path)}, nil, nil)
 	wantReason(t, "ExecuteTx of a chain of ->", err, reasons.Unimplemented)
 }

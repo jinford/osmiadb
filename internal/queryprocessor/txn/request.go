@@ -42,7 +42,17 @@ const defectNoConflictCheck = "commit_without_conflict_check"
 // version of the entry with the same function. When t took an object ID, the
 // request has the mark of the counter of the object IDs, so that the counter
 // holds the highest ID at the commit.
+//
+// When t writes the record of an idempotency key, the request has its mark,
+// and the key of the record is a write of the request. When t wrote nothing
+// else, the key of the record is the only read of the request, and t checks
+// no precondition, as a transaction that only reads commits nothing to check.
 func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
+	if t.writes.empty() && t.record != nil {
+		req = commitrequest.Request{Snapshot: t.snapshot.LSN(), Reads: []commitrequest.Range{commitrequest.Point(t.record.Key)}, Catalog: t.snapshot.Catalog().Version()}
+		t.addRecord(&req)
+		return req, nil, nil
+	}
 	checks, failure, err := t.checkPreconditions()
 	if err != nil {
 		return commitrequest.Request{}, nil, err
@@ -55,6 +65,7 @@ func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
 	if t.gaveIDs {
 		req.Marks = []commitrequest.Mark{{Key: catalog.IDCounterKey(), Prefix: catalog.IDCounterPrefix(), Value: commitrequest.HighestObjectID}}
 	}
+	t.addRecord(&req)
 	req.ChangesCatalog = slices.ContainsFunc(req.Mutations, logentry.ChangesCatalog) ||
 		slices.ContainsFunc(req.Marks, func(m commitrequest.Mark) bool { return logentry.ChangesCatalog(logentry.TablePut{Key: m.Key}) })
 	return req, nil, nil
@@ -97,8 +108,21 @@ func (t *Tx) BuildAgain(req commitrequest.Request, s State, v *catalog.Version) 
 		}
 	}
 	req.Mutations, req.Writes = t.writes.mutations(t.writes.keys(nil, nil))
+	if t.record != nil {
+		req.Writes = append(req.Writes, commitrequest.Point(t.record.Key))
+	}
 	req.Catalog = v.Version()
 	return req, nil
+}
+
+// addRecord adds to req the mark of the record of the idempotency key of t,
+// and the key of the record to the writes of req, when t has a record.
+func (t *Tx) addRecord(req *commitrequest.Request) {
+	if t.record == nil {
+		return
+	}
+	req.Marks = append(req.Marks, *t.record)
+	req.Writes = append(req.Writes, commitrequest.Point(t.record.Key))
 }
 
 // conflictReads returns the ranges that decide the conflicts of t: the reads
