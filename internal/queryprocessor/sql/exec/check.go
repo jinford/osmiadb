@@ -15,7 +15,8 @@ import (
 // FALSE. The statement calls it on the row as the table stores it, with
 // every value of the row known, so each constraint reads the values that
 // the row has after the write. An error of the evaluation of a condition
-// keeps its reason, and its message names the constraint.
+// keeps its reason and its metadata, and its message names the
+// constraint.
 func checkRow(t bind.Table, row []types.Value, env *bind.Env) error {
 	for _, c := range t.Checks {
 		ok, err := c.Holds(row, env)
@@ -26,8 +27,8 @@ func checkRow(t bind.Table, row []types.Value, env *bind.Env) error {
 			}
 			// The offsets of the message are in the text of the condition,
 			// which the message names.
-			//msgcheck:allow the message holds the names of a constraint and a table, and the message of e, which follows the rule
-			return dberr.New(e.Reason(), fmt.Sprintf("the condition of the CHECK constraint %s of the table %s: %s", c.Name, t.Name, e.Error()))
+			//msgcheck:allow the message holds the names of a constraint and a table, which the rule allows
+			return e.Within(fmt.Sprintf("the condition of the CHECK constraint %s of the table %s", c.Name, t.Name))
 		}
 		if !ok {
 			//msgcheck:allow the message and the metadata hold the names of a table and of a constraint, which the rule allows

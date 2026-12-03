@@ -155,3 +155,12 @@ func (e *Error) With(fields ...FieldValue) *Error {
 	c.metadata = append(slices.Clip(e.metadata), fields...)
 	return &c
 }
+
+// Within returns a copy of e whose message says first where the error
+// happened: what, then ": ", then the message of e. The copy keeps the
+// reason, every field of the metadata, and the cause of e.
+func (e *Error) Within(what string) *Error {
+	c := *e
+	c.message = what + ": " + e.message
+	return &c
+}

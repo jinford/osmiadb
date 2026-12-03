@@ -230,3 +230,31 @@ func TestATableHasAtMost64CheckConstraints(t *testing.T) {
 		},
 	})
 }
+
+// An error of the evaluation of a condition keeps its reason and its
+// metadata: a condition that computes a value over the limit of 32 MiB
+// fails with SIZE_LIMIT_EXCEEDED and limit=computed_value, and the row is
+// not written.
+func TestACheckConditionOverTheComputedValueLimitFails(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		large:          true,
+		run: func(t *testing.T, c combination) {
+			// body || body has 2 * (computedMaxBytes / 2) bytes, which take
+			// more than the limit in a row.
+			body := strings.Repeat("a", computedMaxBytes/2)
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep("CREATE TABLE doubled (id INT64, body STRING, PRIMARY KEY (id), CHECK (byte_length(body || body) > 0))"))
+			over := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "computed_value"}}
+			cl.fails(t, over, sqlStep("INSERT INTO doubled VALUES (1, ?)", stringValue(body)))
+			cl.batch(t, sqlStep("INSERT INTO doubled VALUES (1, 'a')"))
+			cl.fails(t, over, sqlStep("UPDATE doubled SET body = ?", stringValue(body)))
+			columns := []*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "body", Type: "STRING"}}
+			cl.checkBoth(t, "SELECT * FROM doubled", nil, columns, []*osmiav1.Row{values(int64Value(1), stringValue("a"))}, false)
+		},
+	})
+}
