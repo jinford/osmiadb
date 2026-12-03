@@ -516,7 +516,8 @@ func TestTheItemsOfASelectRunForTheRowsAfterLimit(t *testing.T) {
 // IN (<query>), and EXISTS match the rows of one tenant, and GROUP BY,
 // DISTINCT, and count(DISTINCT) keep the rows of two tenants apart. A path
 // reads the row of the tenant of its row. A parameter and a literal equal
-// the key of each tenant. A request with a tenant ID reads one tenant.
+// the key of each tenant, and so does a key that a statement copies into a
+// row. A request with a tenant ID reads one tenant.
 func TestALinkNamesARowOfTheTenantOfItsRow(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -595,6 +596,14 @@ func TestALinkNamesARowOfTheTenantOfItsRow(t *testing.T) {
 			}
 			cl.checkIn(t, "t2", "SELECT i.id, i.customer.name AS name, (SELECT count(*) FROM lines AS l WHERE l.invoice = i.id) AS n FROM invoices AS i",
 				cols("id", "INT64", "name", "STRING", "n", "Nullable(INT64)"), []*osmiav1.Row{values(i(10), s1("b2"), i(1)), values(i(11), s1("a2"), i(1))}, false)
+			// A key that a statement copies into a row of another tenant
+			// names the row of that tenant: last_insert_value gives the key,
+			// which equals the key of each tenant.
+			res := cl.batch(t,
+				sqlStep("INSERT INTO customers SELECT 't1', c.id, 'b1' FROM customers AS c WHERE c.tenant_id = 't2' AND c.id = 2"),
+				sqlStep("SELECT c.tenant_id, c.name FROM customers AS c WHERE c.id = last_insert_value(customers.id)"),
+			)
+			checkResult(t, "a SELECT of the key of the last insert", res[1], cols("tenant_id", "STRING", "name", "STRING"), []*osmiav1.Row{values(s1("t1"), s1("b1")), values(s1("t2"), s1("b2"))}, false)
 		},
 	})
 }

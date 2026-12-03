@@ -315,6 +315,38 @@ func (v Value) InTenant(id string) Value {
 	return v
 }
 
+// WithoutTenant returns v without the tenant IDs that InTenant gave it and
+// the values inside it. A row keeps the keys of the values that it holds,
+// which name the rows of its own tenant.
+func (v Value) WithoutTenant() Value {
+	if !tenanted(v) {
+		return v
+	}
+	if !v.kind.Composite() {
+		v.elems = nil
+		return v
+	}
+	elems := make([]Value, len(v.elems))
+	for i, e := range v.elems {
+		elems[i] = e.WithoutTenant()
+	}
+	v.elems = elems
+	return v
+}
+
+// tenanted reports whether v, or a value inside it, has a tenant ID.
+func tenanted(v Value) bool {
+	if !v.kind.Composite() {
+		return len(v.elems) > 0
+	}
+	for _, e := range v.elems {
+		if tenanted(e) {
+			return true
+		}
+	}
+	return false
+}
+
 // Tenant returns the tenant ID that InTenant gave v, and true, or false
 // when v has none.
 func (v Value) Tenant() (string, bool) {

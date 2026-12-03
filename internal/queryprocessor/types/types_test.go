@@ -810,3 +810,22 @@ func TestAValueThatNamesARowComparesItsTenant(t *testing.T) {
 		t.Error("the tenant ID of a value changes its length, its kind, or its value")
 	}
 }
+
+// WithoutTenant removes the tenant IDs of a value and of the values inside
+// it, and keeps the value.
+func TestAValueWithoutItsTenant(t *testing.T) {
+	key := types.Int64Value(5)
+	for _, v := range []types.Value{
+		key.InTenant("t1"),
+		types.ArrayValue([]types.Value{key.InTenant("t1"), key.InTenant("t2")}),
+		types.StructValue([]types.Value{types.Null(), types.ArrayValue([]types.Value{key.InTenant("t1")})}),
+	} {
+		w := v.WithoutTenant()
+		if !types.Identical(w, v.WithoutTenant()) || types.Identical(w, v) || !types.Equal(w, v) {
+			t.Errorf("WithoutTenant of a value with tenant IDs keeps one, or changes the value")
+		}
+	}
+	if _, ok := key.InTenant("t1").WithoutTenant().Tenant(); ok {
+		t.Error("WithoutTenant keeps the tenant ID of a key")
+	}
+}
