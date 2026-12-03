@@ -70,7 +70,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE billing.invoices TO billing_module
 ```
 
 * 宣言は、1 つのファイルか、`.sql` のファイルを置いたディレクトリである。
-* 宣言に書ける文は、`CREATE SCHEMA`、`CREATE TABLE`、`CREATE INDEX`、`CREATE STREAM`、`CREATE CONSUMER`、`CREATE ROLE`、`GRANT` である。
+* 宣言に書ける文は、`CREATE SCHEMA`、`CREATE TABLE`、`CREATE APPEND ONLY TABLE`、`CREATE INDEX`、`CREATE STREAM`、`CREATE CONSUMER`、`CREATE ROLE`、`GRANT` である。
 * 次のものを書いた場合は、エラーとする。
   * 上記以外の文。`ALTER`、`DROP`、DML、トークンの文、トークンの発行元の文を含む
   * `IF NOT EXISTS`、`IN BACKGROUND`、パラメータ（`?`）
