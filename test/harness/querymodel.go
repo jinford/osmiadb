@@ -758,7 +758,7 @@ func (qr *queryRun) join(items []fromItem, where syntax.Expr, base *frame, out *
 	whereTerms := andTerms(where)
 	if len(items) == 1 {
 		it := items[0]
-		rows, err := qr.candidates(it, nil, names, whereTerms, base)
+		rows, err := qr.candidates(it, nil, items, whereTerms, base)
 		if err != nil {
 			return err
 		}
@@ -804,7 +804,7 @@ func (qr *queryRun) join(items []fromItem, where syntax.Expr, base *frame, out *
 		if i == 0 {
 			terms = whereTerms
 		}
-		rows, err := qr.candidates(it, names[:i], names, terms, at(i))
+		rows, err := qr.candidates(it, names[:i], items, terms, at(i))
 		if err != nil {
 			return err
 		}
@@ -849,8 +849,8 @@ func andTerms(c syntax.Expr) []syntax.Expr {
 // the terms terms can pass: the rows at the value of its column k that a
 // term <it.name>.k = <value> gives from the frame f of the items before
 // it, or else every row. before holds the names of those items, and level
-// the names of every FROM item of the level.
-func (qr *queryRun) candidates(it fromItem, before, level []string, terms []syntax.Expr, f *frame) ([]keyedRow, error) {
+// every FROM item of the level.
+func (qr *queryRun) candidates(it fromItem, before []string, level []fromItem, terms []syntax.Expr, f *frame) ([]keyedRow, error) {
 	if it.data.key < 0 {
 		return it.data.rows, nil
 	}
@@ -888,8 +888,10 @@ func isKeyOf(e syntax.Expr, name string) bool {
 
 // givenBefore reports whether the value of e is known before a FROM item
 // is read: e is a parameter, a literal, or a column of an item of before,
-// or of a level around the level whose items are level.
-func givenBefore(e syntax.Expr, before, level []string) bool {
+// or of a level around the level whose items are level. A reference whose
+// first name is a column of an item of level, such as st.x for the field x
+// of the Struct column st, reads that item, so it is not known before.
+func givenBefore(e syntax.Expr, before []string, level []fromItem) bool {
 	switch e := e.(type) {
 	case *syntax.Param, *syntax.Literal:
 		return true
@@ -898,7 +900,14 @@ func givenBefore(e syntax.Expr, before, level []string) bool {
 			return false
 		}
 		first := e.Parts[0].Name
-		return slices.Contains(before, first) || !slices.Contains(level, first)
+		named := false
+		for _, it := range level {
+			if _, isColumn := it.data.t.ColumnIndexByName(first); isColumn {
+				return false
+			}
+			named = named || it.name == first
+		}
+		return slices.Contains(before, first) || !named
 	}
 	return false
 }
