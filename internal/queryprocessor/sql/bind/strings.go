@@ -7,9 +7,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/functions"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
-	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
@@ -29,113 +29,43 @@ import (
 // values of the other arguments. So substring(NULL, 0) is NULL, and not an
 // error.
 
-func init() {
-	register(
-		function{name: "byte_length", compile: compileByteLength},
-		function{name: "char_length", compile: compileCharLength},
-		function{name: "lower", compile: compileLower},
-		function{name: "substring", compile: compileSubstring},
-		function{name: "trim", compile: compileTrim},
-		function{name: "upper", compile: compileUpper},
-	)
-}
-
 // asciiSpace holds the characters that trim removes without its second
 // argument.
 const asciiSpace = " \t\n\v\f\r"
 
-// stringArgs compiles the arguments of the call e of the function name. It
-// takes from least to len(kinds) arguments, and the argument i has the kind
-// kinds[i]: a literal takes that type, and an argument of another type
-// fails with TYPE_MISMATCH. NULL alone is an argument of any kind.
-func (b *binder) stringArgs(e *syntax.Call, sc *scope, name string, least int, kinds ...types.Kind) ([]*Expr, error) {
-	n := len(e.Args)
-	if n < least || n > len(kinds) {
-		want := fmt.Sprintf("%d to %d", least, len(kinds))
-		if least == len(kinds) {
-			want = fmt.Sprint(least)
-		}
-		//msgcheck:allow the name is the name of a function of the DB, a constant of the table
-		return nil, at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the call of the function %s has %d arguments, and the function takes %s", name, n, want)), e.Pos())
-	}
-	xs := make([]*Expr, n)
-	for i, arg := range e.Args {
-		x, err := b.compileAs(arg, sc, expect{t: types.Of(kinds[i])})
-		if err != nil {
-			return nil, err
-		}
-		if !isNull(x.typ) && x.typ.Kind() != kinds[i] {
-			return nil, mismatch(arg.Pos(), fmt.Sprintf("the function %s takes %s as its argument %d, and the argument has the type %s", name, kinds[i], i+1, x.typ))
-		}
-		xs[i] = x
-	}
-	return xs, nil
-}
-
-// anyNullable reports whether an expression with the operands xs can be NULL:
-// an operand is NULL alone or has a Nullable type.
-func anyNullable(xs []*Expr) bool {
-	for _, x := range xs {
-		if isNull(x.typ) || x.typ.Nullable() {
-			return true
-		}
-	}
-	return false
-}
-
-// stringCall returns the expression of a call whose arguments are xs and
-// whose result has the kind k. f computes the result from the values of the
-// arguments, none of which is NULL, in a time that grows with their sizes.
-// The result is NULL when an argument is.
-func stringCall(k types.Kind, xs []*Expr, f func(vs []types.Value) (types.Value, error)) *Expr {
-	return newExpr(scalar(k, anyNullable(xs)), func(row []types.Value, env *Env) (types.Value, error) {
-		vs := make([]types.Value, len(xs))
-		null := false
+// stringCall returns the expression of the call c whose value f computes from
+// the values of its arguments, none of which is NULL, in a time that grows
+// with their sizes.
+func stringCall(c *call, f func(vs argValues) (types.Value, error)) (*Expr, error) {
+	return c.expr(func(vs argValues, env *Env) (types.Value, error) {
 		n := 0
-		for i, x := range xs {
-			v, err := x.eval(row, env)
-			if err != nil {
-				return types.Value{}, err
-			}
-			vs[i] = v
-			null = null || v.IsNull()
+		for _, v := range vs {
 			n += v.Len()
-		}
-		if null {
-			return types.Null(), nil
 		}
 		if err := env.step(n); err != nil {
 			return types.Value{}, err
 		}
 		return f(vs)
-	}, xs...)
+	})
 }
 
-// compileLower checks lower(s).
-func compileLower(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	return b.compileCaseMapping(e, sc, "lower", unicode.ToLower)
-}
+func (scalars) Lower(functions.Signature) scalarKernel { return caseMapping(unicode.ToLower) }
 
-// compileUpper checks upper(s).
-func compileUpper(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	return b.compileCaseMapping(e, sc, "upper", unicode.ToUpper)
-}
+func (scalars) Upper(functions.Signature) scalarKernel { return caseMapping(unicode.ToUpper) }
 
-// compileCaseMapping checks the call e of the function name, which maps each
-// character of its STRING argument with to.
-func (b *binder) compileCaseMapping(e *syntax.Call, sc *scope, name string, to func(rune) rune) (*Expr, error) {
-	xs, err := b.stringArgs(e, sc, name, 1, types.String)
-	if err != nil {
-		return nil, err
+// caseMapping returns the kernel of a function that maps each character of
+// its STRING argument with to.
+func caseMapping(to func(rune) rune) scalarKernel {
+	return func(c *call) (*Expr, error) {
+		what, pos := "the function "+c.name, c.at
+		return stringCall(c, func(vs argValues) (types.Value, error) {
+			s, err := mapCase(vs[0].AsString(), to, what, pos)
+			if err != nil {
+				return types.Value{}, err
+			}
+			return types.StringValue(s), nil
+		})
 	}
-	what, pos := "the function "+name, e.Pos()
-	return stringCall(types.String, xs, func(vs []types.Value) (types.Value, error) {
-		s, err := mapCase(vs[0].AsString(), to, what, pos)
-		if err != nil {
-			return types.Value{}, err
-		}
-		return types.StringValue(s), nil
-	}), nil
 }
 
 // caseGrowth returns a bound of the bytes of the case mapping of a string of
@@ -159,52 +89,48 @@ func mapCase(s string, to func(rune) rune, what string, pos int) (string, error)
 	return strings.Map(to, s), nil
 }
 
-// compileCharLength checks char_length(s): the number of the characters.
-func compileCharLength(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	xs, err := b.stringArgs(e, sc, "char_length", 1, types.String)
-	if err != nil {
-		return nil, err
+// CharLength is the kernel of char_length(s): the number of the
+// characters.
+func (scalars) CharLength(functions.Signature) scalarKernel {
+	return func(c *call) (*Expr, error) {
+		return stringCall(c, func(vs argValues) (types.Value, error) {
+			return types.Int64Value(int64(utf8.RuneCountInString(vs[0].AsString()))), nil
+		})
 	}
-	return stringCall(types.Int64, xs, func(vs []types.Value) (types.Value, error) {
-		return types.Int64Value(int64(utf8.RuneCountInString(vs[0].AsString()))), nil
-	}), nil
 }
 
-// compileByteLength checks byte_length(x): the number of the bytes of a
-// STRING, in UTF-8, or of a BYTES.
-func compileByteLength(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	args, err := arguments(e, 1)
-	if err != nil {
-		return nil, err
+// ByteLengthString is the kernel of byte_length(s): the number of the bytes
+// of the STRING s, in UTF-8.
+func (scalars) ByteLengthString(functions.Signature) scalarKernel {
+	return func(c *call) (*Expr, error) {
+		return stringCall(c, func(vs argValues) (types.Value, error) {
+			return types.Int64Value(int64(len(vs[0].AsString()))), nil
+		})
 	}
-	x, err := b.compileAs(args[0], sc, expect{t: types.Of(types.String)})
-	if err != nil {
-		return nil, err
-	}
-	if !isNull(x.typ) && x.typ.Kind() != types.String && x.typ.Kind() != types.Bytes {
-		return nil, mismatch(args[0].Pos(), fmt.Sprintf("the function byte_length takes STRING or BYTES as its argument 1, and the argument has the type %s", x.typ))
-	}
-	return stringCall(types.Int64, []*Expr{x}, func(vs []types.Value) (types.Value, error) {
-		if vs[0].Kind() == types.Bytes {
+}
+
+// ByteLengthBytes is the kernel of byte_length(x): the number of the bytes
+// of the BYTES x.
+func (scalars) ByteLengthBytes(functions.Signature) scalarKernel {
+	return func(c *call) (*Expr, error) {
+		return stringCall(c, func(vs argValues) (types.Value, error) {
 			return types.Int64Value(int64(len(vs[0].AsBytes()))), nil
-		}
-		return types.Int64Value(int64(len(vs[0].AsString()))), nil
-	}), nil
+		})
+	}
 }
 
-// compileTrim checks trim(s [, chars]).
-func compileTrim(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	xs, err := b.stringArgs(e, sc, "trim", 1, types.String, types.String)
-	if err != nil {
-		return nil, err
+// Trim is the kernel of trim(s [, chars]).
+func (scalars) Trim(functions.Signature) scalarKernel {
+	return func(c *call) (*Expr, error) {
+		chars := len(c.args) == 2
+		return stringCall(c, func(vs argValues) (types.Value, error) {
+			cut := asciiSpace
+			if chars {
+				cut = vs[1].AsString()
+			}
+			return types.StringValue(trimmed(vs[0].AsString(), cut)), nil
+		})
 	}
-	return stringCall(types.String, xs, func(vs []types.Value) (types.Value, error) {
-		cut := asciiSpace
-		if len(vs) == 2 {
-			cut = vs[1].AsString()
-		}
-		return types.StringValue(trimmed(vs[0].AsString(), cut)), nil
-	}), nil
 }
 
 // shortCut is the most bytes of a cutset that trimmed searches for each
@@ -228,28 +154,26 @@ func trimmed(s, cut string) string {
 	})
 }
 
-// compileSubstring checks substring(s, start [, len]). start counts the
+// Substring is the kernel of substring(s, start [, len]). start counts the
 // characters from 1.
-func compileSubstring(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	xs, err := b.stringArgs(e, sc, "substring", 2, types.String, types.Int64, types.Int64)
-	if err != nil {
-		return nil, err
-	}
-	pos := e.Pos()
-	return stringCall(types.String, xs, func(vs []types.Value) (types.Value, error) {
-		s, start := vs[0].AsString(), vs[1].AsInt64()
-		if start < 1 {
-			return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the function substring at the offset %d takes a start of 1 or more", pos))
-		}
-		length := int64(-1)
-		if len(vs) == 3 {
-			length = vs[2].AsInt64()
-			if length < 0 {
-				return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the function substring at the offset %d takes a length of 0 or more", pos))
+func (scalars) Substring(functions.Signature) scalarKernel {
+	return func(c *call) (*Expr, error) {
+		pos, hasLen := c.at, len(c.args) == 3
+		return stringCall(c, func(vs argValues) (types.Value, error) {
+			s, start := vs[0].AsString(), vs[1].AsInt64()
+			if start < 1 {
+				return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the function substring at the offset %d takes a start of 1 or more", pos))
 			}
-		}
-		return types.StringValue(substringOf(s, start, length)), nil
-	}), nil
+			length := int64(-1)
+			if hasLen {
+				length = vs[2].AsInt64()
+				if length < 0 {
+					return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the function substring at the offset %d takes a length of 0 or more", pos))
+				}
+			}
+			return types.StringValue(substringOf(s, start, length)), nil
+		})
+	}
 }
 
 // substringOf returns the characters of s from the character start, counted

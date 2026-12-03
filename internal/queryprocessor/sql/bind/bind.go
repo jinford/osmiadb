@@ -47,13 +47,13 @@
 //   - returning.go: RETURNING, and the query of INSERT ... SELECT.
 //   - explain.go: EXPLAIN.
 //
-// The functions of SQL are in a table by name. Each file of the package
-// registers the functions of its area at init, with register: the name in
-// lower case, the function that checks a call and returns its expression,
-// and whether the function is volatile. A call finds its function by the
-// name without case. A name that no function has fails with SQL_SYNTAX, and
-// a function without a check, such as an aggregate function, fails with
-// UNIMPLEMENTED. Two functions of one name stop the program at init.
+// The functions of SQL are the functions of the list of the functions. A
+// call finds its function by the name without case, and compileCall checks
+// every call in the same way: its form, the signature that its arguments
+// take, and the type of its result. A name that no function has fails with
+// SQL_SYNTAX. The arithmetic operators take the forms of the list of the
+// operators. Each signature and each form has a kernel, in the file of its
+// area, so a signature or a form without one does not compile.
 //
 // The checks of the expressions are in files by area:
 //
@@ -68,7 +68,9 @@
 //     json.go (-> and ->>).
 //   - composite.go, json.go, strings.go, and timeid.go: the functions of
 //     their areas.
-//   - call.go: the table of the functions, and the check of a call.
+//   - call.go: the check of a call, and the rules of the types of the
+//     arguments and of the results. kinds.go: the types of the lists.
+//   - aggregate.go: the kernels of the aggregate functions.
 package bind
 
 import (
