@@ -79,14 +79,18 @@ import (
 //     sometimes inserts rows into it; or that drops it with IF EXISTS,
 //     creates it again, and inserts rows into it. Other batches insert rows
 //     into these tables at the same time, and two batches can create one of
-//     them at the same time.
+//     them at the same time,
+//   - between these requests, a request on the tables of the types, which
+//     have a column of every type and a primary key of every type that a key
+//     can have (typeload.go).
 //
 // About a third of the batches go as an interactive transaction instead
 // (interactive.go): the same statements, one at a time on a stream of
 // Transaction, or statements that the client decides from the rows that it
 // read before them. Some transactions have an idempotency key, and their
-// clients send them again with the key (keys.go). A transaction of either kind sends its reads before its
-// writes, and a transaction that writes ends with the insert of its marker.
+// clients send them again with the key (keys.go). A transaction of either
+// kind sends its reads before its writes, and a transaction that writes ends
+// with the insert of its marker.
 // Some of the interactive transactions end with RollbackTx, and change
 // nothing.
 //
@@ -154,6 +158,8 @@ const (
 
 // txLoad is the load of a run on a server. The seed decides it.
 type txLoad struct {
+	// types is the load of the tables of the types.
+	types *typeLoad
 	// tables are the names of the tables of the data that no batch drops.
 	// The setup creates the first of them, and batches of the load create
 	// the others. dropped are the names of the tables that batches of the
@@ -218,6 +224,12 @@ type planner struct {
 	// contended says that the batches write the hot keys of one table.
 	contended bool
 	markers   int64
+	// types is the load of the tables of the types, and typeKeyMarker and
+	// typeKeyRow the marker and the number of the rows that the next batch
+	// inserts into tyTable at the keys of the batch alone.
+	types         *typeLoad
+	typeKeyMarker int64
+	typeKeyRow    int64
 }
 
 // newTxLoad returns the load that seed decides.
@@ -246,7 +258,9 @@ func newTxLoad(seed Seed) txLoad {
 	for i := range 2 + tr.IntN(3) {
 		p.tenants = append(p.tenants, fmt.Sprintf("tenant-%d", i))
 	}
-	l := txLoad{tables: p.tables, dropped: p.dropped, tenantTables: p.tenantTables}
+	typeShape := seed.Rand(streamTypeShape)
+	p.types = newTypeLoad(typeShape, p.hot)
+	l := txLoad{tables: p.tables, dropped: p.dropped, tenantTables: p.tenantTables, types: p.types}
 	setup := []Step{{SQL: createMarkerTable}}
 	for _, name := range slices.Concat(p.tables[:created], p.tenantTables[:setupTenantTables]) {
 		setup = append(setup, Step{SQL: createData(name, false)}, p.hotRows(name))
@@ -254,15 +268,24 @@ func newTxLoad(seed Seed) txLoad {
 	for _, name := range p.dropped {
 		setup = append(setup, Step{SQL: createData(name, false)})
 	}
+	setup = append(setup, p.types.setup(typeShape)...)
 	l.setup = txOp{method: MethodExecuteTx, steps: p.marked(setup)}
 	for w := range workers {
 		rng := seed.Rand(streamWorker + uint64(w))
 		modes := seed.Rand(streamSendModes + uint64(w))
+		typed := seed.Rand(streamTypes + uint64(w))
 		tw := txWorker{entry: EntryGRPC}
 		if rng.IntN(2) == 1 {
 			tw.entry = EntryHTTPJSON
 		}
 		for range opsPerWorker {
+			if typed.IntN(typeOpOneIn) == 0 {
+				op := p.typeOp(typed)
+				if typed.IntN(100) < 3 {
+					op.limit = time.Duration(1 + typed.Int64N(int64(2*time.Millisecond)))
+				}
+				tw.ops = append(tw.ops, op)
+			}
 			op := p.next(rng, created)
 			if rng.IntN(100) < 3 {
 				op.limit = time.Duration(1 + rng.Int64N(int64(2*time.Millisecond)))
@@ -573,13 +596,14 @@ func markerStep(m int64) Step {
 }
 
 // finalReads returns the requests that read every table of the load after
-// the load: a Query of each table of the data, and of markerTable.
+// the load: a Query of each table of the data, of markerTable, and of each
+// table of the types, in the order of its key.
 func (l txLoad) finalReads() []txOp {
 	var ops []txOp
 	for _, name := range slices.Concat([]string{markerTable}, l.tables, l.dropped, l.tenantTables) {
 		ops = append(ops, txOp{method: MethodQuery, steps: []Step{selectAll(name)}})
 	}
-	return ops
+	return append(ops, l.types.finalReads()...)
 }
 
 // serverClient sends the requests of the load to a server through one entry
@@ -675,7 +699,11 @@ func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error
 	case MethodExecuteTx:
 		in := &osmiav1.ExecuteTxRequest{Tenant: req.Tenant, IdempotencyKey: req.Key, IdempotencyTtl: protoTTL(req.TTLSeconds)}
 		for _, s := range req.Steps {
-			in.Statements = append(in.Statements, &osmiav1.SqlStep{Sql: s.SQL, Params: protoParams(s.Params)})
+			params, err := protoValues(s.Params)
+			if err != nil {
+				return nil, err
+			}
+			in.Statements = append(in.Statements, &osmiav1.SqlStep{Sql: s.SQL, Params: params})
 		}
 		out, err := c.db.ExecuteTx(ctx, in)
 		if err != nil {
@@ -694,7 +722,11 @@ func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error
 		if len(req.Steps) != 1 {
 			return nil, fmt.Errorf("a Query has %d statements, and the harness sends a Query with one", len(req.Steps))
 		}
-		stream, err := c.db.Query(ctx, &osmiav1.QueryRequest{Sql: req.Steps[0].SQL, Params: protoParams(req.Steps[0].Params), Tenant: req.Tenant})
+		params, err := protoValues(req.Steps[0].Params)
+		if err != nil {
+			return nil, err
+		}
+		stream, err := c.db.Query(ctx, &osmiav1.QueryRequest{Sql: req.Steps[0].SQL, Params: params, Tenant: req.Tenant})
 		if err != nil {
 			return nil, err
 		}
@@ -731,15 +763,6 @@ func protoTTL(seconds int64) *durationpb.Duration {
 		return nil
 	}
 	return durationpb.New(time.Duration(seconds) * time.Second)
-}
-
-// protoParams returns the parameters as values of osmia.v1.
-func protoParams(vs []Value) []*osmiav1.Value {
-	out := make([]*osmiav1.Value, len(vs))
-	for i, v := range vs {
-		out[i] = v.proto()
-	}
-	return out
 }
 
 // notRun holds the reasons of the errors that say that a request of the

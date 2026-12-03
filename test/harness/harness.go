@@ -24,10 +24,13 @@
 //   - CheckTransactions checks TX-1 and TX-2 at the unit of a transaction,
 //     and TX-4, on the history of the requests to a server. It also checks
 //     the writes of each committed batch against its statements, which run
-//     on the state before its entry (TX-3), the rows that each committed
-//     entry writes (TX-5), the rows that a batch or a Query with a tenant ID
-//     reads and writes (TN-1), and the rows that a read returns after a
-//     PURGE TENANT (TN-2).
+//     on the state before its entry, and the order of the rows of each read
+//     with ORDER BY (TX-3), the rows that each committed entry writes
+//     (TX-5), the rows that a batch or a Query with a tenant ID reads and
+//     writes (TN-1), and the rows that a read returns after a PURGE TENANT
+//     (TN-2). It computes the values of every type that the statements
+//     write and read from the rules of the types, and not with the code of
+//     the server, so that a fault of that code is a violation.
 //   - CheckSerial and CheckSerialState check TX-3 on a serial run: the
 //     batches of a run on a server, sent again one at a time, in the commit
 //     order, to a new server.
@@ -122,6 +125,16 @@ const (
 // Worker w reads streamSendModes + w, so that the choice leaves the stream
 // of the worker as it is.
 const streamSendModes uint64 = 1 << 33
+
+// The streams of the load of the types of a run on a server. streamTypeShape
+// decides the hot keys of the tables of the types and the rows that the
+// setup inserts. streamTypes is the stream of the requests of worker 0 on
+// the tables of the types: worker w reads streamTypes + w, so that these
+// requests leave the stream of the worker as it is.
+const (
+	streamTypeShape uint64 = 1 << 34
+	streamTypes     uint64 = 1<<34 + 1
+)
 
 // Rand returns the stream of random numbers with the number stream.
 func (s Seed) Rand(stream uint64) *rand.Rand {

@@ -3,7 +3,6 @@ package harness
 import (
 	"errors"
 	"fmt"
-	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"maps"
 	"math"
 	"slices"
@@ -12,10 +11,10 @@ import (
 
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
-	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // The checks run the statements of the load on the state that the
@@ -23,11 +22,18 @@ import (
 // batch and the rows of a read. They run only the forms that the load sends:
 // CREATE TABLE, DROP TABLE, TRUNCATE TABLE with and without FOR TENANT,
 // PURGE TENANT, INSERT ... VALUES with parameters, UPDATE and DELETE with
-// WHERE, and SELECT * with WHERE; and in expressions, columns, parameters,
-// literals, integer + and -, the comparisons, AND, OR, and NOT. A statement
-// of a batch with a tenant ID sees only the rows of that tenant of a table
-// with a tenant column, and an insert into such a table that leaves out the
-// tenant column gives it the tenant ID.
+// WHERE, and SELECT * with WHERE and ORDER BY of columns; and in
+// expressions, columns, parameters, literals, integer + and -, the
+// comparisons of the types with an order, AND, OR, and NOT. A statement of a
+// batch with a tenant ID sees only the rows of that tenant of a table with a
+// tenant column, and an insert into such a table that leaves out the tenant
+// column gives it the tenant ID.
+//
+// The values are values of the harness, which typemodel.go computes from
+// the rules of the types. A row has a value for each column of its table, in
+// the order of the columns. The checks name a row by its table and by the
+// text of its key (rowKey), and not by the key that the server encodes, so a
+// fault of the encoding of the keys gives other rows than the checks expect.
 
 // errNotRun says that the checks cannot run a statement or an expression,
 // because the load does not send its form. It is a defect in the harness.
@@ -37,60 +43,66 @@ var errNotRun = errors.New("the check does not run this form, which the load doe
 // params are the parameters of the statement. It fails with an error that
 // wraps errNotRun for a form that the load does not send, and with another
 // error when the statement fails on the row, as an integer that overflows.
-func eval(e syntax.Expr, t *catalog.Table, row []types.Value, params []Value) (types.Value, error) {
+func eval(e syntax.Expr, t *catalog.Table, row []Value, params []Value) (Value, error) {
 	switch e := e.(type) {
 	case *syntax.Param:
-		return params[e.Index].typed()
+		if e.Index >= len(params) {
+			return Value{}, fmt.Errorf("the statement has %d parameters, and no parameter %d", len(params), e.Index+1)
+		}
+		return paramValue(params[e.Index])
 	case *syntax.ColumnRef:
 		name := e.Parts[len(e.Parts)-1].Name
 		i, ok := t.ColumnIndexByName(name)
 		if !ok {
-			return types.Value{}, fmt.Errorf("the table %d has no column %s", t.ID, name)
+			return Value{}, fmt.Errorf("the table %d has no column %s", t.ID, name)
 		}
 		return row[i], nil
 	case *syntax.Literal:
 		switch e.Kind {
 		case syntax.LiteralInt:
 			v, err := strconv.ParseInt(e.Text, 10, 64)
-			return types.Int64Value(v), err
+			return Int64Value(v), err
 		case syntax.LiteralString:
-			return types.StringValue(e.Text), nil
+			return StringValue(e.Text), nil
 		case syntax.LiteralBool:
-			return types.BoolValue(strings.EqualFold(e.Text, "TRUE")), nil
+			return BoolValue(strings.EqualFold(e.Text, "TRUE")), nil
 		case syntax.LiteralNull:
-			return types.Null(), nil
+			return NullValue(), nil
 		case syntax.LiteralDecimal, syntax.LiteralFloat, syntax.LiteralBytes:
 		}
 	case *syntax.Unary:
 		if e.Op == syntax.OpNot {
 			v, err := eval(e.X, t, row, params)
-			if err != nil || v.IsNull() {
+			if err != nil || v.isNull() {
 				return v, err
 			}
-			return types.BoolValue(!v.AsBool()), nil
+			if v.Bool == nil {
+				return Value{}, fmt.Errorf("NOT of a value of the kind %s", v.kind())
+			}
+			return BoolValue(!*v.Bool), nil
 		}
 	case *syntax.Binary:
 		l, err := eval(e.L, t, row, params)
 		if err != nil {
-			return types.Value{}, err
+			return Value{}, err
 		}
 		r, err := eval(e.R, t, row, params)
 		if err != nil {
-			return types.Value{}, err
+			return Value{}, err
 		}
 		return binary(e.Op, l, r)
 	case *syntax.Fold:
 		v, err := eval(e.First, t, row, params)
 		if err != nil {
-			return types.Value{}, err
+			return Value{}, err
 		}
 		for _, s := range e.Steps {
 			y, err := eval(s.Y, t, row, params)
 			if err != nil {
-				return types.Value{}, err
+				return Value{}, err
 			}
 			if v, err = binary(s.Op, v, y); err != nil {
-				return types.Value{}, err
+				return Value{}, err
 			}
 		}
 		return v, nil
@@ -104,95 +116,67 @@ func eval(e syntax.Expr, t *catalog.Table, row []types.Value, params []Value) (t
 		for _, term := range e.Terms {
 			v, err := eval(term, t, row, params)
 			if err != nil {
-				return types.Value{}, err
+				return Value{}, err
 			}
 			switch {
-			case v.IsNull():
+			case v.isNull():
 				unknown = true
-			case v.AsBool() == decides:
-				return types.BoolValue(decides), nil
+			case v.Bool == nil:
+				return Value{}, fmt.Errorf("AND or OR of a value of the kind %s", v.kind())
+			case *v.Bool == decides:
+				return BoolValue(decides), nil
 			}
 		}
 		if unknown {
-			return types.Null(), nil
+			return NullValue(), nil
 		}
-		return types.BoolValue(!decides), nil
+		return BoolValue(!decides), nil
 	}
-	return types.Value{}, fmt.Errorf("%w: the expression %T", errNotRun, e)
+	return Value{}, fmt.Errorf("%w: the expression %T", errNotRun, e)
 }
 
 // binary returns the value of the operator op on l and r.
-func binary(op syntax.BinaryOp, l, r types.Value) (types.Value, error) {
-	if l.IsNull() || r.IsNull() {
-		return types.Null(), nil
+func binary(op syntax.BinaryOp, l, r Value) (Value, error) {
+	if l.isNull() || r.isNull() {
+		return NullValue(), nil
 	}
-	if l.Kind() != r.Kind() {
-		return types.Value{}, fmt.Errorf("the operands have the types %s and %s", l.Kind(), r.Kind())
+	if l.kind() != r.kind() {
+		return Value{}, fmt.Errorf("the operands have the types %s and %s", l.kind(), r.kind())
 	}
 	switch op {
 	case syntax.OpAdd, syntax.OpSub:
-		if l.Kind() != types.Int64 {
+		if l.kind() != types.Int64 {
 			break
 		}
-		a, b := l.AsInt64(), r.AsInt64()
+		a, b := *l.Int64, *r.Int64
 		if op == syntax.OpSub {
 			if b == math.MinInt64 {
-				return types.Value{}, errors.New("the subtraction overflows INT64")
+				return Value{}, errors.New("the subtraction overflows INT64")
 			}
 			b = -b
 		}
 		if b > 0 && a > math.MaxInt64-b || b < 0 && a < math.MinInt64-b {
-			return types.Value{}, errors.New("the sum overflows INT64")
+			return Value{}, errors.New("the sum overflows INT64")
 		}
-		return types.Int64Value(a + b), nil
+		return Int64Value(a + b), nil
 	case syntax.OpEq, syntax.OpNe, syntax.OpLt, syntax.OpLe, syntax.OpGt, syntax.OpGe:
-		c := compare(l, r)
+		c, err := compareValues(l, r)
+		if err != nil {
+			return Value{}, fmt.Errorf("%w: %w", errNotRun, err)
+		}
 		holds := map[syntax.BinaryOp]bool{
 			syntax.OpEq: c == 0, syntax.OpNe: c != 0, syntax.OpLt: c < 0,
 			syntax.OpLe: c <= 0, syntax.OpGt: c > 0, syntax.OpGe: c >= 0,
 		}
-		return types.BoolValue(holds[op]), nil
+		return BoolValue(holds[op]), nil
 	case syntax.OpMul, syntax.OpDiv, syntax.OpMod, syntax.OpDistinct, syntax.OpNotDistinct, syntax.OpJSON, syntax.OpJSONText, syntax.OpIndex:
 	}
-	return types.Value{}, fmt.Errorf("%w: the operator %d on %s", errNotRun, op, l.Kind())
-}
-
-// compare returns the order of two values of one kind that are not NULL:
-// integers by their values, strings by their bytes, and FALSE before TRUE.
-func compare(l, r types.Value) int {
-	// The load writes only INT64, STRING, and BOOL.
-	//exhaustive:ignore
-	switch l.Kind() {
-	case types.Int64:
-		return cmpInt(l.AsInt64(), r.AsInt64())
-	case types.String:
-		return strings.Compare(l.AsString(), r.AsString())
-	case types.Bool:
-		return cmpInt(boolInt(l.AsBool()), boolInt(r.AsBool()))
-	}
-	return 0
-}
-
-func cmpInt(a, b int64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
-}
-
-func boolInt(b bool) int64 {
-	if b {
-		return 1
-	}
-	return 0
+	return Value{}, fmt.Errorf("%w: the operator %d on %s", errNotRun, op, l.kind())
 }
 
 // holds reports whether the condition where holds on row, a row of t. A
 // nil condition holds on every row.
-func holds(where syntax.Expr, t *catalog.Table, row []types.Value, params []Value) (bool, error) {
+func holds(where syntax.Expr, t *catalog.Table, row []Value, params []Value) (bool, error) {
 	if where == nil {
 		return true, nil
 	}
@@ -200,20 +184,28 @@ func holds(where syntax.Expr, t *catalog.Table, row []types.Value, params []Valu
 	if err != nil {
 		return false, err
 	}
-	return !v.IsNull() && v.Kind() == types.Bool && v.AsBool(), nil
+	return v.Bool != nil && *v.Bool, nil
 }
 
-// batchWrite is the last write of a batch at one key: a value, or a delete.
+// rowRef names a row: its table, and the text of its key, which rowKey
+// returns.
+type rowRef struct {
+	table catalog.ObjectID
+	key   string
+}
+
+// batchWrite is the last write of a batch to one row: the row that the
+// batch writes, or the row that it deletes.
 type batchWrite struct {
-	value   []byte
+	row     []Value
 	deleted bool
 }
 
 // batchRun runs the statements of one batch on the state before its entry,
 // as the server runs them: each statement reads that state and the writes of
-// the statements before it. It keeps the last write of each key, and the
-// ranges of the keys that the statements delete, as the buffer of a
-// transaction does.
+// the statements before it. It keeps the last write of each row, the keys
+// of the catalog that the statements delete, and the ranges of the keys that
+// the statements delete, as the buffer of a transaction does.
 type batchRun struct {
 	m  *txModel
 	ch *entryChanges
@@ -223,7 +215,10 @@ type batchRun struct {
 	// the IDs and the definitions that the entry gives them, and nil for a
 	// name whose table the batch drops.
 	names  map[string]*catalog.Table
-	writes map[string]batchWrite
+	writes map[rowRef]batchWrite
+	// keyDeletes holds the keys of the catalog that the statements delete:
+	// the names and the descriptors of the tables that they drop.
+	keyDeletes map[string]bool
 	// ranges are the ranges of the keys that the statements delete, in
 	// order.
 	ranges []logentry.TableDeleteRange
@@ -234,7 +229,7 @@ type batchRun struct {
 }
 
 func newBatchRun(m *txModel, ch *entryChanges, tn string) *batchRun {
-	return &batchRun{m: m, ch: ch, tenant: tn, names: map[string]*catalog.Table{}, writes: map[string]batchWrite{}, created: map[string]*syntax.CreateTable{}}
+	return &batchRun{m: m, ch: ch, tenant: tn, names: map[string]*catalog.Table{}, writes: map[rowRef]batchWrite{}, keyDeletes: map[string]bool{}, created: map[string]*syntax.CreateTable{}}
 }
 
 // errNoTable says that a statement names a table that the state does not
@@ -258,36 +253,32 @@ func (b *batchRun) table(name string) (*catalog.Table, error) {
 	return nil, fmt.Errorf("%w %s", errNoTable, name)
 }
 
-// keyedRow is a row of a table with its key.
+// keyedRow is a row of a table with the text of its key.
 type keyedRow struct {
 	key string
-	row []types.Value
+	row []Value
 }
 
 // rows returns the rows of t that the batch sees on its state, in the order
-// of their keys: in a batch with a tenant ID, only the rows of the tenant of
-// a table with a tenant column.
-func (b *batchRun) rows(t *catalog.Table) ([]keyedRow, error) {
-	all := map[string][]types.Value{}
-	for key, row := range b.m.rows[t.ID] {
-		if !b.removed(key) {
-			all[key] = row
+// of the texts of their keys: in a batch with a tenant ID, only the rows of
+// the tenant of a table with a tenant column.
+func (b *batchRun) rows(t *catalog.Table) []keyedRow {
+	all := map[string][]Value{}
+	stored := b.m.rows[t.ID]
+	for _, key := range slices.Sorted(maps.Keys(stored)) {
+		r := stored[key]
+		if !b.removed(t.ID, key, r.key) {
+			all[r.key] = r.values
 		}
 	}
-	span := access.RowSpan(t.ID)
-	for key, w := range b.writes {
-		if !span.Contains([]byte(key)) {
-			continue
+	for ref, w := range b.writes {
+		switch {
+		case ref.table != t.ID:
+		case w.deleted:
+			delete(all, ref.key)
+		default:
+			all[ref.key] = w.row
 		}
-		if w.deleted {
-			delete(all, key)
-			continue
-		}
-		row, err := access.Table{Def: t}.DecodeRow([]byte(key), w.value)
-		if err != nil {
-			return nil, err
-		}
-		all[key] = row
 	}
 	out := make([]keyedRow, 0, len(all))
 	for key, row := range all {
@@ -296,12 +287,12 @@ func (b *batchRun) rows(t *catalog.Table) ([]keyedRow, error) {
 		}
 	}
 	slices.SortFunc(out, func(a, b keyedRow) int { return strings.Compare(a.key, b.key) })
-	return out, nil
+	return out
 }
 
 // rowTenantIs reports whether the row row of t has the tenant ID tn, or
 // whether t has no tenant column, so that its rows are of every tenant.
-func rowTenantIs(t *catalog.Table, row []types.Value, tn string) bool {
+func rowTenantIs(t *catalog.Table, row []Value, tn string) bool {
 	id, ok := rowTenant(t, row)
 	return !ok || id == tn
 }
@@ -309,7 +300,7 @@ func rowTenantIs(t *catalog.Table, row []types.Value, tn string) bool {
 // rowTenant returns the tenant ID of the row row of t. ok is false when t has
 // no tenant column. A value of the tenant column that is no tenant ID gives
 // "".
-func rowTenant(t *catalog.Table, row []types.Value) (id string, ok bool) {
+func rowTenant(t *catalog.Table, row []Value) (id string, ok bool) {
 	if !t.HasTenant() {
 		return "", false
 	}
@@ -317,18 +308,15 @@ func rowTenant(t *catalog.Table, row []types.Value) (id string, ok bool) {
 	if !found {
 		return "", true
 	}
-	tid, err := tenant.Of(row[pos], "")
-	if err != nil {
-		return "", true
-	}
-	id, _ = tid.Get()
+	id, _ = tenantOf(row[pos])
 	return id, true
 }
 
 // removed reports whether a range that a statement of the batch deleted
-// holds key, and no statement wrote key after it.
-func (b *batchRun) removed(key string) bool {
-	if _, ok := b.writes[key]; ok {
+// holds the row of the table table at the key key of the state, whose text
+// of its key is ref, and no statement wrote the row after it.
+func (b *batchRun) removed(table catalog.ObjectID, key, ref string) bool {
+	if _, ok := b.writes[rowRef{table: table, key: ref}]; ok {
 		return false
 	}
 	return slices.ContainsFunc(b.ranges, func(r logentry.TableDeleteRange) bool {
@@ -336,27 +324,26 @@ func (b *batchRun) removed(key string) bool {
 	})
 }
 
-// exists reports whether t has a row at key on the state of the batch.
-func (b *batchRun) exists(t *catalog.Table, key string) bool {
-	if w, ok := b.writes[key]; ok {
+// exists reports whether t has the row whose text of its key is ref on the
+// state of the batch.
+func (b *batchRun) exists(t *catalog.Table, ref string) bool {
+	if w, ok := b.writes[rowRef{table: t.ID, key: ref}]; ok {
 		return !w.deleted
 	}
-	if b.removed(key) {
-		return false
-	}
-	_, ok := b.m.rows[t.ID][key]
-	return ok
+	key, ok := b.m.keys[t.ID][ref]
+	return ok && !b.removed(t.ID, key, ref)
 }
 
 // deleteRanges deletes the ranges spans of keys, and the writes of the
-// statements before it in them.
-func (b *batchRun) deleteRanges(spans []keyspace.Span) {
-	for _, span := range spans {
-		for key := range b.writes {
-			if span.Contains([]byte(key)) {
-				delete(b.writes, key)
-			}
+// statements before it to the rows for which covers holds: the rows in the
+// ranges.
+func (b *batchRun) deleteRanges(spans []keyspace.Span, covers func(ref rowRef, row []Value) bool) {
+	for ref, w := range b.writes {
+		if covers(ref, w.row) {
+			delete(b.writes, ref)
 		}
+	}
+	for _, span := range spans {
 		b.ranges = append(b.ranges, logentry.TableDeleteRange{Lower: span.Start, Upper: span.End})
 	}
 }
@@ -412,14 +399,13 @@ func statementTenant(e syntax.Expr, params []Value, batch string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if v.IsNull() {
+	if v.isNull() {
 		return "", errors.New("the tenant ID of the statement is NULL")
 	}
-	id, err := tenant.Of(v, "the tenant ID of the statement")
-	if err != nil {
-		return "", err
+	tn, ok := tenantOf(v)
+	if !ok {
+		return "", errors.New("the value of the statement is no tenant ID")
 	}
-	tn, _ := id.Get()
 	if batch != "" && tn != batch {
 		return "", fmt.Errorf("the statement names the tenant %s, and the batch has the tenant %s", tn, batch)
 	}
@@ -450,7 +436,7 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 		b.names[name], b.created[name] = b.ch.tables[id], s
 		// A DROP TABLE before it in the batch deleted the name. The entry
 		// puts the name, which the check of the created tables compares.
-		delete(b.writes, string(catalog.NameKey(catalog.PublicID, name)))
+		delete(b.keyDeletes, string(catalog.NameKey(catalog.PublicID, name)))
 		return nil, nil
 	case *syntax.DropTable:
 		name := s.Name.Name.Name
@@ -465,9 +451,9 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 			return nil, fmt.Errorf("%w: a DROP TABLE of a table that the batch creates", errNotRun)
 		}
 		b.names[name] = nil
-		b.writes[string(catalog.NameKey(catalog.PublicID, name))] = batchWrite{deleted: true}
-		b.writes[string(catalog.DescriptorKey(t.ID))] = batchWrite{deleted: true}
-		b.deleteRanges(access.TableSpans(t.ID))
+		b.keyDeletes[string(catalog.NameKey(catalog.PublicID, name))] = true
+		b.keyDeletes[string(catalog.DescriptorKey(t.ID))] = true
+		b.deleteRanges(access.TableSpans(t.ID), func(ref rowRef, _ []Value) bool { return ref.table == t.ID })
 		return nil, nil
 	case *syntax.TruncateTable:
 		t, err := b.table(s.Table.Name.Name)
@@ -487,7 +473,9 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		b.deleteRanges(spans)
+		b.deleteRanges(spans, func(ref rowRef, row []Value) bool {
+			return ref.table == t.ID && (tn == "" || !t.HasTenant() || rowTenantIs(t, row, tn))
+		})
 		return nil, nil
 	case *syntax.PurgeTenant:
 		tn, err := statementTenant(s.Tenant, params, b.tenant)
@@ -498,21 +486,24 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		b.deleteRanges(spans)
+		b.deleteRanges(spans, func(ref rowRef, row []Value) bool {
+			t := b.m.tables[ref.table]
+			return t != nil && t.HasTenant() && rowTenantIs(t, row, tn)
+		})
 		return nil, nil
 	case *syntax.Insert:
 		t, err := b.table(s.Table.Name.Name)
 		if err != nil {
 			return nil, err
 		}
-		for _, kv := range insertRows(t, s, params, b.tenant) {
-			if kv.err != nil {
-				return nil, kv.err
+		for _, r := range insertRows(t, s, params, b.tenant) {
+			if r.err != nil {
+				return nil, r.err
 			}
-			if b.exists(t, string(kv.key)) {
-				return nil, fmt.Errorf("the table %s has a row with the key %x", s.Table.Name.Name, kv.key)
+			if b.exists(t, r.key) {
+				return nil, fmt.Errorf("the table %s has a row with the key %s", s.Table.Name.Name, r.key)
 			}
-			b.writes[string(kv.key)] = batchWrite{value: kv.value}
+			b.writes[rowRef{table: t.ID, key: r.key}] = batchWrite{row: r.row}
 		}
 		return nil, nil
 	case *syntax.Update:
@@ -520,11 +511,7 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		rows, err := b.rows(t)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range rows {
+		for _, r := range b.rows(t) {
 			ok, err := holds(s.Where, t, r.row, params)
 			if err != nil {
 				return nil, err
@@ -538,18 +525,22 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 				if !found {
 					return nil, fmt.Errorf("the table %s has no column %s", s.Table.Name.Name, a.Column.Name)
 				}
-				if next[i], err = eval(a.Value, t, r.row, params); err != nil {
+				v, err := eval(a.Value, t, r.row, params)
+				if err != nil {
 					return nil, err
 				}
+				if next[i], err = storeValue(v, t.Columns[i].Type); err != nil {
+					return nil, fmt.Errorf("the column %s: %w", a.Column.Name, err)
+				}
 			}
-			key, value, err := access.Table{Def: t}.EncodeRow(next)
+			key, err := rowKey(t, next)
 			if err != nil {
 				return nil, err
 			}
-			if string(key) != r.key {
+			if key != r.key {
 				return nil, fmt.Errorf("%w: an UPDATE of the primary key", errNotRun)
 			}
-			b.writes[r.key] = batchWrite{value: value}
+			b.writes[rowRef{table: t.ID, key: key}] = batchWrite{row: next}
 		}
 		return nil, nil
 	case *syntax.Delete:
@@ -560,17 +551,13 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		rows, err := b.rows(t)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range rows {
+		for _, r := range b.rows(t) {
 			ok, err := holds(s.Where, t, r.row, params)
 			if err != nil {
 				return nil, err
 			}
 			if ok {
-				b.writes[r.key] = batchWrite{deleted: true}
+				b.writes[rowRef{table: t.ID, key: r.key}] = batchWrite{row: r.row, deleted: true}
 			}
 		}
 		return nil, nil
@@ -581,21 +568,17 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 // read returns the rows that the read q with the parameters params sees on
 // the state of the batch, as rowSet gives them.
 func (b *batchRun) read(q *syntax.Query, params []Value) ([]string, error) {
-	name, where, err := readOf(q)
+	spec, err := readOf(q)
 	if err != nil {
 		return nil, err
 	}
-	t, err := b.table(name)
+	t, err := b.table(spec.table)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := b.rows(t)
-	if err != nil {
-		return nil, err
-	}
-	var seen [][]types.Value
-	for _, r := range rows {
-		ok, err := holds(where, t, r.row, params)
+	var seen [][]Value
+	for _, r := range b.rows(t) {
+		ok, err := holds(spec.where, t, r.row, params)
 		if err != nil {
 			return nil, err
 		}
@@ -603,22 +586,40 @@ func (b *batchRun) read(q *syntax.Query, params []Value) ([]string, error) {
 			seen = append(seen, r.row)
 		}
 	}
-	return typedRowSet(seen)
+	return rowSet(seen), nil
 }
 
-// readOf returns the table and the condition of a read of the load: SELECT *
-// FROM <table> [WHERE <condition>].
-func readOf(q *syntax.Query) (string, syntax.Expr, error) {
-	if len(q.With) > 0 || len(q.Selects) != 1 || len(q.OrderBy) > 0 || q.Limit != nil || q.Offset != nil {
-		return "", nil, fmt.Errorf("%w: a query that is not SELECT * FROM <table> [WHERE <condition>]", errNotRun)
+// readSpec is a read of the load: SELECT * FROM <table> [WHERE <condition>]
+// [ORDER BY <column>, ...].
+type readSpec struct {
+	table string
+	// where is the condition, or nil.
+	where syntax.Expr
+	// order holds the columns of ORDER BY, in their order, or nil for a read
+	// without ORDER BY. Each sorts in the ascending order.
+	order []string
+}
+
+// readOf returns the read q of the load.
+func readOf(q *syntax.Query) (readSpec, error) {
+	if len(q.With) > 0 || len(q.Selects) != 1 || q.Limit != nil || q.Offset != nil {
+		return readSpec{}, fmt.Errorf("%w: a query that is not SELECT * FROM <table> [WHERE <condition>] [ORDER BY <column>, ...]", errNotRun)
 	}
 	s := q.Selects[0]
 	if s.Distinct || s.From == nil || len(s.From.Joins) > 0 || len(s.GroupBy) > 0 || s.Having != nil || len(s.Items) != 1 || !s.Items[0].Star {
-		return "", nil, fmt.Errorf("%w: a query that is not SELECT * FROM <table> [WHERE <condition>]", errNotRun)
+		return readSpec{}, fmt.Errorf("%w: a query that is not SELECT * FROM <table> [WHERE <condition>] [ORDER BY <column>, ...]", errNotRun)
 	}
 	t, ok := s.From.First.(*syntax.TableName)
 	if !ok {
-		return "", nil, fmt.Errorf("%w: a query that does not read a table", errNotRun)
+		return readSpec{}, fmt.Errorf("%w: a query that does not read a table", errNotRun)
 	}
-	return t.Name.Name.Name, s.Where, nil
+	spec := readSpec{table: t.Name.Name.Name, where: s.Where}
+	for _, o := range q.OrderBy {
+		ref, ok := o.Expr.(*syntax.ColumnRef)
+		if !ok || len(ref.Parts) != 1 || o.Desc {
+			return readSpec{}, fmt.Errorf("%w: an item of ORDER BY that is not a column in the ascending order", errNotRun)
+		}
+		spec.order = append(spec.order, ref.Parts[0].Name)
+	}
+	return spec, nil
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
-	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // The checks of the tenants run on the history and the committed entries of
@@ -119,10 +118,11 @@ func (c *txChecker) checkTenantReads() {
 				continue
 			}
 			// observations reports a read of another form.
-			name, _, err := readOf(q)
+			spec, err := readOf(q)
 			if err != nil {
 				continue
 			}
+			name := spec.table
 			col, ok := c.model.tenantColumn(name)
 			if !ok {
 				continue
@@ -148,16 +148,8 @@ func (c *txChecker) checkTenantReads() {
 // valueTenant returns the tenant ID of the value v of a tenant column, or
 // "" when v is no tenant ID.
 func valueTenant(v Value) string {
-	typed, err := v.typed()
-	if err != nil {
-		return ""
-	}
-	id, err := tenant.Of(typed, "")
-	if err != nil {
-		return ""
-	}
-	s, _ := id.Get()
-	return s
+	id, _ := tenantOf(v)
+	return id
 }
 
 // tenantColumn returns the name of the tenant column of the table name, from
@@ -241,10 +233,11 @@ func (c *txChecker) checkPurgedReads() {
 			if !ok || j >= len(res) {
 				continue
 			}
-			name, _, err := readOf(q)
+			spec, err := readOf(q)
 			if err != nil {
 				continue
 			}
+			name := spec.table
 			col, ok := c.model.tenantColumn(name)
 			if !ok {
 				continue

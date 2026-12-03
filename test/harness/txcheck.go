@@ -2,10 +2,11 @@ package harness
 
 import (
 	"bytes"
+	"cmp"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"github.com/osmiadb/osmia/internal/format/keyspace"
-	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"maps"
 	"slices"
 	"sort"
@@ -17,7 +18,6 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
-	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
@@ -90,6 +90,7 @@ func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
 	if err := c.checkReads(); err != nil {
 		return nil, err
 	}
+	c.checkOrders()
 	c.checkTenantReads()
 	c.checkPurgedReads()
 	return c, nil
@@ -353,32 +354,7 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 	if ch.system {
 		add("TX-2", "writes the catalog of a namespace, which no statement of the batch writes")
 	}
-	deletes := map[string]bool{}
-	for _, key := range ch.deletes {
-		deletes[string(key)] = true
-	}
-	for _, key := range slices.Sorted(maps.Keys(b.writes)) {
-		w := b.writes[key]
-		value, put := ch.puts[key]
-		switch {
-		case w.deleted && !deletes[key]:
-			add("TX-2", "does not delete %s of its statements", describeKey(key))
-		case !w.deleted && !put:
-			add("TX-2", "does not write the row %x of its statements", key)
-		case !w.deleted && !bytes.Equal(value, w.value):
-			add("TX-3", "writes the row %x with the value %x, and its statements write %x on the state before the entry", key, value, w.value)
-		}
-	}
-	for _, key := range slices.Sorted(maps.Keys(ch.puts)) {
-		if w, ok := b.writes[key]; !ok || w.deleted {
-			add("TX-2", "writes the row %x, which no statement of the batch writes", key)
-		}
-	}
-	for _, key := range slices.Sorted(maps.Keys(deletes)) {
-		if w, ok := b.writes[key]; !ok || !w.deleted {
-			add("TX-2", "deletes the key %x, which no statement of the batch deletes", key)
-		}
-	}
+	c.checkRowWrites(b, ch, add)
 	for _, key := range ch.other {
 		add("TX-2", "writes the key %x, which no statement of the batch writes", key)
 	}
@@ -405,42 +381,107 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 // rangeKey is a range of keys as a key of a map.
 type rangeKey struct{ lower, upper string }
 
-// describeKey returns the key in hex in a form for a message: "the row" and
-// the key for the key of a row, and "the key" and the key for another key.
-func describeKey(key string) string {
-	if strings.HasPrefix(key, string(keys.TableRow.Tag())) {
-		return fmt.Sprintf("the row %x", key)
+// checkRowWrites checks the writes of the entry with the changes ch to the
+// rows and to the catalog against the writes of the statements of its batch,
+// which b ran: a write of the statements that the entry lacks, and a write
+// of the entry that no statement makes, are violations of TX-2, and a row
+// with other values is a violation of TX-3. add adds a violation about the
+// entry.
+func (c *txChecker) checkRowWrites(b *batchRun, ch *entryChanges, add func(invariant, format string, args ...any)) {
+	// The decoding of a key refuses each form but one of a value, so no two
+	// keys of an entry hold one row.
+	puts := map[rowRef]storedRow{}
+	for key, r := range ch.stored {
+		puts[rowRef{table: ch.rowTables[key].ID, key: r.key}] = r
 	}
-	return fmt.Sprintf("the key %x", key)
+	deleted := map[rowRef]bool{}
+	for _, ref := range ch.deletedRows {
+		deleted[ref] = true
+	}
+	for _, ref := range sortedRefs(b.writes) {
+		w := b.writes[ref]
+		put, written := puts[ref]
+		switch {
+		case w.deleted && !deleted[ref]:
+			add("TX-2", "does not delete %s of its statements", describeRow(ref))
+		case !w.deleted && !written:
+			add("TX-2", "does not write %s of its statements", describeRow(ref))
+		case !w.deleted:
+			if got, want := rowText(put.values), rowText(w.row); got != want {
+				add("TX-3", "writes %s with the values %s, and its statements write %s on the state before the entry", describeRow(ref), got, want)
+			}
+		}
+	}
+	for _, ref := range sortedRefs(puts) {
+		if w, ok := b.writes[ref]; !ok || w.deleted {
+			add("TX-2", "writes %s, which no statement of the batch writes", describeRow(ref))
+		}
+	}
+	for _, ref := range sortedRefs(deleted) {
+		if w, ok := b.writes[ref]; !ok || !w.deleted {
+			add("TX-2", "deletes %s, which no statement of the batch deletes", describeRow(ref))
+		}
+	}
+	deletedKeys := map[string]bool{}
+	for _, key := range ch.deletes {
+		if _, row := ch.deletedRows[string(key)]; row {
+			continue
+		}
+		deletedKeys[string(key)] = true
+		if !b.keyDeletes[string(key)] {
+			add("TX-2", "deletes the key %x, which no statement of the batch deletes", key)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(b.keyDeletes)) {
+		if !deletedKeys[key] {
+			add("TX-2", "does not delete the key %x of its statements", key)
+		}
+	}
 }
 
-// keyValue is a row that a statement writes, or why the row cannot be
-// encoded.
-type keyValue struct {
-	key, value []byte
-	err        error
+// sortedRefs returns the rows of m in the order of their tables and of the
+// texts of their keys.
+func sortedRefs[V any](m map[rowRef]V) []rowRef {
+	out := slices.Collect(maps.Keys(m))
+	slices.SortFunc(out, func(a, b rowRef) int {
+		return cmp.Or(cmp.Compare(a.table, b.table), strings.Compare(a.key, b.key))
+	})
+	return out
+}
+
+// describeRow returns the row ref in a form for a message.
+func describeRow(ref rowRef) string {
+	return fmt.Sprintf("the row %s of the table %d", ref.key, ref.table)
+}
+
+// insertRow is a row that a statement writes, with the text of its key, or
+// why the statement cannot write it.
+type insertRow struct {
+	key string
+	row []Value
+	err error
 }
 
 // insertRows returns the rows that the insert s with the parameters params
 // writes into t, in a batch with the tenant ID tn, or with none when tn is
 // "". In a batch with a tenant ID, a row of a table with a tenant column
 // whose insert leaves out the tenant column gets the tenant ID, and a row of
-// another tenant fails.
-func insertRows(t *catalog.Table, s *syntax.Insert, params []Value, tn string) []keyValue {
-	var out []keyValue
+// another tenant fails. A column that the insert leaves out gets NULL.
+func insertRows(t *catalog.Table, s *syntax.Insert, params []Value, tn string) []insertRow {
+	var out []insertRow
 	fill := -1
 	if pos, ok := t.ColumnIndex(t.TenantColumn); ok && tn != "" && t.HasTenant() && s.Columns != nil &&
 		!slices.ContainsFunc(s.Columns, func(c *syntax.Ident) bool { return c.Name == t.Columns[pos].Name }) {
 		fill = pos
 	}
 	for _, tuple := range s.Values {
-		row := make([]types.Value, len(t.Columns))
-		for i := range row {
-			row[i] = types.Null()
+		r, err := insertRow{}, error(nil)
+		r.row = make([]Value, len(t.Columns))
+		for i := range r.row {
+			r.row[i] = NullValue()
 		}
-		var err error
 		if fill >= 0 {
-			row[fill], err = tenantValue(t.Columns[fill], tn)
+			r.row[fill], err = tenantValue(t.Columns[fill], tn)
 		}
 		for k, e := range tuple {
 			if err != nil {
@@ -460,35 +501,68 @@ func insertRows(t *catalog.Table, s *syntax.Insert, params []Value, tn string) [
 				err = fmt.Errorf("%w: a value of an insert that is not a parameter", errNotRun)
 				break
 			}
-			if row[col], err = params[p.Index].typed(); err != nil {
+			if r.row[col], err = eval(p, t, nil, params); err != nil {
 				break
 			}
 		}
-		if err == nil && tn != "" && !rowTenantIs(t, row, tn) {
+		for i, c := range t.Columns {
+			if err != nil {
+				break
+			}
+			if r.row[i], err = storeValue(r.row[i], c.Type); err != nil {
+				err = fmt.Errorf("the column %s: %w", c.Name, err)
+			}
+		}
+		if err == nil && tn != "" && !rowTenantIs(t, r.row, tn) {
 			err = fmt.Errorf("a row of the table %d has another tenant than the batch", t.ID)
 		}
-		if err != nil {
-			out = append(out, keyValue{err: err})
-			continue
+		if err == nil {
+			r.key, err = rowKey(t, r.row)
 		}
-		key, value, err := access.Table{Def: t}.EncodeRow(row)
-		out = append(out, keyValue{key: key, value: value, err: err})
+		r.err = err
+		out = append(out, r)
 	}
 	return out
 }
 
+// rowKey returns the text of the key of the row row of t: the values of the
+// tenant column, when t has one, and of the primary key, in the order of the
+// key. It fails when a value of the key is NULL.
+func rowKey(t *catalog.Table, row []Value) (string, error) {
+	var key []Value
+	ids := t.PrimaryKey.Columns
+	if t.HasTenant() {
+		ids = append([]catalog.ColumnID{t.TenantColumn}, ids...)
+	}
+	for _, id := range ids {
+		pos, ok := t.ColumnIndex(id)
+		if !ok {
+			return "", fmt.Errorf("the key of the table %d has the column ID %d, which the table does not have", t.ID, id)
+		}
+		if row[pos].isNull() {
+			return "", fmt.Errorf("the key of a row of the table %d has NULL in the column %s", t.ID, t.Columns[pos].Name)
+		}
+		key = append(key, row[pos])
+	}
+	b, err := json.Marshal(key)
+	if err != nil {
+		return "", fmt.Errorf("the key of a row of the table %d: %w", t.ID, err)
+	}
+	return string(b), nil
+}
+
 // tenantValue returns the value of the tenant column c whose tenant ID is
 // tn.
-func tenantValue(c catalog.Column, tn string) (types.Value, error) {
+func tenantValue(c catalog.Column, tn string) (Value, error) {
 	id, err := tenant.Parse(tn, "the tenant ID of a batch")
 	if err != nil {
-		return types.Value{}, err
+		return Value{}, err
 	}
 	v, ok := id.Value(c.Type.Kind())
 	if !ok {
-		return types.Value{}, fmt.Errorf("no value of the tenant column %s has the tenant ID of the batch", c.Name)
+		return Value{}, fmt.Errorf("no value of the tenant column %s has the tenant ID of the batch", c.Name)
 	}
-	return v, nil
+	return valueOf(v, c.Type)
 }
 
 // sameDefinition returns an error when the table t does not have the columns,
@@ -505,7 +579,7 @@ func sameDefinition(s *syntax.CreateTable, t *catalog.Table) error {
 		if err != nil {
 			return err
 		}
-		if got := t.Columns[i]; got.Name != col.Name.Name || !got.Type.Equal(typ) {
+		if got := t.Columns[i]; got.Name != col.Name.Name || !sameType(got.Type, typ) {
 			return fmt.Errorf("column %d is %s %s in the descriptor, and %s %s in the statement", i, got.Name, got.Type, col.Name.Name, typ)
 		}
 	}
@@ -545,23 +619,6 @@ func sameDefinition(s *syntax.CreateTable, t *catalog.Table) error {
 	return nil
 }
 
-// typeOf returns the type that a column of the type typ has.
-func typeOf(typ *syntax.Type) (types.Type, error) {
-	nullable := typ.Kind == syntax.TypeNullable
-	if nullable {
-		typ = typ.Elem
-	}
-	kinds := map[syntax.TypeKind]types.Kind{syntax.TypeInt64: types.Int64, syntax.TypeString: types.String, syntax.TypeBool: types.Bool}
-	k, ok := kinds[typ.Kind]
-	if !ok {
-		return types.Type{}, fmt.Errorf("the type of kind %d, which the check does not know", typ.Kind)
-	}
-	if nullable {
-		return types.NullableOf(types.Of(k))
-	}
-	return types.Of(k), nil
-}
-
 // observation is what one read saw: the rows of a table for which a
 // condition holds, or that the table does not exist.
 type observation struct {
@@ -592,11 +649,11 @@ func (c *txChecker) observations(i int) ([]observation, error) {
 		if !ok {
 			continue
 		}
-		name, where, err := readOf(q)
+		spec, err := readOf(q)
 		if err != nil {
 			return nil, fmt.Errorf("statement %d of operation %d: %w", j, op.ID, err)
 		}
-		o := observation{table: name, tenant: op.Request.Tenant, where: where, params: op.Request.Steps[j].Params}
+		o := observation{table: spec.table, tenant: op.Request.Tenant, where: spec.where, params: op.Request.Steps[j].Params}
 		res := results(op)
 		switch {
 		case op.Outcome == OK && len(res) != len(c.statements[i]):
@@ -645,6 +702,69 @@ func (c *txChecker) checkReads() error {
 		c.add(invariant, "the reads of operation %d see no committed state from LSN %d to LSN %d: %s", op.ID, lower, upper, describeObservations(obs))
 	}
 	return nil
+}
+
+// checkOrders checks the order of the rows of each read with ORDER BY that
+// the server answered: each row comes after the row before it, in the order
+// of the columns of ORDER BY, by the rules of their types. A read in another
+// order is a violation of TX-3: no run of the batches one at a time returns
+// it.
+func (c *txChecker) checkOrders() {
+	for i, op := range c.ops {
+		res := results(op)
+		for j, s := range c.statements[i] {
+			q, ok := s.(*syntax.Query)
+			if !ok || j >= len(res) {
+				continue
+			}
+			// observations reports a read of another form.
+			spec, err := readOf(q)
+			if err != nil || len(spec.order) == 0 {
+				continue
+			}
+			if problem := orderProblem(res[j], spec.order); problem != "" {
+				c.add("TX-3", "statement %d of operation %d returned its rows out of the order of its ORDER BY: %s", j, op.ID, problem)
+			}
+		}
+	}
+}
+
+// orderProblem says where the rows of res are out of the ascending order of
+// the columns order, as the end of a sentence. It returns "" for rows in the
+// order. The load sorts only by the columns of a primary key, which hold no
+// NULL.
+func orderProblem(res StepResult, order []string) string {
+	pos := make([]int, len(order))
+	for k, name := range order {
+		pos[k] = slices.IndexFunc(res.Columns, func(c Column) bool { return c.Name == name })
+		if pos[k] < 0 {
+			return fmt.Sprintf("the result has no column %s", name)
+		}
+	}
+	keyOf := func(row []Value) string {
+		key := make([]Value, len(pos))
+		for k, p := range pos {
+			key[k] = row[p]
+		}
+		return rowText(key)
+	}
+	for r := 1; r < len(res.Rows); r++ {
+		a, b := res.Rows[r-1], res.Rows[r]
+		c := 0
+		for _, p := range pos {
+			var err error
+			if c, err = compareValues(a[p], b[p]); err != nil {
+				return fmt.Sprintf("the rows %d and %d have values of ORDER BY without an order: %v", r-1, r, err)
+			}
+			if c != 0 {
+				break
+			}
+		}
+		if c > 0 {
+			return fmt.Sprintf("the row %d with %s comes before the row %d with %s", r-1, keyOf(a), r, keyOf(b))
+		}
+	}
+	return ""
 }
 
 // done returns the operations whose batch succeeded and is committed, in
@@ -748,12 +868,22 @@ type txModel struct {
 	// table of each name of the namespace public.
 	tables map[catalog.ObjectID]*catalog.Table
 	names  map[string]catalog.ObjectID
-	// rows holds the rows of each table, by their keys.
-	rows map[catalog.ObjectID]map[string][]types.Value
+	// rows holds the rows of each table, by their keys in the Table / State
+	// layer, and keys holds the key of each row of a table by the text of
+	// the key of the row.
+	rows map[catalog.ObjectID]map[string]storedRow
+	keys map[catalog.ObjectID]map[string]string
 	// versions holds the states of each name, in LSN order, after each
 	// commit that changed it. Before its first version, a name has no
 	// table.
-	versions map[string][]tableVersion
+	versions map[string][]*tableVersion
+}
+
+// storedRow is a row that the Table / State layer holds: the text of its
+// key, which rowKey returns, and its values.
+type storedRow struct {
+	key    string
+	values []Value
 }
 
 // tableVersion is the state of a name from LSN up to the next version: the
@@ -761,13 +891,43 @@ type txModel struct {
 type tableVersion struct {
 	lsn   logentry.LSN
 	table *catalog.Table
-	rows  [][]types.Value
-	// all is the set of the texts of all the rows.
+	rows  [][]Value
+	// all is the set of the texts of all the rows, which allRows computes
+	// when a read first needs it.
 	all []string
 }
 
+// allRows returns the set of the texts of all the rows of v.
+func (v *tableVersion) allRows() []string {
+	if v.all == nil {
+		v.all = rowSet(v.rows)
+	}
+	return v.all
+}
+
 func newTxModel() *txModel {
-	return &txModel{tables: map[catalog.ObjectID]*catalog.Table{}, names: map[string]catalog.ObjectID{}, rows: map[catalog.ObjectID]map[string][]types.Value{}, versions: map[string][]tableVersion{}}
+	return &txModel{tables: map[catalog.ObjectID]*catalog.Table{}, names: map[string]catalog.ObjectID{}, rows: map[catalog.ObjectID]map[string]storedRow{}, keys: map[catalog.ObjectID]map[string]string{}, versions: map[string][]*tableVersion{}}
+}
+
+// removeRow removes the row of the table id at the key key.
+func (m *txModel) removeRow(id catalog.ObjectID, key string) {
+	r, ok := m.rows[id][key]
+	if !ok {
+		return
+	}
+	delete(m.rows[id], key)
+	if m.keys[id][r.key] == key {
+		delete(m.keys[id], r.key)
+	}
+}
+
+// putRow puts the row r into the table id at the key key.
+func (m *txModel) putRow(id catalog.ObjectID, key string, r storedRow) {
+	if m.rows[id] == nil {
+		m.rows[id], m.keys[id] = map[string]storedRow{}, map[string]string{}
+	}
+	m.rows[id][key] = r
+	m.keys[id][r.key] = key
 }
 
 // entryChanges are the changes of one entry to the catalog and the rows.
@@ -779,16 +939,22 @@ type entryChanges struct {
 	// counter says that the entry writes the id_counter.
 	counter bool
 	// puts holds the value of each row that the entry writes, by its key,
-	// and rowTables the table of each such key.
+	// and rowTables the table of each such key. stored holds the row that
+	// each such key and value decode to, and broken why a key and a value do
+	// not decode.
 	puts      map[string][]byte
 	rowTables map[string]*catalog.Table
+	stored    map[string]storedRow
+	broken    map[string]error
 	// orphans are the keys of the rows that the entry writes into a table
 	// that has no descriptor, in the order of the entry. The model has no
 	// table to hold them.
 	orphans [][]byte
 	// deletes are the keys that the entry deletes, and other the keys of
-	// any other write.
+	// any other write. deletedRows holds the row of each key of deletes that
+	// is the key of a row of a table with a descriptor, and that decodes.
 	deletes, other [][]byte
+	deletedRows    map[string]rowRef
 	// records holds the value of each record of an idempotency key that the
 	// entry writes, by its key, and recordDeletes are the keys of the
 	// records that it deletes.
@@ -804,7 +970,7 @@ type entryChanges struct {
 
 // decode returns the changes of the entry e on the state of m.
 func (m *txModel) decode(e logentry.Entry) (*entryChanges, error) {
-	ch := &entryChanges{names: map[string]catalog.ObjectID{}, tables: map[catalog.ObjectID]*catalog.Table{}, puts: map[string][]byte{}, rowTables: map[string]*catalog.Table{}, records: map[string][]byte{}}
+	ch := &entryChanges{names: map[string]catalog.ObjectID{}, tables: map[catalog.ObjectID]*catalog.Table{}, puts: map[string][]byte{}, rowTables: map[string]*catalog.Table{}, stored: map[string]storedRow{}, broken: map[string]error{}, deletedRows: map[string]rowRef{}, records: map[string][]byte{}}
 	var rowPuts []logentry.TablePut
 	for _, eff := range e.Mutations {
 		switch eff := eff.(type) {
@@ -875,6 +1041,30 @@ func (m *txModel) decode(e logentry.Entry) (*entryChanges, error) {
 		}
 		ch.puts[string(p.Key)] = p.Value
 		ch.rowTables[string(p.Key)] = t
+		if r, err := decodeRow(t, p.Key, p.Value); err != nil {
+			ch.broken[string(p.Key)] = err
+		} else {
+			ch.stored[string(p.Key)] = r
+		}
+	}
+	for _, key := range ch.deletes {
+		if !bytes.HasPrefix(key, keys.TableRow.Tag()) {
+			continue
+		}
+		id, err := rowTable(key)
+		if err != nil {
+			continue
+		}
+		t, ok := ch.tables[id]
+		if !ok {
+			t, ok = m.tables[id]
+		}
+		if !ok {
+			continue
+		}
+		if text, err := keyText(t, key); err == nil {
+			ch.deletedRows[string(key)] = rowRef{table: id, key: text}
+		}
 	}
 	return ch, nil
 }
@@ -900,14 +1090,11 @@ func (ch *entryChanges) markers(m *txModel) []int64 {
 	}
 	var out []int64
 	for key, t := range ch.rowTables {
-		if t.ID != id {
+		r, ok := ch.stored[key]
+		if t.ID != id || !ok || len(r.values) != 1 || r.values[0].Int64 == nil {
 			continue
 		}
-		row, err := access.Table{Def: t}.DecodeRow([]byte(key), ch.puts[key])
-		if err != nil || len(row) != 1 || row[0].IsNull() || row[0].Kind() != types.Int64 {
-			continue
-		}
-		out = append(out, row[0].AsInt64())
+		out = append(out, *r.values[0].Int64)
 	}
 	slices.Sort(out)
 	return out
@@ -947,7 +1134,7 @@ func (m *txModel) apply(lsn logentry.LSN, ch *entryChanges) error {
 		for id, rows := range m.rows {
 			for key := range rows {
 				if span.Contains([]byte(key)) {
-					delete(rows, key)
+					m.removeRow(id, key)
 					tableChanged(id)
 				}
 			}
@@ -960,7 +1147,7 @@ func (m *txModel) apply(lsn logentry.LSN, ch *entryChanges) error {
 			if err != nil {
 				return err
 			}
-			delete(m.rows[id], string(key))
+			m.removeRow(id, string(key))
 			tableChanged(id)
 		case bytes.HasPrefix(key, keys.Name.Tag()):
 			ns, name, err := catalog.DecodeNameKey(key)
@@ -986,43 +1173,38 @@ func (m *txModel) apply(lsn logentry.LSN, ch *entryChanges) error {
 		m.names[name] = id
 		changed[name] = true
 	}
-	for key, value := range ch.puts {
+	for key := range ch.puts {
 		t := ch.rowTables[key]
-		if m.rows[t.ID] == nil {
-			m.rows[t.ID] = map[string][]types.Value{}
-		}
 		// The model keeps a NULL in a column that does not allow NULL, and
 		// has no row at a key whose value does not decode: the check of TX-5
 		// reports both.
-		if row, err := (access.Table{Def: nullable(t)}).DecodeRow([]byte(key), value); err == nil {
-			m.rows[t.ID][key] = row
-		} else {
-			delete(m.rows[t.ID], key)
+		m.removeRow(t.ID, key)
+		if r, ok := ch.stored[key]; ok {
+			m.putRow(t.ID, key, r)
 		}
 		tableChanged(t.ID)
 	}
 	for name := range changed {
 		id, ok := m.names[name]
 		if !ok {
-			m.versions[name] = append(m.versions[name], tableVersion{lsn: lsn})
+			m.versions[name] = append(m.versions[name], &tableVersion{lsn: lsn})
 			continue
 		}
-		rows := slices.Collect(maps.Values(m.rows[id]))
-		all, err := typedRowSet(rows)
-		if err != nil {
-			return fmt.Errorf("the rows of the table %s at LSN %d: %w", name, lsn, err)
+		var rows [][]Value
+		for _, r := range m.rows[id] {
+			rows = append(rows, r.values)
 		}
-		m.versions[name] = append(m.versions[name], tableVersion{lsn: lsn, table: m.tables[id], rows: rows, all: all})
+		m.versions[name] = append(m.versions[name], &tableVersion{lsn: lsn, table: m.tables[id], rows: rows})
 	}
 	return nil
 }
 
 // version returns the state of the table name at lsn.
-func (m *txModel) version(name string, lsn logentry.LSN) tableVersion {
+func (m *txModel) version(name string, lsn logentry.LSN) *tableVersion {
 	vs := m.versions[name]
 	k := sort.Search(len(vs), func(k int) bool { return vs[k].lsn > lsn })
 	if k == 0 {
-		return tableVersion{}
+		return &tableVersion{}
 	}
 	return vs[k-1]
 }
@@ -1055,9 +1237,11 @@ func (m *txModel) matches(obs []observation, lsn logentry.LSN) (bool, error) {
 		if !o.exists {
 			continue
 		}
-		want := v.all
-		if o.where != nil || o.tenant != "" && v.table.HasTenant() {
-			var rows [][]types.Value
+		var want []string
+		if o.where == nil && (o.tenant == "" || !v.table.HasTenant()) {
+			want = v.allRows()
+		} else {
+			var rows [][]Value
 			for _, row := range v.rows {
 				if o.tenant != "" && !rowTenantIs(v.table, row, o.tenant) {
 					continue
@@ -1070,29 +1254,11 @@ func (m *txModel) matches(obs []observation, lsn logentry.LSN) (bool, error) {
 					rows = append(rows, row)
 				}
 			}
-			var err error
-			if want, err = typedRowSet(rows); err != nil {
-				return false, err
-			}
+			want = rowSet(rows)
 		}
 		if !slices.Equal(want, o.rows) {
 			return false, nil
 		}
 	}
 	return true, nil
-}
-
-// typedRowSet returns the rowSet of rows of the Table / State layer.
-func typedRowSet(rows [][]types.Value) ([]string, error) {
-	out := make([][]Value, len(rows))
-	for i, row := range rows {
-		out[i] = make([]Value, len(row))
-		for j, v := range row {
-			var err error
-			if out[i][j], err = valueOf(v); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return rowSet(out), nil
 }
