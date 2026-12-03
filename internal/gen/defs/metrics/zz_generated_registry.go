@@ -84,7 +84,7 @@ func (c labeledFuncCollector) Collect(ch chan<- prometheus.Metric) {
 
 // Items returns the items of the list, in the order of the list.
 func Items() []Item {
-	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaTxHistoryBytes, OsmiaTxHistoryLimitConflictsTotal, OsmiaQueriesActive, OsmiaSnapshotOldestAgeSeconds, OsmiaCatalogVersions, OsmiaJobsActive, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, OsmiaMemoryLimitBytes, OsmiaCheckpointPendingWalBytes, OsmiaAuthFailuresTotal, OsmiaTlsCertificateExpiryTimestampSeconds, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds, OsmiaStorageWriteBufferBytes, OsmiaStorageWriteStallSecondsTotal, OsmiaStorageWriteBufferRangeDeletions, OsmiaStorageLevel0Runs, OsmiaStorageMergePendingBytes, OsmiaStorageExtraSlices, OsmiaStorageManifestBytes, OsmiaStorageStepBytesTotal, OsmiaStoragePinnedBytes, OsmiaStorageCacheBytes, OsmiaStorageOpenFiles, OsmiaStorageDeletedDataOldestAgeSeconds, OsmiaStorageDeletedDataFiles, OsmiaStorageValueGarbageBytes, OsmiaStorageFiles}
+	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaTxHistoryBytes, OsmiaTxHistoryLimitConflictsTotal, OsmiaQueriesActive, OsmiaSnapshotOldestAgeSeconds, OsmiaCatalogVersions, OsmiaIdempotencyRecords, OsmiaIdempotencyRecordBytes, OsmiaJobsActive, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, OsmiaMemoryLimitBytes, OsmiaCheckpointPendingWalBytes, OsmiaAuthFailuresTotal, OsmiaTlsCertificateExpiryTimestampSeconds, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds, OsmiaStorageWriteBufferBytes, OsmiaStorageWriteStallSecondsTotal, OsmiaStorageWriteBufferRangeDeletions, OsmiaStorageLevel0Runs, OsmiaStorageMergePendingBytes, OsmiaStorageExtraSlices, OsmiaStorageManifestBytes, OsmiaStorageStepBytesTotal, OsmiaStoragePinnedBytes, OsmiaStorageCacheBytes, OsmiaStorageOpenFiles, OsmiaStorageDeletedDataOldestAgeSeconds, OsmiaStorageDeletedDataFiles, OsmiaStorageValueGarbageBytes, OsmiaStorageFiles}
 }
 
 // OsmiaBuildInfoMetric is the gauge osmia_build_info in a Registry.
@@ -642,6 +642,58 @@ func (m *OsmiaCatalogVersionsMetric) Set(n float64) { m.v.WithLabelValues().Set(
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaCatalogVersionsFunc(f func() (float64, error)) error {
 	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_catalog_versions", "The number of catalog versions whose decoded catalog the leader keeps: the newest one, and each one that a live snapshot of a transaction or a `Query` holds", nil, nil), typ: prometheus.GaugeValue, f: f})
+}
+
+// OsmiaIdempotencyRecordsMetric is the gauge osmia_idempotency_records in a Registry.
+type OsmiaIdempotencyRecordsMetric struct {
+	v *prometheus.GaugeVec
+}
+
+// RegisterOsmiaIdempotencyRecords registers the gauge osmia_idempotency_records in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaIdempotencyRecords() (*OsmiaIdempotencyRecordsMetric, error) {
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_idempotency_records", Help: "The number of records of idempotency keys (approximate). A record counts after its expiry time until the DB removes it"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &OsmiaIdempotencyRecordsMetric{v: v}, nil
+}
+
+// Set sets the series with the labels to n.
+func (m *OsmiaIdempotencyRecordsMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
+
+// RegisterOsmiaIdempotencyRecordsFunc registers the gauge osmia_idempotency_records in r.
+// Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaIdempotencyRecordsFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_idempotency_records", "The number of records of idempotency keys (approximate). A record counts after its expiry time until the DB removes it", nil, nil), typ: prometheus.GaugeValue, f: f})
+}
+
+// OsmiaIdempotencyRecordBytesMetric is the gauge osmia_idempotency_record_bytes in a Registry.
+type OsmiaIdempotencyRecordBytesMetric struct {
+	v *prometheus.GaugeVec
+}
+
+// RegisterOsmiaIdempotencyRecordBytes registers the gauge osmia_idempotency_record_bytes in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaIdempotencyRecordBytes() (*OsmiaIdempotencyRecordBytesMetric, error) {
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_idempotency_record_bytes", Help: "The size of the records of idempotency keys (approximate): the bytes of their keys and values. A record counts after its expiry time until the DB removes it"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &OsmiaIdempotencyRecordBytesMetric{v: v}, nil
+}
+
+// Set sets the series with the labels to n.
+func (m *OsmiaIdempotencyRecordBytesMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
+
+// RegisterOsmiaIdempotencyRecordBytesFunc registers the gauge osmia_idempotency_record_bytes in r.
+// Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaIdempotencyRecordBytesFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_idempotency_record_bytes", "The size of the records of idempotency keys (approximate): the bytes of their keys and values. A record counts after its expiry time until the DB removes it", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
 // OsmiaJobsActiveMetric is the gauge osmia_jobs_active in a Registry.

@@ -125,7 +125,7 @@ KV Store の、キーと値の符号化を定める。符号化は、ディス�
 | `index_entry` | `02` | table ID, index ID, tenant ID, indexed values, primary key | Empty | One entry of an index: the values of the indexed columns of one row, and the primary key of the row | data |
 | `unique_entry` | `03` | table ID, constraint ID, tenant ID, constrained values, primary key | Empty | One entry of a unique constraint: the values of the constrained columns of one row, and the primary key of the row | data |
 | `auto_increment` | `04` | table ID, column ID, tenant ID | The counter of the column | The counter of one `AUTO_INCREMENT` column. A table with `TENANT BY` has one counter for each tenant | data |
-| `idempotency_key` | `05` | tenant ID (empty for a transaction with no tenant ID), idempotency key | The hash of the request, the commit time, and the first response | One idempotency key that a committed transaction recorded | data |
+| `idempotency_key` | `05` | tenant ID (empty for a transaction with no tenant ID), idempotency key | The hash of the request, the commit time, the expiry time, and the first response | One idempotency key that a committed transaction recorded | data |
 | `job` | `06` | job ID | The statement, the state, and the progress of the job | One registered job | data |
 | `statement_stats` | `07` | start of the period, tag, fingerprint, gRPC code, reason | The counts and the times of the row | One row of the statement statistics | data |
 | `descriptor` | `08` | object ID | The definition of the object. The definition of a table holds its columns, indexes, constraints, highest IDs, and key encoding versions. The definition of a Consumer holds whether it is paused | The definition of one namespace, table, Stream, or Consumer | catalog |

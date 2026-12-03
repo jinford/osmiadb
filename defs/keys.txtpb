@@ -66,7 +66,7 @@ kinds {
   tag: "05"
   parts: "tenant ID (empty for a transaction with no tenant ID)"
   parts: "idempotency key"
-  value: "The hash of the request, the commit time, and the first response"
+  value: "The hash of the request, the commit time, the expiry time, and the first response"
   description: "One idempotency key that a committed transaction recorded"
   encodings: "tenant"
   encodings: "opaque"

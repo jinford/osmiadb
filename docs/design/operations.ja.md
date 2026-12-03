@@ -170,6 +170,8 @@
 | `osmia_queries_active` | gauge | `kind` | The number of running `Query` calls and transactions | leader |
 | `osmia_snapshot_oldest_age_seconds` | gauge | — | The age of the oldest live snapshot of a transaction or a `Query`, in the time of the leader. 0 when no snapshot is live | leader |
 | `osmia_catalog_versions` | gauge | — | The number of catalog versions whose decoded catalog the leader keeps: the newest one, and each one that a live snapshot of a transaction or a `Query` holds | leader |
+| `osmia_idempotency_records` | gauge | — | The number of records of idempotency keys (approximate). A record counts after its expiry time until the DB removes it | leader |
+| `osmia_idempotency_record_bytes` | gauge | — | The size of the records of idempotency keys (approximate): the bytes of their keys and values. A record counts after its expiry time until the DB removes it | leader |
 | `osmia_jobs_active` | gauge | `state` | The number of jobs that are not complete (`RUNNING`, `PAUSED`, and `FAILED` of DML jobs) | leader |
 | `osmia_table_rows` | gauge | `schema_name`, `table_name` | The number of rows (approximate) | leader |
 | `osmia_table_size_bytes` | gauge | `schema_name`, `table_name` | The size of the table and its indexes | leader |
@@ -322,6 +324,8 @@
 * 次のものは、対象の外である。
   * `DELETE` で消した行と、`UPDATE` が書き換える前の値。これらが消える時点は、決めない。
     * 理由：これらは、範囲を持たない。上限を設けるには、1 行を消すたびに、その行を持つファイルを書き直すことになる。多くのデータを、上限のある形で消すには、`TRUNCATE` か `PURGE TENANT` を使う。
+  * 期限を過ぎて消えた冪等キーの記録（[冪等キー](transactions.ja.md#冪等キーidempotency_key)）。`DELETE` で消した行と同じく、ファイルから消える時点は、決めない。
+    * 理由：記録は、`DELETE` で消した行と同じく、範囲を持たない。
   * 削除した列の値。その行を次に書くまで、行に残る（[領域の回収](schema-changes.ja.md#領域の回収)）。
   * ファイルを消した後に、ファイルシステムとディスクに残るブロック。DB は、ファイルの外のブロックを書き換えられない。
 
