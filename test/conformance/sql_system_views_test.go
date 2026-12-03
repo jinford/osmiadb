@@ -155,11 +155,11 @@ func TestSystemViewsReadTheDefinitionsOfTheTransaction(t *testing.T) {
 }
 
 // The namespace system is read-only: a statement that writes in a view, or
-// creates, changes, or drops an object in the namespace, fails with
-// INVALID_REQUEST, also with IF EXISTS and IF NOT EXISTS. A name that no
-// view has fails as a table that does not exist. Each view of the list of
-// the views returns its columns, or fails with UNIMPLEMENTED when the server
-// does not build it.
+// creates, changes, or drops an object in the namespace, or drops the
+// namespace, fails with INVALID_REQUEST, also with IF EXISTS and IF NOT
+// EXISTS. A name that no view has fails as a table that does not exist.
+// Each view of the list of the views returns its columns, or fails with
+// UNIMPLEMENTED when the server does not build it.
 func TestSystemViewsAreReadOnly(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -182,6 +182,8 @@ func TestSystemViewsAreReadOnly(t *testing.T) {
 				"DROP TABLE system.tables",
 				"DROP TABLE IF EXISTS system.tables",
 				"DROP TABLE IF EXISTS system.nope",
+				"DROP SCHEMA system",
+				"DROP SCHEMA IF EXISTS system CASCADE",
 			} {
 				cl.fails(t, readOnly, sqlStep(sql))
 			}

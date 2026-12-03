@@ -44,11 +44,6 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
-// Namespace is the name of the namespace of the system views. The catalog
-// has no namespace of this name: the views are the objects of the
-// namespace, and no statement creates, changes, or drops an object in it.
-const Namespace = "system"
-
 // Context is what a reader of a view reads, in one run of a statement.
 type Context struct {
 	// Catalog reads the definitions, and Look reads the keys, as the
