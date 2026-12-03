@@ -115,6 +115,21 @@ func TestExpressions(t *testing.T) {
 		{"MAP[1 => MAP[2 => 3]]", "(map (=> 1 (map (=> 2 3))))"},
 		{"MAP['a' => 1]['a']", "(index (map (=> 'a' 1)) 'a')"},
 
+		// Fields of a Struct. Names joined by '.' are one reference, which
+		// bind splits into the table, the column, and the fields. After any
+		// other operand, .name is a postfix operator.
+		{"a.b.c.d.e", "a.b.c.d.e"},
+		{"(a).b", "(. a b)"},
+		{"(a.b).c.d", "(. (. a.b c) d)"},
+		{"arr[1].x", "(. (index arr 1) x)"},
+		{"a.b[1].c[2]", "(index (. (index a.b 1) c) 2)"},
+		{"STRUCT(1 AS a).a", "(. (struct (as 1 a)) a)"},
+		{"f(x).a", "(. (call f x) a)"},
+		{"(s).\"order\"", "(. s \"order\")"},
+		{"m['k'].a->'j'", "(-> (. (index m 'k') a) 'j')"},
+		{"-(s).a", "(neg (. s a))"},
+		{"(s).a * 2", "(* (. s a) 2)"},
+
 		// Conditional expressions, casts, and calls.
 		{"CASE WHEN x = 0 THEN 0 ELSE 10 / x END", "(case nil (= x 0) 0 (/ 10 x))"},
 		{"CASE x WHEN 1 THEN 'a' WHEN 2 THEN 'b' END", "(case x 1 'a' 2 'b' nil)"},
@@ -168,7 +183,9 @@ func TestExpressionErrors(t *testing.T) {
 		{"SELECT a IS DISTINCT b", 21, "expected FROM, found a name"},
 		{"SELECT a BETWEEN 1 OR 2", 19, "expected AND, found a reserved word"},
 		{"SELECT doc->k", 12, "expected a string literal, found a name"},
-		{"SELECT a.b.c.d", 12, "a reference to a column has at most three names"},
+		{"SELECT (s).", 11, "expected the name of a field, found the end of the statement"},
+		{"SELECT (s).*", 11, "expected the name of a field, found '*'"},
+		{"SELECT a.b.", 11, "expected a name, found the end of the statement"},
 		{"SELECT CASE END", 12, "expected an expression, found a reserved word"},
 		{"SELECT CASE WHEN a THEN b", 25, "expected END, found the end of the statement"},
 		{"SELECT CAST(a AS VARCHAR)", 17, "expected a type, found a name that is not a type"},

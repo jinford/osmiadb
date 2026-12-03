@@ -75,7 +75,11 @@ func dumpTo(b *strings.Builder, n any) {
 		dumpTo(b, n.First)
 		for _, s := range n.Steps {
 			b.WriteByte(' ')
-			dumpTo(b, s.Y)
+			if s.Op == OpField {
+				dumpTo(b, s.Name)
+			} else {
+				dumpTo(b, s.Y)
+			}
 			b.WriteByte(')')
 		}
 	case *Chain:
@@ -361,7 +365,7 @@ var binaryNames = map[BinaryOp]string{
 	OpAdd: "+", OpSub: "-", OpMul: "*", OpDiv: "/", OpMod: "%",
 	OpEq: "=", OpNe: "!=", OpLt: "<", OpLe: "<=", OpGt: ">", OpGe: ">=",
 	OpDistinct: "distinct-from", OpNotDistinct: "not-distinct-from",
-	OpJSON: "->", OpJSONText: "->>", OpIndex: "index",
+	OpJSON: "->", OpJSONText: "->>", OpIndex: "index", OpField: ".",
 }
 
 func not(n bool, name string) string {
