@@ -191,6 +191,9 @@ func (b *binder) compileAs(e syntax.Expr, sc *scope, want expect) (*Expr, error)
 	case *syntax.Cast:
 		return b.compileCast(e, sc)
 	case *syntax.Param:
+		if err := b.rule.param(e.Pos()); err != nil {
+			return nil, err
+		}
 		return b.param(e.Index), nil
 	case *syntax.ColumnRef:
 		return b.compileColumnRef(e, sc)
