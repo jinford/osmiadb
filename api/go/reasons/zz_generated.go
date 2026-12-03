@@ -388,7 +388,7 @@ var fieldTable = [...]fieldEntry{
 	{name: "constraint"},
 	{name: "column"},
 	{name: "leaderAddress"},
-	{name: "limit", values: []string{"row", "request", "response", "event", "statement_memory", "writes", "read_record", "transactions_in_progress"}},
+	{name: "limit", values: []string{"row", "request", "response", "event", "statement_memory", "computed_value", "writes", "read_record", "transactions_in_progress"}},
 	{name: "jobId"},
 	{name: "sqlOffset"},
 }

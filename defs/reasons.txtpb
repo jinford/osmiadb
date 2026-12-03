@@ -184,7 +184,7 @@ errors {
 errors {
   name: "SIZE_LIMIT_EXCEEDED"
   code: RESOURCE_EXHAUSTED
-  situation: "A row, a request, a response, an event, or the working memory of a statement exceeded its size limit"
+  situation: "A row, a request, a response, an event, the working memory of a statement, or a value that an expression computes exceeded its size limit"
   retry: RETRY_NEVER
 }
 errors {
@@ -299,6 +299,7 @@ metadata_fields {
   values: "response"
   values: "event"
   values: "statement_memory"
+  values: "computed_value"
   values: "writes"
   values: "read_record"
   values: "transactions_in_progress"
