@@ -19,28 +19,31 @@
 | `INTERVAL` | 固定長の期間（マイクロ秒精度の `INT64` 範囲、負値可） | ○ | ○ | ○ | ○ | ○ | `INTERVAL '30 minutes'` |
 | `JSON` | 正しい JSON 文書 | ○（内容一致） | × | × | × | ○ | `JSON '{"a":1}'` |
 | `Array(T)` | 同じ型の値の並び（`T` は `Array`・`JSON`・`Nullable` 以外） | ○ | × | × | ○（multi-valued） | × | `ARRAY['a', 'b']` |
+| `Struct(<名前> T, ...)` | 名前の付いたフィールドの組 | ○ | × | × | × | ○ | `STRUCT(1 AS id, 'x' AS name)` |
+| `Map(K, V)` | キーから値への対応（キーの順に並ぶ） | ○ | × | × | × | × | `MAP['color' => 'red']` |
 
 * 幅の違う整数型（`INT32` など）は持たない。
-* Map 型と Struct 型は持たない。キーと値の組や動的な属性は `JSON` で表す。
+* 列挙型（`Enum`）は持たない。値の集合を閉じるには、`CHECK (col IN (...))` 制約を書く。同じことを書く方法を 2 つにしないためである（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
+* 形の決まった値の組は `Struct` で、キーと値の対応は `Map` で、形の決まらない文書は `JSON` で表す。
 * `STRING`、`BYTES`、`JSON` に型レベルの長さ指定（`VARCHAR(n)` など）は持たない（[型の上限](limits.ja.md#型の上限)）。
 
 ## `NULL`
 
 * 列は既定で `NULL` を許さない。`NULL` を許す列は、`Nullable(STRING)` のように型を包んで宣言する。
 * `NULL` を許さない列に `NULL` を入れようとした場合は、エラー（`NOT_NULL_VIOLATION`）とする。
-* `Nullable(Nullable(T))`、`Nullable(Array(T))`、`Array(Nullable(T))` は作れない。これらの型を書いた文は、エラー（`SQL_SYNTAX`）とする。DB が持たない型であり、文法にないためである（[エラー](api.ja.md#エラー)）。
+* `Nullable(Nullable(T))`、`Nullable(Array(T))`、`Array(Nullable(T))`、`Nullable(Map(K, V))`、`Map(K, Nullable(V))` は作れない。これらの型を書いた文は、エラー（`SQL_SYNTAX`）とする。DB が持たない型であり、文法にないためである（[エラー](api.ja.md#エラー)）。
 
 `NULL` が関わる操作は、次の規則に従う。
 
 | 操作 | `NULL` の扱い |
 | --- | --- |
 | 比較演算（`=`、`!=`、`<`、`<=`、`>`、`>=`） | 片方でも `NULL` なら `UNKNOWN`（SQL の 3 値論理）。`NULL = NULL` は `UNKNOWN` |
-| `IS [NOT] NULL`、`IS [NOT] DISTINCT FROM` | 常に `TRUE` または `FALSE` を返す。`NULL IS NOT DISTINCT FROM NULL` は `TRUE` |
+| `IS [NOT] NULL`、`IS [NOT] DISTINCT FROM` | 常に `TRUE` または `FALSE` を返す。`NULL IS NOT DISTINCT FROM NULL` は `TRUE`。`IS [NOT] DISTINCT FROM` は、`Struct` のフィールドと、`Array` と `Map` の中の `NULL` どうしも、同じ値とみなす。`IS [NOT] NULL` は、値の全体が `NULL` かを見る。`Struct` のフィールドの中は見ない |
 | 論理演算（`AND`、`OR`、`NOT`） | SQL 標準の 3 値論理（`FALSE AND UNKNOWN` は `FALSE`、`TRUE OR UNKNOWN` は `TRUE`） |
 | `WHERE`、`HAVING` | `TRUE` の行だけを通す（`FALSE` と `UNKNOWN` は除く） |
 | `CHECK` 制約 | `FALSE` のときだけ違反とする（`TRUE` と `UNKNOWN` は通す） |
 | `ORDER BY` | 既定では `ASC` で末尾（`NULLS LAST`）、`DESC` で先頭（`NULLS FIRST`）。`NULLS FIRST` / `NULLS LAST` で明示できる |
-| `GROUP BY`、`DISTINCT` | すべての `NULL` を同じグループ・同じ値としてまとめる |
+| `GROUP BY`、`DISTINCT` | すべての `NULL` を同じグループ・同じ値としてまとめる。`Struct` のフィールドと、`Array` と `Map` の中の `NULL` も同じである |
 | `UNIQUE` 制約、`ON CONFLICT` | 複数の `NULL` は互いに異なるとみなし、重複として扱わない |
 | 集計関数 | `count(*)` 以外は `NULL` を無視する（[集計関数](expressions.ja.md#集計関数)） |
 
@@ -87,13 +90,18 @@
 | `BYTES` | `STRING` | 正しい UTF-8 であれば変換する。不正なバイト列はエラー（`INVALID_VALUE`） |
 | `STRING` / `BYTES` | `JSON` | 正しい JSON 文書（`BYTES` は UTF-8）であれば変換する。不正ならエラー（`INVALID_VALUE`） |
 | `JSON` | `STRING` / `BYTES` | [`JSON`](#json) に定めた形の文字列（またはその UTF-8 バイト列）に変換する。JSON 文字列の値自体を取り出すには `json_value` / `->>` を使う |
-| `JSON` | `Array(T)` | JSON 配列の要素を、1 つずつ `T` に変換する（下記）。JSON 配列でなければエラー（`INVALID_VALUE`） |
+| `JSON` | `Array(T)`、`Struct(...)`、`Map(STRING, V)` | 下記の規則で変換する |
+| `Struct(...)`、`Map(STRING, V)` | `JSON` | JSON オブジェクトにする。値を JSON にする対応は、`json_object` と同じである（[JSON](expressions.ja.md#json)） |
 | `TIMESTAMP` | `DATE` | `TIMESTAMP('<tz>')` のタイムゾーン（引数なしは UTC）における暦の日付を返す |
 | `DATE` | `TIMESTAMP` / `TIMESTAMP('<tz>')` | 指定されたタイムゾーン（引数なしは UTC）で、その日が始まる瞬間を返す。その日に `00:00:00` がない場合も、エラーにしない |
 
-`JSON` から `Array(T)` への変換では、JSON 配列の要素を、次の表のとおりに `T` に変換する。
+* `Struct` と `Map` を `STRING` に直接変換する `CAST` は持たない。`JSON` を経て変換する。文字列の形を 2 つ持たないためである（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
+* ある `Struct` の型から、別の `Struct` の型への `CAST` は持たない。フィールドを名前で対応させるか、位置で対応させるかが、1 つに決まらないためである。値を別の形にするには、`STRUCT(...)` で組み立てる。
+* `STRING` 以外のキーを持つ `Map` と、`JSON` の間の変換は持たない。
 
-| `T` | 受け付ける要素 | 変換 |
+`JSON` から `Array(T)`、`Struct(...)`、`Map(STRING, V)` への変換では、JSON の値を、次の表のとおりに変換する。`Array` の要素と、`Struct` のフィールドと、`Map` の値も、同じ表で変換する。
+
+| 型 | 受け付ける値 | 変換 |
 | --- | --- | --- |
 | `BOOL` | `true`、`false` | そのまま |
 | `INT64`、`UINT64`、`DECIMAL(p, s)` | 数値 | 数値の表す値が `T` で正確に表せれば、その値にする。表せなければエラー（`VALUE_OUT_OF_RANGE`） |
@@ -101,12 +109,14 @@
 | `STRING` | 文字列 | 文字列の中身 |
 | `UUID`、`TIMESTAMP`、`DATE`、`INTERVAL` | 文字列 | 文字列の中身を、[文字列との変換](#文字列との変換)の「文字列から読むとき」の規則で読む |
 | `BYTES` | 文字列 | Base64 として読む（RFC 4648 の標準の文字と、`=` の詰め物） |
+| `Array(T)` | 配列 | 要素を、1 つずつ `T` に変換する。空の配列は、空の配列になる |
+| `Struct(...)` | オブジェクト | キーとフィールドを、名前で対応させる。オブジェクトにないフィールドは、`Nullable` なら `NULL` にし、そうでなければエラー（`INVALID_VALUE`）とする。どのフィールドにも当たらないキーは、エラー（`INVALID_VALUE`）とする |
+| `Map(STRING, V)` | オブジェクト | キーと値の組を、1 つずつ `Map` のキーと値にする |
+| `Nullable(T)` | `null`、または `T` が受け付ける値 | `null` は `NULL` にする。それ以外は `T` として変換する |
 
-* 要素の種類が表と違う場合は、エラー（`INVALID_VALUE`）とする。数値を `STRING` にすることも、文字列を数値にすることもしない。
-* 要素が JSON の `null`、オブジェクト、配列の場合も、エラー（`INVALID_VALUE`）とする。
-* 空の JSON 配列は、空の配列になる。
+* 値の種類が表と違う場合は、エラー（`INVALID_VALUE`）とする。数値を `STRING` にすることも、文字列を数値にすることもしない。`Nullable` でない型に `null` を変換する場合も、同じである。
 * `1.0` と `1e2` は、`INT64` に変換できる。`1.5` は変換できない。
-* この対応は、`json_array` が SQL の値を JSON にするときの対応（[JSON](expressions.ja.md#json)）の逆である。
+* この対応は、`json_object` と `json_array` が SQL の値を JSON にするときの対応（[JSON](expressions.ja.md#json)）の逆である。
 
 ### 文字列との変換
 
@@ -249,9 +259,55 @@
 
 ### 配列（`Array(T)`）
 
-* 要素の型 `T` には、`Array`、`JSON`、`Nullable` 以外の型を使える。配列の配列および `NULL` 要素（`Array(Nullable(T))`）は作れない。
+* 要素の型 `T` には、`Array`、`JSON`、`Nullable` 以外の型を使える。`Struct` と `Map` も使える（`Array(Struct(...))` で明細の行を表せる）。配列の配列および `NULL` 要素（`Array(Nullable(T))`）は作れない。
 * 列そのものを `NULL` にはできない（`Nullable(Array(T))` は作れない）。値がないことは空の配列で表す。
 * リテラルは `ARRAY['a', 'b']` のように書く。空の配列は、列への代入など型が定まる文脈では `ARRAY[]` と書け、それ以外では `CAST(ARRAY[] AS Array(STRING))` のように型を明示する。
-* 比較は `=` だけができる（長さと各位置の要素がすべて等しいとき `TRUE`）。大小の比較、主キー、ユニーク制約には使えない。
-* 索引は multi-valued index として機能する（[索引](tables.ja.md#索引)）。
+* 比較は `=` だけができる（長さと各位置の要素がすべて等しいとき `TRUE`）。要素に `NULL` のフィールドがある場合の規則は、[`Struct`](#struct) にある。大小の比較、主キー、ユニーク制約には使えない。
+* 索引は multi-valued index として機能する（[索引](tables.ja.md#索引)）。要素の型が `Struct` か `Map` の配列には、索引を張れない。
 * 要素の参照と操作のための関数は、[配列](expressions.ja.md#配列)にある。
+
+### `Struct`
+
+* `Struct(<名前> T, ...)` は、名前の付いたフィールドを、書いた順に持つ。フィールドは 1 つ以上である。例：`Struct(id INT64, name Nullable(STRING))`。
+* フィールドの型には、すべての型を使える。`Nullable(T)`、`Array(T)`、`Map(K, V)`、`Struct(...)`、`JSON` も使える。
+* フィールドの名前に使える文字と長さは、[名前の規則](limits.ja.md#名前の規則)にある。1 つの `Struct` の中で、同じ名前を 2 回使った場合は、エラー（`INVALID_REQUEST`）とする。
+* フィールドの数と入れ子の深さの上限は、[型の上限](limits.ja.md#型の上限)にある。
+* 2 つの `Struct` の型は、フィールドの名前、順、型がすべて同じときだけ、同じ型である。違う型の `Struct` どうしの比較と代入は、エラー（`TYPE_MISMATCH`）とする。
+* `Nullable` でないフィールドに `NULL` を持つ `Struct` を作ろうとした場合は、エラー（`INVALID_VALUE`）とする。
+* `Nullable(Struct(...))` の `NULL`（値の全体がない）と、フィールドが `NULL` の `Struct` は、別の値である。`IS [NOT] NULL` の規則は、[`NULL`](#null) にある。
+* 主キー、ユニーク制約、索引には使えない。フィールドに索引を張る場合は、[生成列](tables.ja.md#生成列)に取り出して索引を張る。
+* フィールドの参照は、[フィールドの参照](expressions.ja.md#フィールドの参照)にある。
+
+**リテラル。** `STRUCT(<式> AS <名前>, ...)` と書く。
+
+* 例：`STRUCT(1 AS id, 'x' AS name)` の型は、`Struct(id INT64, name STRING)` である。
+* 列への代入など、型が定まる文脈では、`STRUCT(1, 'x')` のように、名前を省いて位置で書ける。各フィールドの式は、そのフィールドの型を期待される型とする（[定数リテラルの型](#定数リテラルの型)）。
+* 名前を書くフィールドと、省くフィールドを、1 つのリテラルに混ぜることはできない。型が定まらない文脈で名前を省いた場合は、エラー（`TYPE_MISMATCH`）とする。
+
+**等しさ。** `=` は、同じ型の `Struct` どうしを、フィールドの順に比べる。比較演算の 3 値論理に従う（[`NULL`](#null)）。
+
+* どれかのフィールドが `FALSE` なら、`FALSE` とする。
+* `FALSE` のフィールドがなく、`UNKNOWN` のフィールドがあれば、`UNKNOWN` とする。
+* すべてのフィールドが `TRUE` なら、`TRUE` とする。
+* 要素に `Struct` を持つ `Array` と `Map` の `=` も、要素の結果を同じ規則で組み合わせる。長さ、またはキーの集合が違う場合は、`FALSE` とする。
+* 理由：比べ方の規則を 1 つにするためである。式で組み立てた値と、保存した値を、別の規則で比べることはしない（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
+
+### `Map`
+
+* `Map(K, V)` は、キーから値への対応である。1 つのキーは、多くても 1 つの値を持つ。
+* キーの型 `K` は、`<` で比べられるスカラー型である。`BOOL`、`INT64`、`UINT64`、`DECIMAL(p, s)`、`FLOAT64`、`STRING`、`BYTES`、`UUID`、`TIMESTAMP`、`DATE`、`INTERVAL` を使える。キーは `NULL` にならない。
+* 値の型 `V` には、`Nullable` 以外のすべての型を使える。キーがないことと、値が `NULL` であることを、2 つの「ない」にしないためである。
+* キーまたは値の型がこの規則に合わない `Map` は作れない。その型を書いた文は、エラー（`SQL_SYNTAX`）とする（[`NULL`](#null) と同じ理由である）。
+* 値がないことは、空の `Map` で表す（`Nullable(Map(K, V))` は作れない）。`Array(T)` と同じ規則である。
+* 同じキーを 2 回持つ `Map` と、キーか値に `NULL` を持つ `Map` を作ろうとした場合は、エラー（`INVALID_VALUE`）とする。重なったキーのどちらかを、黙って残すことはしない。
+* `Map` は、要素をキーの昇順に並べて持つ。並びは、キーの型の `<` で決める。書いた順と、送った順は、残らない。
+* 主キー、ユニーク制約、索引には使えない。
+* キーで値を引く方法は、[`Map` の参照](expressions.ja.md#map-の参照)にある。
+
+**リテラル。** `MAP[<キー> => <値>, ...]` と書く。
+
+* 例：`MAP['color' => 'red', 'size' => 'L']` の型は、`Map(STRING, STRING)` である。
+* 空の `Map` は、列への代入など型が定まる文脈では `MAP[]` と書け、それ以外では `CAST(MAP[] AS Map(STRING, INT64))` のように型を明示する。
+* すべてのキーの型と、すべての値の型は、それぞれ一致しなければならない。型が定まる文脈では、キーの式は `K` を、値の式は `V` を、期待される型とする（[定数リテラルの型](#定数リテラルの型)）。
+
+**等しさ。** 2 つの `Map` は、キーの集合が同じで、同じキーの値がすべて等しいとき、等しい。並びはキーで決まるので、書いた順に関係しない。
