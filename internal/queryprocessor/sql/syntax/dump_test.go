@@ -192,6 +192,12 @@ func dumpTo(b *strings.Builder, n any) {
 				if o.Desc {
 					s += " desc"
 				}
+				switch o.Nulls {
+				case NullsFirst:
+					s += " nulls-first"
+				case NullsLast:
+					s += " nulls-last"
+				}
 				order = append(order, s)
 			}
 			items = append(items, "(order-by "+strings.Join(order, ", ")+")")

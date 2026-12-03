@@ -151,7 +151,16 @@ func (b *binder) orderBy(order []*syntax.OrderItem, list []*syntax.SelectItem, i
 		if !isNull(x.typ) && !x.typ.Kind().Ordered() {
 			return nil, mismatch(o.Expr.Pos(), fmt.Sprintf("ORDER BY takes values of a type with an order, and the expression has the type %s", x.typ))
 		}
-		keys[i] = SortKey{Value: x, Desc: o.Desc}
+		// NULL is after every value in an ascending order, and before every
+		// value in a descending one, unless NULLS says where it is.
+		nullsFirst := o.Desc
+		switch o.Nulls {
+		case syntax.NullsFirst:
+			nullsFirst = true
+		case syntax.NullsLast:
+			nullsFirst = false
+		}
+		keys[i] = SortKey{Value: x, Desc: o.Desc, NullsFirst: nullsFirst}
 	}
 	return keys, nil
 }

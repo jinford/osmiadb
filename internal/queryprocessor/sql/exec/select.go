@@ -115,7 +115,7 @@ func (r *run) readRows(p *plan.Select, w *rowWindow) error {
 	}
 	err = r.sortStable(all, func(a, b held) int {
 		for i, k := range order {
-			if c := compareSorted(a.keys[i], b.keys[i], k.Desc); c != 0 {
+			if c := compareSorted(a.keys[i], b.keys[i], k.Desc, k.NullsFirst); c != 0 {
 				return c
 			}
 		}
@@ -174,24 +174,22 @@ func (r *run) sortStable(rows []held, cmp func(a, b held) int) error {
 	return nil
 }
 
-// compareSorted compares a and b for ORDER BY. NULL is after every value in
-// ascending order, and before every value in descending order.
-func compareSorted(a, b types.Value, desc bool) int {
-	var c int
+// compareSorted compares a and b for ORDER BY: in the order of
+// types.Compare, or its reverse when desc is true. NULL is before every
+// value when nullsFirst is true, and after every value otherwise.
+func compareSorted(a, b types.Value, desc, nullsFirst bool) int {
 	switch {
 	case a.IsNull() && b.IsNull():
 		return 0
-	case a.IsNull():
-		c = 1
-	case b.IsNull():
-		c = -1
-	default:
-		c = types.Compare(a, b)
+	case a.IsNull() != b.IsNull():
+		if a.IsNull() == nullsFirst {
+			return -1
+		}
+		return 1
+	case desc:
+		return -types.Compare(a, b)
 	}
-	if desc {
-		return -c
-	}
-	return c
+	return types.Compare(a, b)
 }
 
 // count returns the value of the expression x of LIMIT or OFFSET, which

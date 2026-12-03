@@ -195,8 +195,10 @@ func (b *binder) compileAs(e syntax.Expr, sc *scope, want expect) (*Expr, error)
 		return b.compileFold(e, sc)
 	case *syntax.Call:
 		return nil, notBuilt("this server does not run functions")
-	case *syntax.IsNull, *syntax.Between, *syntax.In, *syntax.Like:
-		return nil, notBuilt("this server does not run IS NULL, BETWEEN, IN, and LIKE")
+	case *syntax.IsNull:
+		return b.compileIsNull(e, sc)
+	case *syntax.Between, *syntax.In, *syntax.Like:
+		return nil, notBuilt("this server does not run BETWEEN, IN, and LIKE")
 	case *syntax.Case:
 		return nil, notBuilt("this server does not run CASE")
 	case *syntax.Exists, *syntax.Subquery:
@@ -283,19 +285,21 @@ func unaryName(op syntax.UnaryOp) string {
 // binaryNames holds the name in SQL of each binary operator that this
 // server runs.
 var binaryNames = map[syntax.BinaryOp]string{
-	syntax.OpAdd: "+",
-	syntax.OpSub: "-",
-	syntax.OpEq:  "=",
-	syntax.OpNe:  "!=",
-	syntax.OpLt:  "<",
-	syntax.OpLe:  "<=",
-	syntax.OpGt:  ">",
-	syntax.OpGe:  ">=",
+	syntax.OpAdd:         "+",
+	syntax.OpSub:         "-",
+	syntax.OpEq:          "=",
+	syntax.OpNe:          "!=",
+	syntax.OpLt:          "<",
+	syntax.OpLe:          "<=",
+	syntax.OpGt:          ">",
+	syntax.OpGe:          ">=",
+	syntax.OpDistinct:    "IS DISTINCT FROM",
+	syntax.OpNotDistinct: "IS NOT DISTINCT FROM",
 }
 
 // notBuiltBinary is the message of UNIMPLEMENTED for a binary operator that
 // this server does not run.
-const notBuiltBinary = "this server runs only the binary operators +, -, =, !=, <, <=, >, and >="
+const notBuiltBinary = "this server runs only the binary operators +, -, =, !=, <, <=, >, >=, IS DISTINCT FROM, and IS NOT DISTINCT FROM"
 
 // compileBinary checks the comparison e.
 func (b *binder) compileBinary(e *syntax.Binary, sc *scope) (*Expr, error) {
@@ -311,8 +315,9 @@ func (b *binder) compileBinary(e *syntax.Binary, sc *scope) (*Expr, error) {
 	if err := comparable(e, name, l.typ, rt.typ); err != nil {
 		return nil, err
 	}
+	distinct := e.Op == syntax.OpDistinct || e.Op == syntax.OpNotDistinct
 	return &Expr{
-		typ: scalar(types.Bool, l.typ.Nullable() || rt.typ.Nullable() || isNull(l.typ) || isNull(rt.typ)),
+		typ: scalar(types.Bool, !distinct && (holdsNull(l.typ) || holdsNull(rt.typ))),
 		eval: func(row, params []types.Value) (types.Value, error) {
 			a, err := l.eval(row, params)
 			if err != nil {
@@ -322,10 +327,7 @@ func (b *binder) compileBinary(e *syntax.Binary, sc *scope) (*Expr, error) {
 			if err != nil {
 				return types.Value{}, err
 			}
-			if a.IsNull() || b.IsNull() {
-				return types.Null(), nil
-			}
-			return types.BoolValue(test(types.Compare(a, b))), nil
+			return truthValue(test(a, b)), nil
 		},
 		Column:   -1,
 		Constant: l.Constant && rt.Constant,
@@ -448,37 +450,166 @@ func addInt64(x, y int64, sub bool, at int) (types.Value, error) {
 	return types.Int64Value(x + y), nil
 }
 
-// comparisons holds the test of each comparison on the result of compare.
-var comparisons = map[syntax.BinaryOp]func(c int) bool{
-	syntax.OpEq: func(c int) bool { return c == 0 },
-	syntax.OpNe: func(c int) bool { return c != 0 },
-	syntax.OpLt: func(c int) bool { return c < 0 },
-	syntax.OpLe: func(c int) bool { return c <= 0 },
-	syntax.OpGt: func(c int) bool { return c > 0 },
-	syntax.OpGe: func(c int) bool { return c >= 0 },
+// comparisons holds the result of each comparison of the values a and b in
+// the three-valued logic. = and != compare values of every type: NULL
+// inside an Array, a Struct, or a Map counts as types.Eq says. The order
+// comparisons take values of the types with an order, and give UNKNOWN for
+// NULL. IS [NOT] DISTINCT FROM is never UNKNOWN: NULL is the same as NULL,
+// also inside the values.
+var comparisons = map[syntax.BinaryOp]func(a, b types.Value) types.Truth{
+	syntax.OpEq:          types.Eq,
+	syntax.OpNe:          func(a, b types.Value) types.Truth { return not(types.Eq(a, b)) },
+	syntax.OpLt:          order(func(c int) bool { return c < 0 }),
+	syntax.OpLe:          order(func(c int) bool { return c <= 0 }),
+	syntax.OpGt:          order(func(c int) bool { return c > 0 }),
+	syntax.OpGe:          order(func(c int) bool { return c >= 0 }),
+	syntax.OpDistinct:    func(a, b types.Value) types.Truth { return truth(!types.Equal(a, b)) },
+	syntax.OpNotDistinct: func(a, b types.Value) types.Truth { return truth(types.Equal(a, b)) },
+}
+
+// order returns the comparison that takes the result of types.Compare to
+// test, and gives UNKNOWN for NULL.
+func order(test func(c int) bool) func(a, b types.Value) types.Truth {
+	return func(a, b types.Value) types.Truth {
+		if a.IsNull() || b.IsNull() {
+			return types.Unknown
+		}
+		return truth(test(types.Compare(a, b)))
+	}
+}
+
+// truth returns TRUE for true, and FALSE for false.
+func truth(b bool) types.Truth {
+	if b {
+		return types.True
+	}
+	return types.False
+}
+
+// not returns NOT t in the three-valued logic.
+func not(t types.Truth) types.Truth {
+	switch t {
+	case types.True:
+		return types.False
+	case types.False:
+		return types.True
+	case types.Unknown:
+	}
+	return types.Unknown
+}
+
+// truthValue returns t as a value of BOOL: NULL for UNKNOWN.
+func truthValue(t types.Truth) types.Value {
+	if t == types.Unknown {
+		return types.Null()
+	}
+	return types.BoolValue(t == types.True)
+}
+
+// holdsNull reports whether a value of the type t can be NULL, or hold NULL
+// in an element, a field, or a value of a Map. NULL alone, and a part
+// without a type, can.
+func holdsNull(t types.Type) bool {
+	if t.Nullable() {
+		return true
+	}
+	// The other kinds have no part.
+	//exhaustive:ignore
+	switch t.Kind() {
+	case 0:
+		return true
+	case types.Array:
+		return holdsNull(t.Elem())
+	case types.Map:
+		return holdsNull(t.Value())
+	case types.Struct:
+		for _, f := range t.Fields() {
+			if holdsNull(f.Type) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // comparable checks that the comparison e, whose operator has the name
-// name, can compare values of the types a and b: values of one kind with an
-// order, or NULL alone. The arguments of DECIMAL and TIMESTAMP do not count.
-// It fails with TYPE_MISMATCH for two kinds, and for a kind without an
-// order and an operator other than = and !=. This server does not compare
-// values of the types without an order: = and != of them fail with
-// UNIMPLEMENTED.
+// name, can compare values of the types a and b, as alike says, or NULL
+// alone. It fails with TYPE_MISMATCH for types that are not alike, and for
+// a type without an order and an operator other than =, !=, and IS [NOT]
+// DISTINCT FROM.
 func comparable(e *syntax.Binary, name string, a, b types.Type) error {
-	k := a.Kind()
-	if k == 0 {
-		k = b.Kind()
-	}
 	switch {
-	case !isNull(a) && !isNull(b) && a.Kind() != b.Kind():
-		return mismatch(e.At, fmt.Sprintf("the operator %s has the operands of the types %s and %s", name, a, b))
-	case k == 0 || k.Ordered():
+	case isNull(a) || isNull(b):
 		return nil
-	case e.Op == syntax.OpEq || e.Op == syntax.OpNe:
-		return notBuilt("this server does not compare values of the types JSON, Array, Struct, and Map")
+	case !alike(a, b):
+		return mismatch(e.At, fmt.Sprintf("the operator %s has the operands of the types %s and %s", name, a, b))
+	case a.Kind().Ordered():
+		return nil
 	}
-	return mismatch(e.At, fmt.Sprintf("the operator %s takes values of a type with an order, and its operands have the type %s", name, k))
+	switch e.Op {
+	case syntax.OpEq, syntax.OpNe, syntax.OpDistinct, syntax.OpNotDistinct:
+		return nil
+	case syntax.OpAdd, syntax.OpSub, syntax.OpMul, syntax.OpDiv, syntax.OpMod, syntax.OpLt, syntax.OpLe, syntax.OpGt, syntax.OpGe,
+		syntax.OpJSON, syntax.OpJSONText, syntax.OpIndex:
+	}
+	return mismatch(e.At, fmt.Sprintf("the operator %s takes values of a type with an order, and its operands have the type %s", name, a.Kind()))
+}
+
+// alike reports whether a comparison takes values of the types a and b:
+// types of one kind, whose parts are alike. Two Structs have the same names
+// of their fields in the same order. Nullable and the arguments of DECIMAL
+// and TIMESTAMP do not count, at any level: a value does not depend on them.
+// A part without a type, of a parameter, is alike any type, and a field of
+// a Struct of a parameter has no name, so it takes the name of the other
+// field.
+func alike(a, b types.Type) bool {
+	switch {
+	case a.Kind() == 0 || b.Kind() == 0:
+		return true
+	case a.Kind() != b.Kind():
+		return false
+	}
+	// The other kinds have no part.
+	//exhaustive:ignore
+	switch a.Kind() {
+	case types.Array:
+		return alike(a.Elem(), b.Elem())
+	case types.Map:
+		return alike(a.Key(), b.Key()) && alike(a.Value(), b.Value())
+	case types.Struct:
+		af, bf := a.Fields(), b.Fields()
+		if len(af) != len(bf) {
+			return false
+		}
+		for i := range af {
+			if af[i].Name != "" && bf[i].Name != "" && af[i].Name != bf[i].Name || !alike(af[i].Type, bf[i].Type) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// compileIsNull checks X IS [NOT] NULL. It takes a value of any type, and
+// looks only at the value as a whole: a Struct whose fields are NULL is not
+// NULL. Its result is never NULL.
+func (b *binder) compileIsNull(e *syntax.IsNull, sc *scope) (*Expr, error) {
+	x, err := b.compile(e.X, sc)
+	if err != nil {
+		return nil, err
+	}
+	return &Expr{
+		typ: types.Of(types.Bool),
+		eval: func(row, params []types.Value) (types.Value, error) {
+			v, err := x.eval(row, params)
+			if err != nil {
+				return types.Value{}, err
+			}
+			return types.BoolValue(v.IsNull() != e.Not), nil
+		},
+		Column:   -1,
+		Constant: x.Constant,
+	}, nil
 }
 
 // compileChain checks AND and OR. Each operand is a BOOL. The operands are

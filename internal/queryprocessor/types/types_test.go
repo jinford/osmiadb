@@ -491,6 +491,70 @@ func TestEqualIsTheIdentityOfValues(t *testing.T) {
 	}
 }
 
+// Eq is = in the three-valued logic: NULL gives UNKNOWN, also inside a
+// composite value, where FALSE wins over UNKNOWN. Two JSON documents are
+// equal when their content is.
+func TestEqFollowsTheThreeValuedLogic(t *testing.T) {
+	i64, s, null := types.Int64Value, types.StringValue, types.Null()
+	row := func(vs ...types.Value) types.Value { return types.StructValue(vs) }
+	arr := func(vs ...types.Value) types.Value { return types.ArrayValue(vs) }
+	yes, no, unknown := types.True, types.False, types.Unknown
+	for _, c := range []struct {
+		a, b types.Value
+		want types.Truth
+	}{
+		{null, null, unknown},
+		{null, i64(1), unknown},
+		{i64(1), i64(1), yes},
+		{i64(1), i64(2), no},
+		{types.DecimalValue(dec(t, "1.5")), types.DecimalValue(dec(t, "1.50")), yes},
+		{types.JSONValue(`{"a":1,"b":[1]}`), types.JSONValue(`{"a":1.0,"b":[1]}`), yes},
+		{types.JSONValue(`null`), types.JSONValue(`null`), yes},
+		{types.JSONValue(`[1,2]`), types.JSONValue(`[2,1]`), no},
+		{row(i64(1), s("a")), row(i64(1), s("a")), yes},
+		{row(null, s("a")), row(null, s("a")), unknown},
+		{row(null, s("a")), row(i64(1), s("b")), no},
+		{row(i64(1), null), row(i64(1), s("b")), unknown},
+		{row(row(null)), row(row(i64(1))), unknown},
+		{arr(), arr(), yes},
+		{arr(row(null)), arr(row(null), row(null)), no},
+		{arr(row(null), row(i64(1))), arr(row(i64(1)), row(i64(2))), no},
+		{arr(row(null), row(i64(1))), arr(row(i64(1)), row(i64(1))), unknown},
+		{mapValue(t, s("a"), i64(1), s("b"), i64(2)), mapValue(t, s("b"), i64(2), s("a"), i64(1)), yes},
+		{mapValue(t, s("a"), i64(1)), mapValue(t, s("b"), i64(1)), no},
+		{mapValue(t, s("a"), i64(1)), mapValue(t, s("a"), i64(1), s("b"), i64(1)), no},
+		{mapValue(t, s("a"), row(null)), mapValue(t, s("a"), row(i64(1))), unknown},
+		{mapValue(t, s("a"), row(null), s("b"), row(i64(1))), mapValue(t, s("a"), row(i64(1)), s("b"), row(i64(2))), no},
+	} {
+		if got, back := types.Eq(c.a, c.b), types.Eq(c.b, c.a); got != c.want || back != c.want {
+			t.Errorf("Eq of the case %+v = %v and %v back, want %v", c, got, back, c.want)
+		}
+	}
+}
+
+// Eq agrees with Equal on values without NULL, and with Compare on the
+// kinds with an order, for random values of random types.
+func TestEqAgreesWithEqualAndCompare(t *testing.T) {
+	r := rand.New(rand.NewPCG(11, 12))
+	for range 5000 {
+		typ := typestest.Type(r, 3).NonNull()
+		a, b := typestest.Value(r, typ), typestest.Value(r, typ)
+		if r.IntN(4) == 0 {
+			b = a
+		}
+		got := types.Eq(a, b)
+		if got == types.True && !types.Equal(a, b) {
+			t.Fatalf("Eq of two values of %s that are not Equal is TRUE", typ)
+		}
+		if types.Equal(a, b) && got == types.False {
+			t.Fatalf("Eq of two Equal values of %s is FALSE", typ)
+		}
+		if typ.Kind().Ordered() && got != map[bool]types.Truth{true: types.True, false: types.False}[types.Compare(a, b) == 0] {
+			t.Fatalf("Eq of two values of %s = %v, and Compare = %d", typ, got, types.Compare(a, b))
+		}
+	}
+}
+
 // reference returns the order of two values of one kind with an order, from
 // a source other than Compare: the numbers, the bytes, and the instants
 // themselves.
