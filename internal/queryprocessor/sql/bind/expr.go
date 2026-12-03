@@ -219,6 +219,8 @@ func (b *binder) compileAs(e syntax.Expr, sc *scope, want expect) (*Expr, error)
 		return b.compileExists(e, sc)
 	case *syntax.Subquery:
 		return b.compileScalarQuery(e, sc)
+	case *syntax.ArrayQuery:
+		return nil, notBuilt("this server does not run ARRAY(<query>)")
 	}
 	return nil, notBuilt(fmt.Sprintf("this server does not run the expression %T", e))
 }

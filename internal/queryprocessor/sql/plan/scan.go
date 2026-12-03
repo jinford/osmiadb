@@ -183,7 +183,7 @@ func keyDefs(def *catalog.Table) []keyDef {
 // read returns the read of s, as EXPLAIN shows it.
 func (s *Scan) read() Read {
 	def := s.Table.Def
-	r := Read{ObjectType: "TABLE", Schema: s.Table.Schema, Object: s.Table.Object}
+	r := Read{ObjectType: "TABLE", Schema: s.Table.Schema, Object: s.Table.Object, Path: s.Table.As}
 	for _, k := range keyDefs(def) {
 		if k.key != s.Range.Key {
 			continue

@@ -32,7 +32,13 @@ func indexedTables(t *testing.T, cl *client) {
 // the key of the type keyType with the name name, or by the primary key
 // when name is empty, whose range the columns cols narrow.
 func keyRead(table, keyType, name string, cols ...string) *osmiav1.Row {
-	row := readOf(table, cols...)
+	return keyReadAs(table, table, keyType, name, cols...)
+}
+
+// keyReadAs returns the row of keyRead for a table that the statement names
+// with the alias path.
+func keyReadAs(path, table, keyType, name string, cols ...string) *osmiav1.Row {
+	row := readAs(path, table, cols...)
 	row.Values[3] = stringValue(keyType)
 	if name != "" {
 		row.Values[4] = stringValue(name)
@@ -96,11 +102,11 @@ func TestEachReadOfATableChoosesItsKeyByTheRule(t *testing.T) {
 				{sql: "EXPLAIN SELECT * FROM docs WHERE s != 'a' AND NOT has(tags, 'x')", want: rows(readOf("docs"))},
 				{
 					sql:  "EXPLAIN SELECT * FROM plain AS p JOIN docs AS d ON d.s = p.s WHERE p.id = 1",
-					want: rows(readOf("plain", "id"), keyRead("docs", "INDEX", "by_s", "s")),
+					want: rows(readAs("p", "plain", "id"), keyReadAs("d", "docs", "INDEX", "by_s", "s")),
 				},
 				{
 					sql:  "EXPLAIN SELECT * FROM plain AS p LEFT JOIN docs AS d ON d.s > p.s WHERE d.n = 1",
-					want: rows(readOf("plain"), keyRead("docs", "INDEX", "by_s", "s")),
+					want: rows(readAs("p", "plain"), keyReadAs("d", "docs", "INDEX", "by_s", "s")),
 				},
 				{sql: "EXPLAIN UPDATE docs SET n = n + 1 WHERE s >= 'a'", want: rows(keyRead("docs", "INDEX", "by_s", "s"))},
 				{sql: "EXPLAIN DELETE FROM docs WHERE has(tags, 'y') AND n BETWEEN 1 AND 2", want: rows(keyRead("docs", "INDEX", "by_tags", "tags", "n"))},

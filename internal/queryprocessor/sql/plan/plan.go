@@ -195,6 +195,9 @@ type Read struct {
 	// last column that a condition narrows. It is empty when no condition
 	// narrows the range.
 	RangeColumns []string
+	// Path is the name by which the statement reads the table: its alias,
+	// or its name.
+	Path string
 }
 
 // String returns r in one line.

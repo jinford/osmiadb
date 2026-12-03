@@ -46,12 +46,15 @@ func TestRendersTheTypes(t *testing.T) {
 			"| `INT64` | A signed 64-bit integer (`-2⁶³` to `2⁶³ - 1`) | ○ | ○ | ○ | ○ | ○ | `42`, `-1` |\n",
 			"| `TIMESTAMP` / `TIMESTAMP('<tz>')` |",
 			"| `Array(T)` | A sequence of values of one type (`T` is not `Array`, `JSON`, or `Nullable`) | ○ | × | × | ○ (multi-valued) | × | `ARRAY['a', 'b']` |\n",
+			"| `REF(<table>)` |",
 		},
 		apiDoc: {
 			"| `DECIMAL(p, s)` | `string` |\n",
 			"| `UUID` | `string` (the standard form in lowercase) |\n",
 			"| `TIMESTAMP` | `google.protobuf.Timestamp` |\n",
 			"| `Array(T)` | `ArrayValue` (`repeated Value`) |\n",
+			// A type with no field of its own shows its note alone.
+			"| `REF(<table>)` | The field of the type of the primary key of the table |\n",
 		},
 	} {
 		got := readFile(t, "../../"+doc)
@@ -148,6 +151,11 @@ func TestRejectsABrokenListOfTypes(t *testing.T) {
 			name: "a field of Value that does not exist",
 			edit: edit(sqlTypesPath, `value_field: "bool_value"`, `value_field: "boolean_value"`),
 			want: `defs/sqltypes.txtpb: type 1: the value_field "boolean_value" of BOOL is not a field of a oneof of osmia.v1.Value`,
+		},
+		{
+			name: "a type with neither a field of Value nor a note on the field",
+			edit: edit(sqlTypesPath, "  value_field: \"bool_value\"\n", ""),
+			want: "defs/sqltypes.txtpb: type 1: the type BOOL has neither a value_field nor a value_note",
 		},
 		{
 			name: "a field of Value that holds two types",
