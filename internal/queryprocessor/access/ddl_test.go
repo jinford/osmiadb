@@ -3,6 +3,7 @@ package access
 import (
 	"bytes"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -138,5 +139,75 @@ func TestPurgeTenantBuildsTheSpansOfItsTenantInEachTableWithATenantColumn(t *tes
 	}
 	if _, err := PurgeTenant(tenantID(t, "7")).Build(nil); err != nil {
 		t.Errorf("PURGE TENANT in a catalog with no table: %v", err)
+	}
+}
+
+// rangeRecorder is a memTxn that records the ranges that it deletes.
+type rangeRecorder struct {
+	memTxn
+	deleted []keyspace.Span
+}
+
+func (r *rangeRecorder) DeleteRange(lower, upper []byte) {
+	r.deleted = append(r.deleted, keyspace.Span{Start: lower, End: upper})
+}
+
+// TRUNCATE TABLE ... FOR TENANT and PURGE TENANT remove the entries of the
+// indexes and of the unique constraints of the rows of their tenant, and no
+// entry of another tenant. PURGE TENANT also removes the counters of the
+// AUTO_INCREMENT columns of the tenant, and TRUNCATE keeps them.
+func TestTheDeletesOfATenantHoldTheEntriesOfItsRows(t *testing.T) {
+	r := rand.New(rand.NewPCG(seed, 9))
+	tbl := docs(t, 9, true)
+	tbl.Def.Columns[0].AutoIncrement = true
+	m := &rangeRecorder{memTxn: memTxn{keys: map[string][]byte{}}}
+	for id := range int64(16) {
+		if err := Apply(m, statement(t), &tbl, "the rows", Change{New: encoded(t, tbl, docRow(r, tbl, id))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counters := map[string][]byte{}
+	for _, tn := range []string{"t1", "t2"} {
+		key, err := keyspace.AutoIncrementKey(9, 1, keyspace.ForTenant(tn))
+		if err != nil {
+			t.Fatal(err)
+		}
+		counters[tn] = key
+	}
+	if err := TruncateTenant(m, tbl.Def, tenantID(t, "t1")); err != nil {
+		t.Fatal(err)
+	}
+	purge, err := PurgeTenant(tenantID(t, "t1")).Build([]*catalog.Table{tbl.Def})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, spans := range map[string][]keyspace.Span{"TRUNCATE TABLE ... FOR TENANT": m.deleted, "PURGE TENANT": purge} {
+		holds := func(key []byte) bool {
+			return slices.ContainsFunc(spans, func(s keyspace.Span) bool { return s.Contains(key) })
+		}
+		entries := 0
+		for _, k := range entryKeysIn(&m.memTxn, tbl) {
+			_, _, kt, _, err := keyspace.DecodeIndexEntryPrefix([]byte(k), true)
+			if err != nil {
+				_, _, kt, _, err = keyspace.DecodeUniqueEntryPrefix([]byte(k), true)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, _ := kt.ID()
+			if got, want := holds([]byte(k)), id == "t1"; got != want {
+				t.Errorf("the ranges of %s hold the entry %x of the tenant %s: %v, want %v", name, k, id, got, want)
+			}
+			entries++
+		}
+		if entries == 0 {
+			t.Fatal("the rows have no entry")
+		}
+		if holds(counters["t2"]) {
+			t.Errorf("the ranges of %s hold the counter of another tenant", name)
+		}
+		if got, want := holds(counters["t1"]), name == "PURGE TENANT"; got != want {
+			t.Errorf("the ranges of %s hold the counter of the tenant: %v, want %v", name, got, want)
+		}
 	}
 }

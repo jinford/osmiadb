@@ -2,8 +2,12 @@ package access
 
 import (
 	"errors"
+	"fmt"
 
+	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/format/keyspace"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
@@ -24,6 +28,58 @@ func CreateTable(tx Txn, ns catalog.ObjectID, name string, t *catalog.Table) err
 	tx.Put(catalog.DescriptorKey(t.ID), descriptor)
 	tx.Put(catalog.NameKey(ns, name), target)
 	return nil
+}
+
+// CreateIndex writes the definition t.Def, which has the new index id, and
+// the entries of the index for each row of the table. The transaction
+// created the table, so the rows are the rows that it wrote: CreateIndex
+// reads them through tx, as a scan of every row of every tenant. It passes
+// each row and each entry through acct, and fails with INVALID_VALUE when
+// the key of an entry is larger than keyMaxBytes.
+func CreateIndex(tx Txn, acct *account.Statement, t Table, id catalog.IndexID) error {
+	var set entrySet
+	found := false
+	for _, ix := range t.Def.Indexes {
+		if ix.ID == id {
+			var err error
+			if set, err = indexEntries(t.Def, ix); err != nil {
+				return err
+			}
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("create the index %d of the table %d: the definition has no such index", id, t.Def.ID)
+	}
+	descriptor, err := catalog.EncodeDescriptor(t.Def)
+	if err != nil {
+		return err
+	}
+	tx.Put(catalog.DescriptorKey(t.Def.ID), descriptor)
+	all := Table{Def: t.Def, Name: t.Name}
+	return Scan(tx, acct, all, Range{}, func(row Row, _ int) (bool, error) {
+		r, err := entryRowOf(all, row.Values)
+		if err != nil {
+			return false, err
+		}
+		held := acct.Scope()
+		defer held.Release()
+		entries, err := set.entries(r, acct, held)
+		if err != nil {
+			return false, err
+		}
+		for _, e := range entries {
+			if len(e.key) > keyMaxBytes {
+				//msgcheck:allow the message holds the names of an index and of a table, and sizes, which the rule allows
+				return false, dberr.New(reasons.InvalidValue, fmt.Sprintf("%s of the table %s has an entry of %d bytes for a row of the table, more than the limit of %d bytes of a key", set.what, t.Name, len(e.key), keyMaxBytes))
+			}
+			tx.Put(e.key, nil)
+			if err := acct.Pass(len(e.key)); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	})
 }
 
 // DropTable removes the name name of the table id in the namespace ns, its
@@ -62,7 +118,8 @@ func TruncateTenant(tx Txn, t *catalog.Table, id tenant.ID) error {
 
 // PurgeTenant returns the delete of PURGE TENANT of the tenant id, for
 // txn.Tx.DeleteRanges: the rows of the tenant in each table with a tenant
-// column, with their index entries and unique entries, and the idempotency
+// column, with their index entries and unique entries, the counters of the
+// tenant of the AUTO_INCREMENT columns of those tables, and the idempotency
 // keys of the tenant. The span of the idempotency keys depends on no table,
 // so the delete has a range in every catalog.
 func PurgeTenant(id tenant.ID) txn.Ranges { return purge{id: id} }
@@ -92,6 +149,16 @@ func (p purge) Build(tables []*catalog.Table) ([]keyspace.Span, error) {
 			return nil, err
 		}
 		spans = append(spans, ts...)
+		for _, c := range t.Columns {
+			if !c.AutoIncrement {
+				continue
+			}
+			counters, err := keyspace.AutoIncrementSpan(uint64(t.ID), uint64(c.ID), keyspace.ForTenant(s).Scope())
+			if err != nil {
+				return nil, err
+			}
+			spans = append(spans, counters)
+		}
 		if keepLater {
 			break
 		}
