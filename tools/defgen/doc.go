@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -16,10 +18,19 @@ const markerPrefix = "<!-- defgen"
 // markerRE matches the line that begins or ends a generated range.
 var markerRE = regexp.MustCompile(`^<!-- defgen (begin|end): (\S+) -->$`)
 
+// tabledSource is a list each of whose tables must have a range in the
+// documents, so that no item of the list is missing from the documents.
+type tabledSource interface {
+	// tables returns the names of the tables of the list.
+	tables() []string
+}
+
 // renderDocs adds to want each Markdown file under docsDir of root that has a
-// generated range, with every range made again from its source.
+// generated range, with every range made again from its source. It fails
+// when a table of a tabledSource has no range.
 func renderDocs(root fs.FS, lists map[string]source, want outputs) error {
-	return fs.WalkDir(root, docsDir, func(p string, d fs.DirEntry, err error) error {
+	rendered := map[string]bool{}
+	err := fs.WalkDir(root, docsDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || path.Ext(p) != ".md" {
 			return err
 		}
@@ -27,7 +38,7 @@ func renderDocs(root fs.FS, lists map[string]source, want outputs) error {
 		if err != nil {
 			return err
 		}
-		out, err := renderDoc(root, p, string(doc), lists)
+		out, err := renderDoc(root, p, string(doc), lists, rendered)
 		if err != nil {
 			return err
 		}
@@ -36,11 +47,27 @@ func renderDocs(root fs.FS, lists map[string]source, want outputs) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for _, file := range slices.Sorted(maps.Keys(lists)) {
+		t, ok := lists[file].(tabledSource)
+		if !ok {
+			continue
+		}
+		for _, table := range t.tables() {
+			if src := file + "#" + table; !rendered[src] {
+				return fmt.Errorf("no document under %s has a range for %s; add the range where the documents show the item", docsDir, src)
+			}
+		}
+	}
+	return nil
 }
 
 // renderDoc returns doc with every generated range made again from its
-// source. It returns "" when doc has no generated range.
-func renderDoc(root fs.FS, name, doc string, lists map[string]source) (string, error) {
+// source, and adds the source of each range to rendered. It returns "" when
+// doc has no generated range.
+func renderDoc(root fs.FS, name, doc string, lists map[string]source, rendered map[string]bool) (string, error) {
 	var (
 		out    []string
 		body   []string // the lines of the open range
@@ -78,6 +105,7 @@ func renderDoc(root fs.FS, name, doc string, lists map[string]source) (string, e
 			if err != nil {
 				return "", fmt.Errorf("%s:%d: %w", name, begin, err)
 			}
+			rendered[source] = true
 			out = append(append(out, gen...), line)
 			source = ""
 			ranges++

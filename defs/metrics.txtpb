@@ -135,6 +135,12 @@ metrics {
   nodes: METRIC_NODES_LEADER
 }
 metrics {
+  name: "osmia_catalog_bytes"
+  type: METRIC_TYPE_GAUGE
+  description: "The encoded size in bytes of the newest catalog version: the sum of the encoded sizes of its definitions. The limit of the size of the catalog is on this number"
+  nodes: METRIC_NODES_LEADER
+}
+metrics {
   name: "osmia_idempotency_records"
   type: METRIC_TYPE_GAUGE
   description: "The number of records of idempotency keys (approximate). A record counts after its expiry time until the DB removes it"

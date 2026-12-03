@@ -6,10 +6,17 @@ linters:
     - errcheck
     - errorlint
     - exhaustive
+    - exhaustruct_v5
     - forbidigo
   settings:
     exhaustive:
       default-signifies-exhaustive: false
+    # A literal must set every field only of the types whose declaration has
+    # the directive //exhaustruct:enforce, such as the rows of the generated
+    # list of the system views: a column that the list adds must get a value
+    # in each view that the server builds.
+    exhaustruct_v5:
+      explicit-mode: true
     depguard:
       rules:
         statemachine:
