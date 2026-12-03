@@ -86,8 +86,16 @@ func ofInvariant(invariant string) violationKind {
 // only the variants whose names hold variant. It fails the test unless a run
 // reports a violation of the kind, and unless each run with a violation is
 // kept.
+//
+// A test binary with the race detector skips these runs. They show that the
+// checks find a defect, and the test-only build without the race detector
+// runs them. The server code that they run is the code of the runs without
+// a defect, which the race detector checks in the other tests.
 func runDefectOf(t *testing.T, defect string, kind violationKind, size harness.Size, variant string) {
 	t.Helper()
+	if raceDetector {
+		t.Skip("the runs with a defect switch run in the test-only build without the race detector")
+	}
 	seed := harness.NewSeed()
 	if *seedFlag != "" {
 		s, err := harness.ParseSeed(*seedFlag)

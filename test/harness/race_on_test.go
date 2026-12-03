@@ -1,0 +1,6 @@
+//go:build race
+
+package harness_test
+
+// raceDetector says that the test binary has the race detector.
+const raceDetector = true
