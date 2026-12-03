@@ -82,14 +82,3 @@ func (b *binder) bindDropSchema(s *syntax.DropSchema) (Statement, error) {
 	}
 	return &DropSchema{ID: ns, Name: name, Cascade: s.Cascade}, nil
 }
-
-// creatableNamespace returns the ID and the name of the namespace schema in
-// which a statement creates an object, as namespace does. It fails with
-// INVALID_REQUEST for the namespace system, in which no statement creates an
-// object.
-func creatableNamespace(schema *syntax.Ident, c catalog.Reader) (catalog.ObjectID, string, error) {
-	if schema != nil && schema.Name == catalog.SystemName {
-		return 0, "", dberr.New(reasons.InvalidRequest, "the namespace system holds the system views, and no statement creates an object in it")
-	}
-	return namespace(schema, c)
-}

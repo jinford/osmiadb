@@ -67,9 +67,9 @@ func readSchemas(c *Context, yield func(row systemviews.SchemasRow[types.Value])
 	}
 	system := false
 	err := eachNamespace(c, func(name string, _ catalog.ObjectID) error {
-		if !system && name > Namespace {
+		if !system && name > catalog.SystemName {
 			system = true
-			if err := yield(row(Namespace, true)); err != nil {
+			if err := yield(row(catalog.SystemName, true)); err != nil {
 				return err
 			}
 		}
@@ -78,7 +78,7 @@ func readSchemas(c *Context, yield func(row systemviews.SchemasRow[types.Value])
 	if err != nil || system {
 		return err
 	}
-	return yield(row(Namespace, true))
+	return yield(row(catalog.SystemName, true))
 }
 
 // readTables reads system.tables: each table, with its size in every
