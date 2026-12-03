@@ -27,18 +27,20 @@ func viewColumns(v systemviews.View) []*osmiav1.Column {
 }
 
 // The tables of the tests of this file: docs has a tenant column and two
-// indexes, and plans has neither.
+// indexes, and plans has a primary key with a name and a unique
+// constraint.
 const (
 	createViewDocs  = "CREATE TABLE docs (tenant_id STRING, id INT64, total Nullable(DECIMAL(12, 2)), tags Array(STRING), PRIMARY KEY (id)) TENANT BY tenant_id"
-	createViewPlans = "CREATE TABLE plans (id INT64, name STRING, CONSTRAINT plans_key PRIMARY KEY (id))"
+	createViewPlans = "CREATE TABLE plans (id INT64, name STRING, CONSTRAINT plans_key PRIMARY KEY (id), UNIQUE (name, id))"
 )
 
 // The views of the definitions list the namespaces, with public and system,
 // and each table with its tenant column, its columns with their types as a
 // statement writes them, its indexes with their columns in order and DESC,
-// and its primary key. A table with rows has rows and bytes in
-// system.tables. Each view has the columns of the list of the views. A
-// batch and a query read the same rows.
+// and its constraints with their columns in order and the names that the
+// DB gives. A table with rows has rows and bytes in system.tables. Each view
+// has the columns of the list of the views. A batch and a query read the
+// same rows.
 func TestSystemViewsListTheDefinitions(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -75,6 +77,7 @@ func TestSystemViewsListTheDefinitions(t *testing.T) {
 			cl.checkBoth(t, "SELECT * FROM system.constraints", nil, viewColumns(systemviews.Constraints), []*osmiav1.Row{
 				values(str("public"), str("docs"), str("_pkey"), str("PRIMARY_KEY"), str("id"), u64(1)),
 				values(str("public"), str("plans"), str("plans_key"), str("PRIMARY_KEY"), str("id"), u64(1)),
+				values(str("public"), str("plans"), str("_name_id_key"), str("UNIQUE"), str("name, id"), u64(1)),
 			}, false)
 			tables := viewColumns(systemviews.Tables)
 			cl.checkBoth(t, "SELECT schema_name, table_name, tenant_column, row_count > 0, size_bytes > 0 FROM system.tables", nil,
