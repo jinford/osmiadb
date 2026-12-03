@@ -13,11 +13,12 @@ import (
 
 // foldStep is a step of a Fold after the check: its operand y, and apply,
 // which returns the value after the step from the value so far v and the
-// value w of y. apply gets NULL values too. y is nil for a step without an
-// operand, the field .name of a Struct, and apply gets NULL for w.
+// value w of y, in the environment env of the evaluation. apply gets NULL
+// values too. y is nil for a step without an operand, the field .name of a
+// Struct, and apply gets NULL for w.
 type foldStep struct {
 	y     *Expr
-	apply func(v, w types.Value) (types.Value, error)
+	apply func(v, w types.Value, env *Env) (types.Value, error)
 }
 
 // compileFold checks the Fold e: a chain of postfix operators, or of
@@ -53,7 +54,7 @@ func folded(typ types.Type, first *Expr, steps []foldStep) *Expr {
 					return types.Value{}, err
 				}
 			}
-			if v, err = s.apply(v, w); err != nil {
+			if v, err = s.apply(v, w, env); err != nil {
 				return types.Value{}, err
 			}
 		}

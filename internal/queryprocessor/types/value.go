@@ -280,6 +280,12 @@ func (v Value) Entry(i int) (key, value Value) {
 	return v.elems[2*i], v.elems[2*i+1]
 }
 
+// Len returns the length of v: the bytes of a STRING or a BYTES, the bytes
+// of the text form of a JSON, and the number of the elements of an Array,
+// of the fields of a Struct, or of the keys and the values of a Map. It is 0
+// for NULL and for the other kinds, whose values have a fixed size.
+func (v Value) Len() int { return len(v.s) + len(v.elems) }
+
 // must panics when v does not have the kind k.
 func (v Value) must(k Kind) {
 	if v.kind != k {
