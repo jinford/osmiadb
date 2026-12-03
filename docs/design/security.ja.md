@@ -198,6 +198,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 
 * `GRANT <ロール> TO <ロール>` で、ロールに別のロールの権限を含められる。権限は合わせたものになる。
 * 循環する入れ子はエラー（`INVALID_REQUEST`）とする。
+* 入れ子の段の数には上限がある（[上限](limits.ja.md#大きさと時間の上限)）。
 * `SET ROLE` のような、ロールの切り替えは持たない。1つの認証情報が持つ権限は、常に同じである。
 
 ### 認証情報の管理
@@ -231,15 +232,17 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 
 `system` 名前空間の各ビュー（[システムビュー](system-views.ja.md)）の閲覧権限と見える行の範囲は次のとおりとする。
 
+<!-- defgen begin: defs/systemviews.txtpb#access -->
 | ビューの分類 | 対象ビュー | 閲覧できる範囲 |
 | --- | --- | --- |
-| 全体集計・スキーマ定義 | `system.server`、`system.cluster`、`system.schemas`、`system.tables`、`system.columns`、`system.indexes`、`system.constraints`、`system.streams`、`system.consumers` | 認証済みであれば追加権限なしで閲覧できる |
-| テナント別 | `system.table_tenants`、`system.stream_tenants`、`system.consumer_tenants`、`system.inflight` | `TENANT BY tenant` を宣言したテーブルと同じ規則で読む（[読み書きできる範囲](tenants.ja.md#読み書きできる範囲)）。テナント ID を指定したトランザクションでは、そのテナントの行だけが見える。指定していないトランザクションでは、すべての行が見え、横断の権限が要る。`monitor` は、横断の権限がなくても、すべての行を読める |
-| ジョブ・実行中クエリ | `system.jobs`、`system.queries` | 同じ認証情報（[認証情報の見分け方](#認証情報の見分け方)）が登録・実行した行だけが見えて操作できる。`admin` はすべてを見て操作でき、`monitor` はすべてを閲覧だけできる |
-| 文の統計 | `system.statement_stats` | `admin` と `monitor` のみ閲覧できる |
-| 設定 | `system.settings` | `admin` と `monitor` のみ閲覧できる |
-| 認証・権限 | `system.tokens`、`system.token_issuers`、`system.roles`、`system.grants` | `admin` と `monitor` のみ閲覧できる |
+| Totals and definitions | `system.server`, `system.cluster`, `system.schemas`, `system.tables`, `system.columns`, `system.indexes`, `system.constraints`, `system.streams`, `system.consumers` | An authenticated credential can read it with no other privilege |
+| Per tenant | `system.table_tenants`, `system.stream_tenants`, `system.consumer_tenants`, `system.inflight` | Read by the rules of a table that declares `TENANT BY tenant`. A transaction with a tenant ID sees only the rows of its tenant. A transaction without a tenant ID sees every row, and needs the privilege to read across tenants. `monitor` reads every row without that privilege |
+| Jobs and running queries | `system.jobs`, `system.queries` | A credential sees and operates on only the rows that the same credential registered or runs. `admin` sees and operates on every row, and `monitor` only reads every row |
+| Statement statistics, settings, authentication and privileges | `system.settings`, `system.statement_stats`, `system.tokens`, `system.token_issuers`, `system.roles`, `system.grants` | Only `admin` and `monitor` can read it |
+<!-- defgen end: defs/systemviews.txtpb#access -->
 
+* テナント別のビューを読む、`TENANT BY tenant` を宣言したテーブルの規則は、[読み書きできる範囲](tenants.ja.md#読み書きできる範囲)にある。
+* 同じ認証情報かどうかは、[認証情報の見分け方](#認証情報の見分け方)で見分ける。
 * テナントに縛られた JWT が読めるのは、テナント別のビューと、`system.jobs` と `system.queries` の自分の行だけである。それ以外のビューを読もうとした場合は、エラー（`PERMISSION_DENIED`）とする。テナントに渡したトークンで、他のテナントの存在や規模が分からないようにするためである。全体集計のビューには、全テナントを合わせた量が現れる。
 
 ## 監査

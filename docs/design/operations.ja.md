@@ -170,6 +170,7 @@
 | `osmia_queries_active` | gauge | `kind` | The number of running `Query` calls and transactions | leader |
 | `osmia_snapshot_oldest_age_seconds` | gauge | — | The age of the oldest live snapshot of a transaction or a `Query`, in the time of the leader. 0 when no snapshot is live | leader |
 | `osmia_catalog_versions` | gauge | — | The number of catalog versions whose decoded catalog the leader keeps: the newest one, and each one that a live snapshot of a transaction or a `Query` holds | leader |
+| `osmia_catalog_bytes` | gauge | — | The encoded size in bytes of the newest catalog version: the sum of the encoded sizes of its definitions. The limit of the size of the catalog is on this number | leader |
 | `osmia_idempotency_records` | gauge | — | The number of records of idempotency keys (approximate). A record counts after its expiry time until the DB removes it | leader |
 | `osmia_idempotency_record_bytes` | gauge | — | The size of the records of idempotency keys (approximate): the bytes of their keys and values. A record counts after its expiry time until the DB removes it | leader |
 | `osmia_jobs_active` | gauge | `state` | The number of jobs that are not complete (`RUNNING`, `PAUSED`, and `FAILED` of DML jobs) | leader |

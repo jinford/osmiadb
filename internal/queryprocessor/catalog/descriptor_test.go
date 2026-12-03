@@ -17,13 +17,13 @@ import (
 
 // someDescriptors are definitions that a build can read and write: tables
 // without a tenant column, with a STRING one, and with an INT64 one in the
-// primary key.
+// primary key, and a table with indexes and constraints.
 func someDescriptors(t testing.TB) []Descriptor {
 	byOwner := accounts(t, 6)
 	byOwner.TenantColumn = 2
 	byN := composite(t, 7)
 	byN.TenantColumn = 3
-	return []Descriptor{&Namespace{ID: PublicID}, &Namespace{ID: math.MaxUint64}, accounts(t, 5), composite(t, 0x1234), gaps(math.MaxUint64), byOwner, byN}
+	return []Descriptor{&Namespace{ID: PublicID}, &Namespace{ID: math.MaxUint64}, accounts(t, 5), composite(t, 0x1234), gaps(math.MaxUint64), byOwner, byN, articles(t, 9)}
 }
 
 func TestADescriptorDecodesToTheDefinitionThatWasEncoded(t *testing.T) {

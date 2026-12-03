@@ -10,18 +10,19 @@ import (
 	"connectrpc.com/connect/v2"
 
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+	"github.com/osmiadb/osmia/internal/gen/defs/systemviews"
 	"github.com/osmiadb/osmia/test/rangegen"
 )
 
-// explainColumns are the columns of the rows of EXPLAIN.
-var explainColumns = cols(
-	"object_type", "STRING",
-	"schema_name", "STRING",
-	"object_name", "STRING",
-	"key_type", "Nullable(STRING)",
-	"key_name", "Nullable(STRING)",
-	"range_columns", "Array(STRING)",
-)
+// explainColumns are the columns of the rows of EXPLAIN, as the list of the
+// system views gives them.
+var explainColumns = func() []*osmiav1.Column {
+	var out []*osmiav1.Column
+	for _, c := range systemviews.ExplainColumns() {
+		out = append(out, &osmiav1.Column{Name: c.Name(), Type: c.TypeName()})
+	}
+	return out
+}()
 
 // readOf returns the row of EXPLAIN of a read of the table public.table by
 // its primary key, whose range the columns of the key cols narrow.

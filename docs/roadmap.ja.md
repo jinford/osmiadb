@@ -101,7 +101,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | CLI のコマンド、共通オプション、終了コード | [CLI](design/cli.ja.md) | 6 |
 | 予約語 | [予約語](design/sql.ja.md#予約語) | 3 |
 | ストレージエンジンの決まった値 | [決まった値](design/storage-engine.ja.md#決まった値) | 4 |
-| システムビューと、その列 | [システムビュー](design/system-views.ja.md) | 10 |
+| システムビューと、その列と閲覧範囲、`EXPLAIN` の結果の列 | [システムビュー](design/system-views.ja.md)、[システムビューの閲覧範囲](design/security.ja.md#システムビューの閲覧範囲)、[`EXPLAIN`](design/sql.ja.md#explain) | 10 |
 | SQL の型と、その能力と Protobuf での表現 | [型の一覧と能力](design/types.ja.md#型の一覧と能力)、[型の Protobuf 表現](design/api.ja.md#型の-protobuf-表現) | 9 |
 | 演算子と、その被演算子の型と優先順位 | [演算子](design/expressions.ja.md#演算子) | 9 |
 | 組み込み関数（スカラー関数、集計関数、テーブル値関数）と、その引数と結果の型 | [スカラー関数](design/expressions.ja.md#スカラー関数)、[集計関数](design/expressions.ja.md#集計関数)、[テーブル値関数](design/expressions.ja.md#テーブル値関数) | 9 |

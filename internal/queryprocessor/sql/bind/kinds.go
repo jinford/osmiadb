@@ -2,6 +2,7 @@ package bind
 
 import (
 	"github.com/osmiadb/osmia/internal/gen/defs/sqltypes"
+	"github.com/osmiadb/osmia/internal/gen/defs/systemviews"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
@@ -63,3 +64,37 @@ func kindOf(t sqltypes.Type) types.Kind { return kinds[t] }
 // list with arguments, such as DECIMAL, stands for every type of its kind,
 // so the lists give such a result by a rule, and not by the type.
 func typeOf(t sqltypes.Type) types.Type { return types.Of(kindOf(t)) }
+
+// ListColumns returns the columns cols of a view or of the rows of a
+// statement of the list of the system views, with their types. The list
+// gives only types that the DB has, so a column whose type the DB does not
+// have is a defect of the list, and ListColumns panics on it.
+func ListColumns(cols []systemviews.Column) []Column {
+	out := make([]Column, len(cols))
+	for i, c := range cols {
+		t, err := listColumnType(c)
+		if err != nil {
+			panic("bind: the list of the system views gives the column " + c.Name() + " the type " + c.TypeName() + ", which the DB does not have: " + err.Error())
+		}
+		out[i] = Column{Name: c.Name(), Type: t}
+	}
+	return out
+}
+
+// listColumnType returns the type of the column c of the list of the system
+// views.
+func listColumnType(c systemviews.Column) (types.Type, error) {
+	var t types.Type
+	if c.Type() == sqltypes.Array {
+		var err error
+		if t, err = types.ArrayOf(typeOf(c.Element())); err != nil {
+			return types.Type{}, err
+		}
+	} else {
+		t = typeOf(c.Type())
+	}
+	if c.Nullable() {
+		return types.NullableOf(t)
+	}
+	return t, nil
+}

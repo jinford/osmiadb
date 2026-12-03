@@ -665,6 +665,10 @@ type ColumnDef struct {
 	AutoIncrement bool
 	// Generated is the expression of AS (...) STORED.
 	Generated Expr
+	// DefaultText and GeneratedText are the texts of Default and of
+	// Generated in the statement, from the start of their first token to
+	// the end of their last token.
+	DefaultText, GeneratedText string
 }
 
 // ConstraintKind is the kind of a constraint.
@@ -685,8 +689,29 @@ type Constraint struct {
 	Kind ConstraintKind
 	// Columns has the columns of a primary key or of a unique constraint.
 	Columns []*Ident
-	// Check is the condition of a CHECK constraint.
-	Check Expr
+	// Check is the condition of a CHECK constraint, and CheckText its text
+	// in the statement, from the start of its first token to the end of its
+	// last token.
+	Check     Expr
+	CheckText string
+}
+
+// CreateIndex is CREATE INDEX.
+type CreateIndex struct {
+	At          int
+	IfNotExists bool
+	Name        *Ident
+	Table       *ObjectName
+	// Columns are the columns of the key, in the order of the key.
+	Columns      []*IndexColumn
+	InBackground bool
+}
+
+// IndexColumn is a column of the key of CREATE INDEX. Desc is true for
+// DESC.
+type IndexColumn struct {
+	Name *Ident
+	Desc bool
 }
 
 // DropTable is DROP TABLE.
@@ -744,6 +769,9 @@ func (n *CreateTable) Pos() int { return n.At }
 // Pos returns the offset of DROP.
 func (n *DropTable) Pos() int { return n.At }
 
+// Pos returns the offset of CREATE.
+func (n *CreateIndex) Pos() int { return n.At }
+
 // Pos returns the offset of TRUNCATE.
 func (n *TruncateTable) Pos() int { return n.At }
 
@@ -779,6 +807,9 @@ func (*CreateTable) Kind() statements.Kind { return statements.CreateTable }
 
 // Kind returns statements.DropTable.
 func (*DropTable) Kind() statements.Kind { return statements.DropTable }
+
+// Kind returns statements.CreateIndex.
+func (*CreateIndex) Kind() statements.Kind { return statements.CreateIndex }
 
 // Kind returns statements.TruncateTable.
 func (*TruncateTable) Kind() statements.Kind { return statements.TruncateTable }

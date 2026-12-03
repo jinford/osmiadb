@@ -49,7 +49,7 @@ func (b *binder) bindCreateTable(s *syntax.CreateTable) (Statement, error) {
 			//msgcheck:allow the name of an object is allowed in an error
 			dberr.Field(reasons.MetadataObjectName, full))
 	}
-	t, err := tableDefinition(s, full)
+	t, err := b.tableDefinition(s, full)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,10 @@ func (b *binder) bindDropTable(s *syntax.DropTable) (Statement, error) {
 // The names of the table, of its columns, and of its primary key follow the
 // rule of the names of objects. Two columns with one name give
 // OBJECT_ALREADY_EXISTS, as the name of an object that exists does.
-func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error) {
+//
+// It binds the columns, the primary key, and TENANT BY, and then passes the
+// definition to each step of tableSteps, in order.
+func (b *binder) tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error) {
 	short := s.Name.Name.Name
 	if err := types.CheckName("table", short); err != nil {
 		return nil, err
@@ -92,9 +95,6 @@ func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error)
 	for _, c := range s.Columns {
 		if err := types.CheckName("column", c.Name.Name); err != nil {
 			return nil, err
-		}
-		if c.Default != nil || c.AutoIncrement || c.Generated != nil {
-			return nil, notBuilt("this server does not run DEFAULT, AUTO_INCREMENT, or AS (...) STORED")
 		}
 		typ, err := bindType(c.Type)
 		if err != nil {
@@ -115,7 +115,7 @@ func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error)
 	var pk *syntax.Constraint
 	for _, c := range s.Constraints {
 		if c.Kind != syntax.ConstraintPrimaryKey {
-			return nil, notBuilt("this server does not run UNIQUE and CHECK constraints")
+			continue
 		}
 		if pk != nil {
 			//msgcheck:allow the name of a table is allowed in an error
@@ -127,16 +127,9 @@ func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error)
 		//msgcheck:allow the name of a table is allowed in an error
 		return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the table %s has no primary key; a table has one", full))
 	}
-	pkName := defaultPrimaryKeyName
-	if pk.Name != nil {
-		pkName = pk.Name.Name
-		if err := types.CheckName("constraint", pkName); err != nil {
-			return nil, err
-		}
-		if strings.HasPrefix(pkName, reservedPrefix) {
-			//msgcheck:allow the name of a constraint is allowed in an error
-			return nil, dberr.New(reasons.InvalidValue, fmt.Sprintf("the name of the constraint %s begins with %q, which the DB keeps for the names that it gives", pkName, reservedPrefix))
-		}
+	pkName, err := constraintName(t, pk.Name, defaultPrimaryKeyName, short, full)
+	if err != nil {
+		return nil, err
 	}
 	ids := make([]catalog.ColumnID, len(pk.Columns))
 	for i, c := range pk.Columns {
@@ -166,7 +159,71 @@ func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error)
 			return nil, err
 		}
 	}
+	for _, step := range b.tableSteps() {
+		if err := step(t, s, full); err != nil {
+			return nil, err
+		}
+	}
 	return t, nil
+}
+
+// tableStep binds a part of the definition of the table that the statement
+// s creates into t, which has the columns, the primary key, and the tenant
+// column of the statement. full is the name of the table, with its
+// namespace.
+type tableStep func(t *catalog.Table, s *syntax.CreateTable, full string) error
+
+// tableSteps returns the steps of the bind of CREATE TABLE after its
+// columns, its primary key, and TENANT BY, in their order. Each step is in
+// the file of its area.
+func (b *binder) tableSteps() []tableStep {
+	return []tableStep{b.columnExpressions, b.autoIncrementColumns, b.uniqueConstraints, b.checkConstraints}
+}
+
+// maxEntrySets is the limit of the indexes and the unique constraints of a
+// table, counted together: each has an entry for each row, so a write of a
+// row writes one entry for each. The primary key is the key of the row, and
+// is not counted.
+const maxEntrySets = 64
+
+// checkEntrySets fails with INVALID_VALUE when the table t, whose name with
+// its namespace is full, has more indexes and unique constraints together
+// than maxEntrySets. A statement that adds an index or a unique constraint
+// checks the table that it makes.
+func checkEntrySets(t *catalog.Table, full string) error {
+	if n := len(t.Indexes) + len(t.Uniques); n > maxEntrySets {
+		//msgcheck:allow the message holds the name of a table and counts, which the rule allows
+		return dberr.New(reasons.InvalidValue, fmt.Sprintf("the table %s would have %d indexes and unique constraints, more than the limit of %d of a table", full, n, maxEntrySets))
+	}
+	return nil
+}
+
+// constraintName returns the name of a new constraint of the table t: name,
+// which CONSTRAINT gives, or given when name is nil. short and full are the
+// name of the table without and with its namespace. A name that the
+// statement gives follows the rule of the names of objects, does not begin
+// with "_", which the DB keeps for the names that it gives, and is the name
+// of no constraint of t, or else gives OBJECT_ALREADY_EXISTS.
+func constraintName(t *catalog.Table, name *syntax.Ident, given, short, full string) (string, error) {
+	if name == nil {
+		return given, nil
+	}
+	n := name.Name
+	if err := types.CheckName("constraint", n); err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(n, reservedPrefix) {
+		//msgcheck:allow the name of a constraint is allowed in an error
+		return "", dberr.New(reasons.InvalidValue, fmt.Sprintf("the name of the constraint %s begins with %q, which the DB keeps for the names that it gives", n, reservedPrefix))
+	}
+	if t.HasConstraint(n) {
+		//msgcheck:allow the message and the metadata hold the names of a constraint and a table, which the rule allows
+		return "", dberr.New(reasons.ObjectAlreadyExists, fmt.Sprintf("the table %s has two constraints with the name %s", full, n),
+			dberr.Field(reasons.MetadataObjectType, "constraint"),
+			//msgcheck:allow the name of an object is allowed in an error
+			dberr.Field(reasons.MetadataObjectName, short+"."+n))
+	}
+	return n, nil
 }
 
 // setTenantColumn makes the column name the tenant column of t: the column
