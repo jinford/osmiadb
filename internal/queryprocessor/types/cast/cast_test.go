@@ -176,7 +176,7 @@ func TestCastRefusesThePairsWithoutAConversion(t *testing.T) {
 		{jsonT, int64T},
 		{arrayT(int64T), arrayT(uint64T)},
 		{arrayT(decimalT(5, 2)), arrayT(decimalT(6, 2))},
-		{arrayT(int64T), jsonT},
+		{arrayT(mapT(int64T, stringT)), jsonT},
 		{arrayT(int64T), stringT},
 		{row, stringT},
 		{row, structT(types.Field{Name: "b", Type: int64T})},
@@ -246,6 +246,37 @@ func TestCastFromTheTypeOfAParameterChecksTheValue(t *testing.T) {
 	}
 	if _, err := cast.Compile(from, jsonT); reasonOf(err) != reasons.TypeMismatch {
 		t.Errorf("CAST of a Struct of a parameter, whose fields have no names, to JSON: %v, want TYPE_MISMATCH", err)
+	}
+}
+
+// An Array becomes an array of JSON, with each element as json_array
+// stores it, and reads back from it.
+func TestCastOfAnArrayToJSON(t *testing.T) {
+	for _, c := range []struct {
+		typ  types.Type
+		v    types.Value
+		want string
+	}{
+		{arrayT(int64T), types.ArrayValue([]types.Value{types.Int64Value(1), types.Int64Value(-2)}), `[1,-2]`},
+		{arrayT(int64T), types.ArrayValue(nil), `[]`},
+		{arrayT(bytesT), types.ArrayValue([]types.Value{types.BytesValue("\x00\xff")}), `["AP8="]`},
+		{arrayT(decimalT(5, 2)), types.ArrayValue([]types.Value{dec(t, "1.5")}), `[1.50]`},
+		{arrayT(structT(types.Field{Name: "b", Type: typestest.Nullable(stringT)}, types.Field{Name: "a", Type: dateT})),
+			types.ArrayValue([]types.Value{types.StructValue([]types.Value{types.Null(), text(t, dateT, "2026-01-15")})}), `[{"a":"2026-01-15","b":null}]`},
+	} {
+		f, err := cast.Compile(c.typ, jsonT)
+		if err != nil {
+			t.Fatalf("Compile(%s, JSON): %v", c.typ, err)
+		}
+		got, err := f(c.v)
+		if err != nil || got.AsJSON() != c.want {
+			t.Errorf("CAST of a value of %s to JSON = %#v, %v, want %s", c.typ, got, err, c.want)
+			continue
+		}
+		back, err := cast.FromJSON(got.AsJSON(), c.typ)
+		if err != nil || !types.Equal(back, c.v) {
+			t.Errorf("FromJSON(%s, %s) = %#v, %v, want %#v", got.AsJSON(), c.typ, back, err, c.v)
+		}
 	}
 }
 

@@ -91,10 +91,12 @@ type Select struct {
 	Limit, Offset *Expr
 }
 
-// SortKey is an item of ORDER BY.
+// SortKey is an item of ORDER BY. NullsFirst is true when NULL comes
+// before every value, and false when it comes after every value.
 type SortKey struct {
-	Value *Expr
-	Desc  bool
+	Value      *Expr
+	Desc       bool
+	NullsFirst bool
 }
 
 // Insert is an INSERT ... VALUES.

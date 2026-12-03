@@ -114,11 +114,12 @@ var conversions = map[[2]string]conversion{
 	{"BYTES", "JSON"}:   {from: "X'5b315d'", want: jsonValue(`[1]`)},
 	{"JSON", "STRING"}:  {from: `JSON '{"b": 1, "a": "é"}'`, want: stringValue(`{"a":"é","b":1}`)},
 	{"JSON", "BYTES"}:   {from: `JSON '[1]'`, want: bytesValue('[', '1', ']')},
-	// JSON to an Array, a Struct, and a Map with STRING keys, and a Struct
-	// and a Map with STRING keys to JSON.
+	// JSON to an Array, a Struct, and a Map with STRING keys, and an Array, a
+	// Struct, and a Map with STRING keys to JSON.
 	{"JSON", "Array(INT64)"}:       {from: `JSON '[1, 2.0, 3e0]'`, want: arrayValue(int64Value(1), int64Value(2), int64Value(3))},
 	{"JSON", "Struct(a INT64)"}:    {want: structValue(int64Value(1))},
 	{"JSON", "Map(STRING, INT64)"}: {from: `JSON '{"b": 2, "a": 1}'`, want: mapValue(stringValue("a"), int64Value(1), stringValue("b"), int64Value(2))},
+	{"Array(INT64)", "JSON"}:       {from: "ARRAY[1, -2]", want: jsonValue(`[1,-2]`)},
 	{"Struct(a INT64)", "JSON"}:    {want: jsonValue(`{"a":1}`)},
 	{"Map(STRING, INT64)", "JSON"}: {from: "MAP['b' => 2, 'a' => 1]", want: jsonValue(`{"a":1,"b":2}`)},
 	// TIMESTAMP to the DATE in UTC, and DATE to the start of the day in UTC.
@@ -247,19 +248,21 @@ func TestCastOfAValueFollowsTheRuleOfItsPair(t *testing.T) {
 				"CAST(ARRAY[] AS Array(DATE)) AS e, CAST(MAP[] AS Map(UUID, JSON)) AS em, CAST(STRUCT(1, 'x') AS Struct(a UINT64, b STRING)) AS p, "+
 				"CAST('2026-01-15T09:00:00' AS "+tokyo+") AS z, CAST(DATE '2026-01-15' AS "+tokyo+") AS zd, CAST(TIMESTAMP '2026-01-14T15:00:00Z' AS "+tokyo+") AS zt, "+
 				"CAST(CAST(TIMESTAMP '2026-01-14T15:00:00Z' AS "+tokyo+") AS DATE) AS dz, CAST(CAST(TIMESTAMP '2026-01-14T15:00:00Z' AS "+tokyo+") AS STRING) AS sz, "+
-				"CAST(JSON '{\"t\": \"2026-01-15T09:00:00\", \"b\": \"AP8=\", \"n\": null}' AS Struct(t "+tokyo+", b BYTES, n Nullable(STRING), j Nullable(JSON))) AS js",
+				"CAST(JSON '{\"t\": \"2026-01-15T09:00:00\", \"b\": \"AP8=\", \"n\": null}' AS Struct(t "+tokyo+", b BYTES, n Nullable(STRING), j Nullable(JSON))) AS js, "+
+				"CAST(ARRAY[STRUCT(X'00ff' AS b, CAST(TIMESTAMP '2026-01-14T15:00:00Z' AS "+tokyo+") AS t)] AS JSON) AS ja",
 				nil,
 				[]*osmiav1.Column{
 					{Name: "i", Type: "Nullable(INT64)"}, {Name: "s", Type: "Nullable(Struct(a INT64))"}, {Name: "a", Type: "Array(STRING)"}, {Name: "m", Type: "Map(STRING, INT64)"},
 					{Name: "e", Type: "Array(DATE)"}, {Name: "em", Type: "Map(UUID, JSON)"}, {Name: "p", Type: "Struct(a UINT64, b STRING)"},
 					{Name: "z", Type: tokyo}, {Name: "zd", Type: tokyo}, {Name: "zt", Type: tokyo}, {Name: "dz", Type: "DATE"}, {Name: "sz", Type: "STRING"},
-					{Name: "js", Type: "Struct(t " + tokyo + ", b BYTES, n Nullable(STRING), j Nullable(JSON))"},
+					{Name: "js", Type: "Struct(t " + tokyo + ", b BYTES, n Nullable(STRING), j Nullable(JSON))"}, {Name: "ja", Type: "JSON"},
 				},
 				[]*osmiav1.Row{values(
 					nullValue(), nullValue(), arrayValue(), mapValue(),
 					arrayValue(), mapValue(), structValue(uint64Value(1), stringValue("x")),
 					timestampValue(castInstant, 0), timestampValue(castInstant-9*3600, 0), timestampValue(castInstant-9*3600, 0), dateValue(2026, 1, 15), stringValue("2026-01-15T00:00:00.000000+09:00"),
 					structValue(timestampValue(castInstant, 0), bytesValue(0x00, 0xff), nullValue(), nullValue()),
+					jsonValue(`[{"b":"AP8=","t":"2026-01-15T00:00:00.000000+09:00"}]`),
 				)},
 				true)
 		},
