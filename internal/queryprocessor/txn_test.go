@@ -493,7 +493,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"no primary key", []Step{step("CREATE TABLE u (id INT64)")}, reasons.InvalidRequest},
 		{"a Nullable primary key", []Step{step("CREATE TABLE u (id Nullable(INT64), PRIMARY KEY (id))")}, reasons.InvalidRequest},
 		{"a reserved name of a constraint", []Step{step("CREATE TABLE u (id INT64, CONSTRAINT _k PRIMARY KEY (id))")}, reasons.InvalidValue},
-		{"a feature that is not built", []Step{step("CREATE TABLE u (id INT64 DEFAULT 1, PRIMARY KEY (id))")}, reasons.Unimplemented},
+		{"a DEFAULT that reads a column", []Step{step("CREATE TABLE u (id INT64, n INT64 DEFAULT id, PRIMARY KEY (id))")}, reasons.InvalidRequest},
 		{"a primary key of JSON", []Step{step("CREATE TABLE u (id JSON, PRIMARY KEY (id))")}, reasons.InvalidRequest},
 		{"two columns with one name", []Step{step("CREATE TABLE u (id INT64, id STRING, PRIMARY KEY (id))")}, reasons.ObjectAlreadyExists},
 		{"NULL in a column without NULL", []Step{step("INSERT INTO t VALUES (2, NULL, NULL)")}, reasons.NotNullViolation},

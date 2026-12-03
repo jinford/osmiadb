@@ -55,6 +55,9 @@ func (n *Nested) nest(qs []*Subquery) { n.Subqueries = qs }
 // and of the levels that enclose it by their names, after the columns of
 // its own FROM.
 func (b *binder) subquery(q *syntax.Query, sc *scope) (*Subquery, error) {
+	if err := b.rule.subquery(q.At); err != nil {
+		return nil, err
+	}
 	sq := &Subquery{Index: len(b.subqueries)}
 	b.subqueries = append(b.subqueries, sq)
 	volatile := b.volatile
