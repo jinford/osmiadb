@@ -88,7 +88,7 @@ func indexColumns(t *catalog.Table, cols []*syntax.IndexColumn, name, short, ful
 			return nil, notFound("column", short+"."+c.Name.Name)
 		}
 		col := t.Columns[pos]
-		indexable := col.Type.Kind().Ordered()
+		indexable := col.Type.Keyable()
 		if col.Type.Kind() == types.Array {
 			arrays++
 			indexable = col.Type.Elem().Kind().Ordered()

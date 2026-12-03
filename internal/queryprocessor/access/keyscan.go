@@ -10,10 +10,11 @@ import (
 )
 
 // A scan reads the rows of a table by one of its keys: the primary key, a
-// unique constraint, or an index. The keys of the rows hold the primary
-// key, so a scan by the primary key reads the rows in its ranges. The
-// entries of a unique constraint and of an index hold the values of its
-// columns and then the primary key of their row, so a scan by one reads
+// unique constraint, an index, or the key of a REF column. The keys of the
+// rows hold the primary key, so a scan by the primary key reads the rows in
+// its ranges. The entries of a unique constraint, of an index, and of the
+// key of a REF column hold the values of its columns and then the primary
+// key of their row, so a scan by one reads
 // the entries in its ranges, and then each row by the primary key of its
 // entry. Its reads are the ranges of the entries, and the key of each row.
 // A write that changes a row that the scan read through an entry writes
@@ -37,11 +38,14 @@ const (
 	UniqueKey
 	// IndexKey is an index of the table.
 	IndexKey
+	// RefKey is the key of a REF column of the table, whose values the
+	// primary key does not begin with.
+	RefKey
 )
 
 // Key is a key of a table that a scan reads the rows with. ID is the ID of
-// the unique constraint or of the index, and 0 for the primary key. The
-// zero Key is the primary key.
+// the unique constraint, of the index, or of the key of the REF column, and
+// 0 for the primary key. The zero Key is the primary key.
 type Key struct {
 	Kind KeyKind
 	ID   uint32
@@ -65,8 +69,8 @@ type entryKeys struct {
 	pk     []keyspace.ValueKind
 }
 
-// entryKeysOf returns the entries of the key k of t, a unique constraint or
-// an index. It fails when t has no such key.
+// entryKeysOf returns the entries of the key k of t, a unique constraint,
+// an index, or the key of a REF column. It fails when t has no such key.
 func (t Table) entryKeysOf(k Key) (*entryKeys, error) {
 	var columns []catalog.IndexColumn
 	switch k.Kind {
@@ -82,6 +86,12 @@ func (t Table) entryKeysOf(k Key) (*entryKeys, error) {
 		for _, ix := range t.Def.Indexes {
 			if uint32(ix.ID) == k.ID {
 				columns = ix.Columns
+			}
+		}
+	case RefKey:
+		for _, r := range t.Def.RefKeys {
+			if uint32(r.ID) == k.ID {
+				columns = []catalog.IndexColumn{{ID: r.Column}}
 			}
 		}
 	case PrimaryKey:
@@ -103,7 +113,7 @@ func (t Table) entryKeysOf(k Key) (*entryKeys, error) {
 		if typ.Kind() == types.Array {
 			e.array, typ = i, typ.Elem()
 		}
-		kind, ok := keyKinds[typ.Kind()]
+		kind, ok := keyKinds[typ.ValueType().Kind()]
 		if !ok {
 			return nil, fmt.Errorf("the key %+v of the table %d has a column of the type %s, which a key does not hold", k, t.Def.ID, col.typ)
 		}
@@ -115,7 +125,7 @@ func (t Table) entryKeysOf(k Key) (*entryKeys, error) {
 		if err != nil {
 			return nil, err
 		}
-		e.pk = append(e.pk, keyKinds[c.Type.Kind()])
+		e.pk = append(e.pk, keyKinds[c.Type.ValueType().Kind()])
 	}
 	return e, nil
 }

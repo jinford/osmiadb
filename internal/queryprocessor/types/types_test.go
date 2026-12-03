@@ -74,12 +74,14 @@ func TestTypeNamesAreTheNamesOfSQL(t *testing.T) {
 		{typestest.Nullable(structOf(field("id", int64Type), field("name", typestest.Nullable(stringType)))), "Nullable(Struct(id INT64, name Nullable(STRING)))"},
 		{structOf(field("order", types.Of(types.Date)), field("map", jsonType)), `Struct("order" DATE, "map" JSON)`},
 		{types.Type{}, "NULL"},
+		{types.RefOf(types.RefTarget{ID: 7, Name: "public.customers"}, types.Of(types.UUID)), "REF(public.customers)"},
+		{typestest.Nullable(types.RefOf(types.RefTarget{ID: 7, Name: "sales.orders"}, int64Type)), "Nullable(REF(sales.orders))"},
 	} {
 		if got := c.typ.String(); got != c.want {
 			t.Errorf("the name of the type %s is %q, want %q", c.want, got, c.want)
 		}
 	}
-	if types.Kind(0).Valid() || !types.Map.Valid() || types.Kind(types.Map+1).Valid() {
+	if types.Kind(0).Valid() || !types.Ref.Valid() || types.Kind(types.Ref+1).Valid() {
 		t.Error("Valid does not hold exactly for the kinds")
 	}
 }
@@ -709,5 +711,39 @@ func TestTheLengthOfAValue(t *testing.T) {
 		if got := c.v.Len(); got != c.want {
 			t.Errorf("the length of %s = %d, want %d", c.name, got, c.want)
 		}
+	}
+}
+
+// A REF is the type of the table that it names: two REFs of one table are
+// one type whatever the names in them, and a REF is no type of its key and
+// no REF of another table. Its values are values of its key: Check, the
+// encodings, and a key take the type of the key, with the Nullable of the
+// REF. A REF has no order, and a key holds it.
+func TestARefIsTheTypeOfItsTable(t *testing.T) {
+	customers := types.RefOf(types.RefTarget{ID: 7, Name: "public.customers"}, int64Type)
+	renamed := types.RefOf(types.RefTarget{ID: 7, Name: "public.clients"}, int64Type)
+	users := types.RefOf(types.RefTarget{ID: 8, Name: "public.users"}, int64Type)
+	if !customers.Equal(renamed) || !customers.Accepts(renamed) {
+		t.Error("two REFs of one table are not one type")
+	}
+	if customers.Equal(users) || customers.Accepts(users) || customers.Accepts(int64Type) || int64Type.Accepts(customers) {
+		t.Error("a REF takes a REF of another table or a value of its key")
+	}
+	if customers.Kind().Ordered() || !customers.Keyable() || !customers.Complete() {
+		t.Errorf("REF: Ordered %v, Keyable %v, Complete %v; want false, true, true", customers.Kind().Ordered(), customers.Keyable(), customers.Complete())
+	}
+	null := typestest.Nullable(customers)
+	if vt := null.ValueType(); !vt.Equal(typestest.Nullable(int64Type)) {
+		t.Errorf("the type of the values of %s is %s, want Nullable(INT64)", null, vt)
+	}
+	if err := null.Check(types.Int64Value(1)); err != nil {
+		t.Errorf("Check of an INT64 value in %s: %v", null, err)
+	}
+	if err := customers.Check(types.Null()); err == nil {
+		t.Errorf("Check of NULL in %s: no error", customers)
+	}
+	unknown := types.RefOf(types.RefTarget{Name: "public.customers"}, types.Type{})
+	if !unknown.Complete() || unknown.KeyType().Kind() != 0 || unknown.String() != "REF(public.customers)" {
+		t.Errorf("a REF without the type of its key: Complete %v, key %s, name %s", unknown.Complete(), unknown.KeyType(), unknown)
 	}
 }

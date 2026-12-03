@@ -224,22 +224,23 @@ type PurgeTenant struct {
 
 // CreateTable is a CREATE TABLE of a table whose name no object has.
 type CreateTable struct {
-	// Namespace is the namespace of the table, and Name the name of the
-	// table in it.
-	Namespace catalog.ObjectID
-	Name      string
-	// Def is the definition of the table, with the object ID 0. The table
-	// gets its object ID when the statement runs.
+	// Namespace is the namespace of the table, Name the name of the table
+	// in it, and Full the name with the namespace.
+	Namespace  catalog.ObjectID
+	Name, Full string
+	// Def is the definition of the table, with the object ID 0. A link of
+	// the table to the table itself has the target 0 too. The table gets its
+	// object ID when the statement runs, with catalog.Table.SetID.
 	Def *catalog.Table
 }
 
 // DropTable is a DROP TABLE of a table that exists.
 type DropTable struct {
 	// Namespace is the namespace of the table, Name the name of the table
-	// in it, and ID its object ID.
-	Namespace catalog.ObjectID
-	Name      string
-	ID        catalog.ObjectID
+	// in it, Full the name with the namespace, and ID its object ID.
+	Namespace  catalog.ObjectID
+	Name, Full string
+	ID         catalog.ObjectID
 }
 
 // CreateIndex is a CREATE INDEX on a table that the transaction created.

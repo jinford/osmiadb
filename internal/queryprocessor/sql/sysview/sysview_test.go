@@ -52,15 +52,17 @@ func (s *state) Scan(lower, upper []byte, fn func(key, value []byte) error) erro
 	return nil
 }
 
-func (s *state) Put(key, value []byte)                   { s.keys[string(key)] = value }
-func (s *state) Delete(key []byte)                       { delete(s.keys, string(key)) }
-func (s *state) PutRow(key, value []byte, _ txn.Rows)    { s.Put(key, value) }
-func (s *state) DeleteRow(key []byte, _ txn.Rows)        { s.Delete(key) }
-func (s *state) DeleteRange(_, _ []byte)                 {}
-func (s *state) Wrote([]byte) bool                       { return false }
-func (s *state) CatalogBytes() (int64, error)            { return catalog.Scan(s.Scan).Bytes() }
-func (s *state) Lookup(key []byte) ([]byte, bool, error) { return s.Get(key) }
-func (s *state) Require(txn.Precondition)                {}
+func (s *state) Put(key, value []byte)                         { s.keys[string(key)] = value }
+func (s *state) Delete(key []byte)                             { delete(s.keys, string(key)) }
+func (s *state) PutRow(key, value []byte, _ txn.Rows)          { s.Put(key, value) }
+func (s *state) DeleteRow(key []byte, _ txn.Rows)              { s.Delete(key) }
+func (s *state) DeleteRange(_, _ []byte)                       {}
+func (s *state) Wrote([]byte) bool                             { return false }
+func (s *state) CatalogBytes() (int64, error)                  { return catalog.Scan(s.Scan).Bytes() }
+func (s *state) Lookup(key []byte) ([]byte, bool, error)       { return s.Get(key) }
+func (s *state) Require(txn.Precondition)                      {}
+func (s *state) Truncated(catalog.ObjectID, tenant.ID)         {}
+func (s *state) HasTruncated(catalog.ObjectID, tenant.ID) bool { return false }
 
 // object writes the descriptor of d, and its name name in the namespace ns.
 func (s *state) object(t *testing.T, ns catalog.ObjectID, name string, d catalog.Descriptor) {

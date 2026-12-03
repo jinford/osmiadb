@@ -25,7 +25,7 @@ func (b *binder) bindInsert(s *syntax.Insert) (Statement, error) {
 	if s.InBackground {
 		return nil, notBuilt("this server does not run IN BACKGROUND")
 	}
-	t, err := b.useTable(s.Table)
+	t, err := b.writtenTable(s.Table)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
 	if s.InBackground {
 		return nil, notBuilt("this server does not run IN BACKGROUND")
 	}
-	t, err := b.useTable(s.Table)
+	t, err := b.writtenTable(s.Table)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +197,7 @@ func (b *binder) bindDelete(s *syntax.Delete) (Statement, error) {
 	if s.InBackground {
 		return nil, notBuilt("this server does not run IN BACKGROUND")
 	}
-	t, err := b.useTable(s.Table)
+	t, err := b.writtenTable(s.Table)
 	if err != nil {
 		return nil, err
 	}

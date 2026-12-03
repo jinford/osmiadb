@@ -334,6 +334,7 @@ func keyBounds(t types.Type, bs []Bound, upper bool) (out []Bound, ok bool) {
 // keyHolds reports whether a key holds the value v of a column of the type
 // t: v is not a DECIMAL that does not fit t.
 func keyHolds(t types.Type, v types.Value) bool {
+	t = t.ValueType()
 	return t.Kind() != types.Decimal || v.AsDecimal().FitsIn(t.Precision(), t.Scale())
 }
 

@@ -186,6 +186,8 @@ func (v Value) proto() (*osmiav1.Value, error) {
 	if v.members() != 1 {
 		return nil, errValueForm
 	}
+	// A Value holds the value of a key for a REF.
+	//exhaustive:ignore
 	switch v.kind() {
 	case types.Bool:
 		return &osmiav1.Value{Kind: &osmiav1.Value_BoolValue{BoolValue: *v.Bool}}, nil

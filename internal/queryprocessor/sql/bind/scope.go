@@ -27,8 +27,12 @@ type relation struct {
 	// name of a column: the name that AS gives, or else the name of the
 	// table, and the name with the namespace.
 	qualifiers []qualifier
-	// columns are the columns of the relation, in their order.
+	// columns are the columns of the relation, in their order. keys holds,
+	// for each column, the object ID of the table whose primary key of one
+	// column the column holds as it is, or 0. It is nil when no column
+	// does.
 	columns []Column
+	keys    []uint64
 	// item is the index of the relation in the items of FROM of its level,
 	// and offset the slot of its first column. put sets them.
 	item, offset int
@@ -50,11 +54,20 @@ type columnRef struct {
 // expr returns the expression that reads the column c from the row of the
 // query level that is level levels out. 0 is the level of the expression.
 func (c columnRef) expr(level int) *Expr {
-	col := c.rel.columns[c.pos]
+	col, key := c.rel.columns[c.pos], c.rel.keyOf(c.pos)
 	if level > 0 {
-		return outerColumn(level, c.rel.offset+c.pos, col.Name, col.Type)
+		return outerColumn(level, c.rel.offset+c.pos, col.Name, col.Type, key)
 	}
-	return column(c.rel.offset+c.pos, c.rel.item, col.Name, col.Type)
+	return column(c.rel.offset+c.pos, c.rel.item, col.Name, col.Type, key)
+}
+
+// keyOf returns the object ID of the table whose primary key the column at
+// pos of r holds as it is, or 0.
+func (r *relation) keyOf(pos int) uint64 {
+	if r.keys == nil {
+		return 0
+	}
+	return r.keys[pos]
 }
 
 // level is what the scopes of one query level share. A query with several

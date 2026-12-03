@@ -170,7 +170,7 @@ func (t *Table) GiveConstraintName(columns []string, suffix string) string {
 	}
 }
 
-// Clone returns a copy of t whose columns, indexes, and constraints a
+// Clone returns a copy of t whose columns, indexes, constraints, and links a
 // method of the copy can add to, while t stays as it is. The copy shares
 // the parts of them that no method changes, such as the columns of an
 // index.
@@ -180,6 +180,8 @@ func (t *Table) Clone() *Table {
 	c.Indexes = slices.Clone(t.Indexes)
 	c.Uniques = slices.Clone(t.Uniques)
 	c.Checks = slices.Clone(t.Checks)
+	c.RefKeys = slices.Clone(t.RefKeys)
+	c.IncomingLinks = slices.Clone(t.IncomingLinks)
 	return &c
 }
 
@@ -255,7 +257,7 @@ func (t *Table) validateIndexes() error {
 				arrays++
 				return c.Type.Elem().Kind().Ordered()
 			}
-			return c.Type.Kind().Ordered()
+			return c.Type.Keyable()
 		})
 		if err != nil {
 			return err
@@ -308,7 +310,7 @@ func (t *Table) validateConstraints() error {
 		case len(u.Columns) == 0:
 			return fmt.Errorf("%s has no column", what)
 		}
-		if err := t.checkKeyColumns(what, u.Columns, func(c Column) bool { return c.Type.Kind().Ordered() }); err != nil {
+		if err := t.checkKeyColumns(what, u.Columns, func(c Column) bool { return c.Type.Keyable() }); err != nil {
 			return err
 		}
 	}

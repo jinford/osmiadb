@@ -29,26 +29,44 @@ var simpleKinds = map[syntax.TypeKind]types.Kind{
 
 // ParseType returns the type that text writes as a statement writes a type,
 // such as the type of a column of a result. It fails as a statement with that
-// type fails: with SQL_SYNTAX for a text that is not a type of the DB.
+// type fails: with SQL_SYNTAX for a text that is not a type of the DB. A
+// REF(<table>) has the name of the table as the text writes it, and no type
+// of its key: the text does not give it.
 func ParseType(text string) (types.Type, error) {
 	st, err := syntax.ParseType(text)
 	if err != nil {
 		return types.Type{}, err.DBError()
 	}
-	return bindType(st)
+	return bindType(st, func(st *syntax.Type) (types.Type, error) {
+		return types.RefOf(types.RefTarget{Name: objectName(st.Target)}, types.Type{}), nil
+	})
 }
 
-// bindType returns the type that a statement writes as st. The functions of
-// package types check the rules of the types. A type that the DB does not
-// have fails with SQL_SYNTAX, whose sqlOffset is the offset of the type
-// inside that breaks the rule, such as Nullable(INT64) in
-// Array(Nullable(INT64)).
-func bindType(st *syntax.Type) (types.Type, error) {
+// objectName returns the name n as the statement writes it: with its
+// namespace when the statement writes one.
+func objectName(n *syntax.ObjectName) string {
+	if n.Schema == nil {
+		return n.Name.Name
+	}
+	return n.Schema.Name + "." + n.Name.Name
+}
+
+// refType returns the type of REF(<table>) that st writes. Each place that
+// writes a type has its own: a column of a table resolves the table, and a
+// CAST has no REF.
+type refType func(st *syntax.Type) (types.Type, error)
+
+// bindType returns the type that a statement writes as st, with the REF
+// types that ref gives. The functions of package types check the rules of
+// the types. A type that the DB does not have fails with SQL_SYNTAX, whose
+// sqlOffset is the offset of the type inside that breaks the rule, such as
+// Nullable(INT64) in Array(Nullable(INT64)).
+func bindType(st *syntax.Type, ref refType) (types.Type, error) {
 	// The other kinds have no argument and no part: simpleKinds has them.
 	//exhaustive:ignore
 	switch st.Kind {
 	case syntax.TypeNullable:
-		inner, err := bindType(st.Elem)
+		inner, err := bindType(st.Elem, ref)
 		if err != nil {
 			return types.Type{}, err
 		}
@@ -57,7 +75,7 @@ func bindType(st *syntax.Type) (types.Type, error) {
 		}
 		return types.NullableOf(inner)
 	case syntax.TypeArray:
-		elem, err := bindType(st.Elem)
+		elem, err := bindType(st.Elem, ref)
 		if err != nil {
 			return types.Type{}, err
 		}
@@ -66,14 +84,14 @@ func bindType(st *syntax.Type) (types.Type, error) {
 		}
 		return types.ArrayOf(elem)
 	case syntax.TypeMap:
-		key, err := bindType(st.Key)
+		key, err := bindType(st.Key, ref)
 		if err != nil {
 			return types.Type{}, err
 		}
 		if err := types.CheckMapKey(key); err != nil {
 			return types.Type{}, at(err, st.Key.At)
 		}
-		value, err := bindType(st.Elem)
+		value, err := bindType(st.Elem, ref)
 		if err != nil {
 			return types.Type{}, err
 		}
@@ -84,7 +102,7 @@ func bindType(st *syntax.Type) (types.Type, error) {
 	case syntax.TypeStruct:
 		fields := make([]types.Field, len(st.Fields))
 		for i, f := range st.Fields {
-			t, err := bindType(f.Type)
+			t, err := bindType(f.Type, ref)
 			if err != nil {
 				return types.Type{}, err
 			}
@@ -94,7 +112,7 @@ func bindType(st *syntax.Type) (types.Type, error) {
 	case syntax.TypeDecimal:
 		return types.DecimalOf(typeArgument(st.Precision), typeArgument(st.Scale))
 	case syntax.TypeRef:
-		return types.Type{}, notBuilt("this server does not build the type REF")
+		return ref(st)
 	case syntax.TypeTimestamp:
 		if st.TimeZone == nil {
 			return types.Of(types.Timestamp), nil
