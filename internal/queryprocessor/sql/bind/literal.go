@@ -39,13 +39,19 @@ import (
 // other operand, when that operand is not a literal that takes its type
 // from its place too. There a number for a DECIMAL keeps its own digits, as
 // a comparison of DECIMAL values does not depend on the arguments of their
-// types. No other expression converts to the type that its place expects.
+// types. An operand of an arithmetic operator expects a type as arithExpect
+// says, and a number for a DECIMAL keeps its own digits there too, as the
+// result type of the arithmetic comes from the digits of both operands. No
+// other expression converts to the type that its place expects.
 
 // expect is the type that the place of an expression expects.
 type expect struct {
 	// t is the expected type, or the zero Type when the place expects none.
 	t types.Type
-	// compare is true for an operand of a comparison.
+	// compare is true for an operand of a comparison, and where an
+	// operator or a function takes a DECIMAL of any digits: there a number
+	// for a DECIMAL keeps its own digits, and the value of a literal is not
+	// checked against the type, as it is not stored.
 	compare bool
 }
 

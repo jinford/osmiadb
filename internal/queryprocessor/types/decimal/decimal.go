@@ -197,7 +197,7 @@ func (d Decimal) Round(scale int) Decimal {
 // Compare returns -1 when d is less than e, 0 when d equals e, and +1 when
 // d is greater than e.
 func (d Decimal) Compare(e Decimal) int {
-	if c := cmp.Compare(d.sign(), e.sign()); c != 0 {
+	if c := cmp.Compare(d.Sign(), e.Sign()); c != 0 {
 		return c
 	}
 	c := compareAbs(d, e)
@@ -205,18 +205,6 @@ func (d Decimal) Compare(e Decimal) int {
 		return -c
 	}
 	return c
-}
-
-// sign returns -1, 0, or +1 for d less than 0, equal to 0, or greater than
-// 0.
-func (d Decimal) sign() int {
-	switch {
-	case d.neg:
-		return -1
-	case d.coef.isZero():
-		return 0
-	}
-	return 1
 }
 
 // compareAbs compares the absolute values of d and e.
