@@ -198,6 +198,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 
 * `GRANT <ロール> TO <ロール>` で、ロールに別のロールの権限を含められる。権限は合わせたものになる。
 * 循環する入れ子はエラー（`INVALID_REQUEST`）とする。
+* 入れ子の段の数には上限がある（[上限](limits.ja.md#大きさと時間の上限)）。
 * `SET ROLE` のような、ロールの切り替えは持たない。1つの認証情報が持つ権限は、常に同じである。
 
 ### 認証情報の管理
