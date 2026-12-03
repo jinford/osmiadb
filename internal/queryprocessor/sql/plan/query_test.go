@@ -160,9 +160,10 @@ func TestTheEndsOfTheRangeOfAJoinedTableReadTheRowOfTheItemsBeforeIt(t *testing.
 
 // The nodes of a query run the clauses in one order: the items of FROM in
 // a join, WHERE, the sort, LIMIT and OFFSET, and the items of the SELECT
-// last. A query with no FROM has one row. A sort is not there when the
-// rows of the first table are in the order of ORDER BY, and it stores its
-// keys only when an item of the SELECT takes one.
+// last. A join evaluates WHERE itself, and a query of one table or of none
+// has a node for it. A query with no FROM has one row. A sort is not there
+// when the rows of the first table are in the order of ORDER BY, and it
+// stores its keys only when an item of the SELECT takes one.
 func TestTheNodesOfAQueryRunItsClausesInOneOrder(t *testing.T) {
 	c := joined(t)
 	for _, q := range []struct {
@@ -184,9 +185,9 @@ func TestTheNodesOfAQueryRunItsClausesInOneOrder(t *testing.T) {
 		{"SELECT c FROM t ORDER BY b", "Project(Sort(Scan))", 1},
 		{"SELECT c FROM t ORDER BY a DESC", "Project(Sort(Scan))", 1},
 		{"SELECT * FROM u JOIN t ON t.a = u.a", "Project(Join(Scan, Scan))", 5},
-		{"SELECT u.id FROM u JOIN t ON t.a = u.a LEFT JOIN u AS v ON TRUE WHERE v.id IS NULL", "Project(Filter(Join(Scan, Scan, Scan)))", 1},
+		{"SELECT u.id FROM u JOIN t ON t.a = u.a LEFT JOIN u AS v ON TRUE WHERE v.id IS NULL", "Project(Join(Scan, Scan, Scan))", 1},
 		// A join keeps the order of the rows of its first item.
-		{"SELECT t.c FROM u JOIN t ON t.a = u.a WHERE t.c > 1 ORDER BY u.id LIMIT 1", "Project(Limit(Filter(Join(Scan, Scan))))", 1},
+		{"SELECT t.c FROM u JOIN t ON t.a = u.a WHERE t.c > 1 ORDER BY u.id LIMIT 1", "Project(Limit(Join(Scan, Scan)))", 1},
 		{"SELECT t.c FROM u JOIN t ON t.a = u.a ORDER BY t.a", "Project(Sort(Join(Scan, Scan)))", 1},
 		{"SELECT t.c AS x FROM u JOIN t ON t.a = u.a ORDER BY x, u.id", "Project(SortStore(Join(Scan, Scan)))", 1},
 	} {
@@ -199,6 +200,56 @@ func TestTheNodesOfAQueryRunItsClausesInOneOrder(t *testing.T) {
 	sort := p.Root.(*Project).Input.(*Sort)
 	if sort.Input.Width() != 5 || sort.Width() != 7 || p.Root.(*Project).Items[0].Slot != 5 {
 		t.Errorf("the sort has the widths %d and %d, and the item reads the slot %d; want 5, 7, and the slot 5 of the first key", sort.Input.Width(), sort.Width(), p.Root.(*Project).Items[0].Slot)
+	}
+}
+
+// A join evaluates each term of WHERE after the first item at which the
+// row has every column that the term reads, so that a row that the term
+// removes joins no further item. The terms keep their order: a term is
+// never before the item of the term before it. A term that reads no column
+// is a term of the first item. A Volatile term has a value for each row of
+// the whole join, so it is a term of the last item, and so are the terms
+// after it. A WHERE that is no AND is one term.
+func TestAJoinEvaluatesEachTermOfWhereAfterTheFirstItemThatHasItsColumns(t *testing.T) {
+	c := joined(t)
+	for _, q := range []struct {
+		sql string
+		// want is the number of the terms of each item.
+		want []int
+	}{
+		{"SELECT u.id FROM u JOIN t ON TRUE", []int{0, 0}},
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE u.a = 1", []int{1, 0}},
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE t.c = 1", []int{0, 1}},
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE u.a = 1 AND u.id > 2 AND t.c = 2", []int{2, 1}},
+		// A term after a term of a later item stays after it.
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE u.a = 1 AND t.c = 2 AND u.id = 3", []int{1, 2}},
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE t.c = 2 AND u.a = 1", []int{0, 2}},
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE u.a = t.c AND u.a = 1", []int{0, 2}},
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE u.a = 1 OR t.c = 2", []int{0, 1}},
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE (u.a = 1 OR u.a = 2) AND (t.c = 2 AND u.id = 1)", []int{1, 1}},
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE 1 = 2 AND t.c = 2", []int{1, 1}},
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE NOT (u.a = 1 AND t.c = 2)", []int{0, 1}},
+		{"SELECT u.id FROM u JOIN t ON TRUE JOIN u AS v ON TRUE WHERE u.a = 1 AND u.id = 2 AND v.a = u.a AND t.c = 1", []int{2, 0, 2}},
+		{"SELECT u.id FROM u JOIN t ON TRUE JOIN u AS v ON TRUE WHERE u.a = 1 AND t.c = u.a AND t.c = 1 AND v.a = 1 AND u.id = 2", []int{1, 2, 2}},
+		{"SELECT u.id FROM u JOIN t ON TRUE JOIN u AS v ON TRUE WHERE v.a = 1", []int{0, 0, 1}},
+		// WHERE reads the row of a LEFT JOIN after the join, with the
+		// values of a row that joins nothing.
+		{"SELECT u.id FROM u LEFT JOIN t ON t.a = u.a WHERE u.id = 1 AND t.c IS NULL", []int{1, 1}},
+		{"SELECT u.id FROM u LEFT JOIN t ON t.a = u.a JOIN u AS v ON TRUE WHERE t.c IS NULL AND u.id = 1", []int{0, 2, 0}},
+		{"SELECT u.id FROM u JOIN t ON TRUE JOIN u AS v ON TRUE WHERE u.a = 1 AND uuidv4() = uuidv4() AND u.id = 2", []int{1, 0, 2}},
+		{"SELECT u.id FROM u JOIN t ON TRUE WHERE uuidv7() > uuidv7()", []int{0, 1}},
+	} {
+		sel := selectOf(t, c, q.sql)
+		join := Build(sel).(*Select).Root.(*Project).Input.(*Join)
+		var got []int
+		var placed []*bind.Expr
+		for _, item := range join.Items {
+			got = append(got, len(item.Where))
+			placed = append(placed, item.Where...)
+		}
+		if !slices.Equal(got, q.want) || !slices.Equal(placed, terms(sel.Where)) {
+			t.Errorf("the items of %q have %v terms of WHERE, want %v, with the terms in their order", q.sql, got, q.want)
+		}
 	}
 }
 

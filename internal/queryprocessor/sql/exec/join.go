@@ -15,7 +15,9 @@ func init() { register((*run).join) }
 // each row of the items before an item, it runs the item again, with that
 // row as its left row, and joins each row of the item for which ON is TRUE.
 // A row of the items before the item of a LEFT JOIN that joins no row of
-// the item joins the values of the item that have nothing.
+// the item joins the values of the item that have nothing. A row of the
+// items up to an item joins the items after it only when each term of WHERE
+// of the item is TRUE for it.
 //
 // The size of a joined row is the sum of the sizes of the rows that it
 // joins.
@@ -44,6 +46,11 @@ type joining struct {
 	row []types.Value
 	// ends holds, for each item, the slot after its last column in row.
 	ends []int
+	// failed is the error of a term of WHERE for the row of the items that
+	// the run joined so far, or nil. The statement evaluates its WHERE for
+	// the rows of the whole join, so the error fails it only when a row of
+	// the items after those joins that row.
+	failed error
 }
 
 // from joins the rows of the items from the index i on to the row of the
@@ -51,6 +58,9 @@ type joining struct {
 // joined row to out, and reports whether out takes more.
 func (j *joining) from(i, size int) (bool, error) {
 	if i == len(j.join.Items) {
+		if j.failed != nil {
+			return false, j.failed
+		}
 		return j.out(slices.Clone(j.row), size)
 	}
 	item := j.join.Items[i]
@@ -68,7 +78,7 @@ func (j *joining) from(i, size int) (bool, error) {
 			return err == nil, err
 		}
 		matched = true
-		more, err = j.from(i+1, size+rowSize)
+		more, err = j.where(i, size+rowSize)
 		return more, err
 	})
 	// more is false only after a row joined.
@@ -76,5 +86,35 @@ func (j *joining) from(i, size int) (bool, error) {
 		return more, err
 	}
 	copy(j.row[start:end], item.None)
+	return j.where(i, size)
+}
+
+// where joins the rows of the items after the index i to the row of the
+// items up to i, which row holds, and whose size is size, when each term of
+// WHERE of the item i is TRUE for that row. It reports whether out takes
+// more.
+//
+// A term that fails does not fail the statement at once: without a row of
+// each item after i, the row is no row of the join, and the statement does
+// not evaluate its WHERE for it. So the run joins the items after i with no
+// further term of WHERE, and the error is the error of the statement at the
+// first row of the whole join.
+func (j *joining) where(i, size int) (bool, error) {
+	if j.failed != nil {
+		return j.from(i+1, size)
+	}
+	row := j.row[:j.ends[i]:j.ends[i]]
+	for _, term := range j.join.Items[i].Where {
+		ok, err := holds(term, row, j.env)
+		if err != nil {
+			j.failed = err
+			more, err := j.from(i+1, size)
+			j.failed = nil
+			return more, err
+		}
+		if !ok {
+			return true, nil
+		}
+	}
 	return j.from(i+1, size)
 }
