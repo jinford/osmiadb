@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"connectrpc.com/connect/v2"
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 )
 
@@ -128,19 +127,11 @@ func TestMarkedDataValuesStayOutOfSQLErrorsAndLogs(t *testing.T) {
 				{"two integers in a row", sqlStep("SELECT " + markerIntegerSQL + " " + markerIntegerSQL + " AS v"), "SQL_SYNTAX", both},
 				{"more values than parameters", sqlStep("SELECT k FROM marked WHERE k = ?", str, num), "INVALID_REQUEST", both},
 				{"a missing column", sqlStep("SELECT k FROM marked WHERE nope = " + lit), "OBJECT_NOT_FOUND", both},
-				{"an unbuilt form", sqlStep("SELECT k FROM marked WHERE note IN (SELECT k FROM marked WHERE k = "+lit+" OR k = ?)", str), "UNIMPLEMENTED", both},
+				{"a subquery of one value with two rows", sqlStep("SELECT k FROM marked WHERE n = (SELECT n FROM marked WHERE k = "+lit+" OR k = ?)", str), "VALUE_OUT_OF_RANGE", both},
 			} {
 				for _, method := range cs.methods {
 					w := callError(t, cl, method, cs.step)
 					reason := reasonOf(w)
-					if cs.reason == "UNIMPLEMENTED" {
-						// UNIMPLEMENTED has no reason: its code alone
-						// identifies it.
-						if w.code != connect.CodeUnimplemented || reason != "" {
-							t.Errorf("%s of %s = %v %q %q, want the code %v", method, cs.what, w.code, reason, w.message, connect.CodeUnimplemented)
-						}
-						continue
-					}
 					if reason != cs.reason {
 						t.Errorf("%s of %s = %v %q %q, want the reason %s", method, cs.what, w.code, reason, w.message, cs.reason)
 					}
