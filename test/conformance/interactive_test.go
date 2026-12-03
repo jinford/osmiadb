@@ -17,7 +17,6 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
-	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 // The tests in this file send interactive transactions: one stream of
@@ -356,15 +355,9 @@ func TestTheMessagesOfAStreamOfTransactionComeInOrder(t *testing.T) {
 		checkFailure(t, "the end of the messages before CommitTx", got, invalid)
 		wantIDs(t, "after the messages out of order", cl)
 
-		for _, b := range []*osmiav1.BeginTx{
-			{IdempotencyKey: "k"},
-			{IdempotencyTtl: durationpb.New(time.Hour)},
-			{Tag: "tag"},
-		} {
-			got, _ := cl.transaction(t).call(t, "BeginTx", beginMessage(b))
-			if got.code != connect.CodeUnimplemented || got.reason != "" {
-				t.Errorf("BeginTx %v = %v, want UNIMPLEMENTED with no reason", b, got)
-			}
+		got, _ = cl.transaction(t).call(t, "BeginTx", beginMessage(&osmiav1.BeginTx{Tag: "tag"}))
+		if got.code != connect.CodeUnimplemented || got.reason != "" {
+			t.Errorf("BeginTx with a tag = %v, want UNIMPLEMENTED with no reason", got)
 		}
 		got, _ = cl.transaction(t).call(t, "BeginTx", beginMessage(&osmiav1.BeginTx{Tenant: strings.Repeat("x", 129)}))
 		checkFailure(t, "BeginTx with a tenant ID over its limit", got, failure{connect.CodeInvalidArgument, "INVALID_VALUE", map[string]string{}})

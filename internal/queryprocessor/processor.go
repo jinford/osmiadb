@@ -32,6 +32,15 @@
 // transaction or a query that starts after the commit returned reads the
 // writes.
 //
+// A batch with an idempotency key holds its key on the leader while it is in
+// progress, so a second request with the key waits for it. Each run reads the
+// record of the key before its statements. A valid record ends the batch
+// with the first response, or with IDEMPOTENCY_KEY_REUSED. Otherwise the
+// commit writes the record in the entry of the batch: the hash of the
+// request, the commit time, the expiry time, and the response. The leader
+// removes the expired records every removalInterval, with ordinary deletes,
+// and counts the records. idempotency.go has the bytes of a record.
+//
 // A snapshot gives its catalog version with its data. The statements read
 // the names and the definitions that they use from the decoded catalog of
 // that version, which the package catalog keeps, so a statement on an object
@@ -171,6 +180,11 @@ type Processor struct {
 	// holding is true while a batch waits at the hold point of the
 	// test-only build.
 	holding atomic.Bool
+	// inProgress holds the keys of the records of the idempotency keys in
+	// progress.
+	inProgress keysInProgress
+	// records counts the records of the idempotency keys.
+	records *recordCount
 
 	// mu guards the fields of the drain.
 	mu sync.Mutex
@@ -212,6 +226,7 @@ func Start(ctx context.Context, c Config) (*Processor, error) {
 	if p.metrics == nil {
 		p.metrics = noMetrics{}
 	}
+	p.records = &recordCount{metrics: p.metrics}
 	if !found {
 		if err := p.bootstrap(ctx, committed); err != nil {
 			return nil, fmt.Errorf("start the leader: %w", err)

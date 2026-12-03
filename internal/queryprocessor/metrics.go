@@ -20,6 +20,10 @@ type Metrics interface {
 	// InProgress records the number n of the transactions or the queries of
 	// the kind kind in progress.
 	InProgress(kind string, n int)
+	// IdempotencyRecords records the number n of the records of the
+	// idempotency keys, and their size in the bytes of their keys and
+	// values.
+	IdempotencyRecords(n, bytes int64)
 }
 
 // The kinds of the transactions and the queries in the metrics.
@@ -37,3 +41,4 @@ func (noMetrics) TxConflicted(string)             {}
 func (noMetrics) TxCommitTook(time.Duration)      {}
 func (noMetrics) TxHistoryLimitConflicted(string) {}
 func (noMetrics) InProgress(string, int)          {}
+func (noMetrics) IdempotencyRecords(int64, int64) {}

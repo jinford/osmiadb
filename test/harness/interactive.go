@@ -1,0 +1,474 @@
+package harness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"slices"
+	"time"
+
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
+
+	"github.com/osmiadb/osmia/internal/environment/clock"
+)
+
+// The interactive transactions of the load. The client sends BeginTx with
+// the tenant ID of the transaction, then each statement in a SqlStep, and
+// reads the result of each statement before it sends the next. A transaction
+// can decide its later statements from the rows that it read. It ends with
+// CommitTx or RollbackTx. The history has the start of the transaction, each
+// statement before the client sends it, and the end, with the results that
+// the client got.
+//
+// The outcome of a transaction follows from what the client sent:
+//
+//   - OK: the server answered CommitTx with committed.
+//   - Fail: the client never sent CommitTx, so the transaction did not
+//     commit: it sent RollbackTx, an error ended the transaction before
+//     CommitTx, or the client cut its connection before CommitTx. Or the
+//     server answered CommitTx with an error that says that the
+//     transaction did not commit.
+//   - Unknown: the client sent CommitTx, and has no answer that says
+//     whether the transaction committed.
+
+// The shares of the batches of the load that go as an interactive
+// transaction, in percent: as a Transaction with the same statements, and as
+// a Transaction that decides its writes from its reads. A Transaction of the
+// first kind ends with RollbackTx in about one in rollbackOneIn.
+const (
+	sameStatementsPercent = 25
+	decidesPercent        = 10
+	rollbackOneIn         = 6
+)
+
+// sendMode returns the request that the load sends for op, with the random
+// numbers of rng. A Query stays as it is. A batch stays as it is, goes as a
+// Transaction with its statements, or gives its place to a Transaction that
+// decides its writes from its reads (readThenWrite).
+func (p *planner) sendMode(rng *rand.Rand, op txOp) txOp {
+	if op.method != MethodExecuteTx {
+		return op
+	}
+	switch k := rng.IntN(100); {
+	case k < sameStatementsPercent:
+		op.method, op.limit, op.rollback = MethodTransaction, 0, rng.IntN(rollbackOneIn) == 0
+	case k < sameStatementsPercent+decidesPercent:
+		return p.readThenWrite(rng, op.tenant)
+	}
+	return op
+}
+
+// ownTable returns a table of the data that no batch drops, whose rows at
+// one key are one row for a transaction with the tenant ID tn, or with none
+// when tn is "": a table without a tenant column, or, with a tenant ID, any
+// such table. In a contended load, it is the first table.
+func (p *planner) ownTable(rng *rand.Rand, tn string) string {
+	if p.contended {
+		return p.tables[0]
+	}
+	names := p.tables
+	if tn != "" {
+		names = slices.Concat(p.tables, p.tenantTables)
+	}
+	return names[rng.IntN(len(names))]
+}
+
+// pointRead returns the statement that reads the row at the key k of the
+// table name.
+func pointRead(name string, k int64) Step {
+	return Step{SQL: "SELECT * FROM " + name + " WHERE k >= ? AND k < ?", Params: []Value{Int64Value(k), Int64Value(k + 1)}}
+}
+
+// readThenWrite returns a Transaction with the tenant ID tn, or with none
+// when tn is "", that reads the rows at one or two hot keys of a table, and
+// then writes amounts that the client computes from the rows that it read.
+// With one key, it adds an amount, which can be negative, to n of the row;
+// it inserts the row when the read found none, sets n to the start amount
+// when it is NULL, and ends with RollbackTx when n would go below 0. With two
+// keys, it moves an amount from the first row to the second, and ends with
+// RollbackTx when a row is missing, when a row has a NULL n, or when the
+// first row has less than the amount. A transaction that writes then inserts
+// its marker, and commits.
+func (p *planner) readThenWrite(rng *rand.Rand, tn string) txOp {
+	name := p.ownTable(rng, tn)
+	p.markers++
+	m := p.markers
+	keys := []int64{int64(rng.IntN(p.hot))}
+	if p.hot > 1 && rng.IntN(2) == 0 {
+		keys = append(keys, (keys[0]+1+int64(rng.IntN(p.hot-1)))%int64(p.hot))
+	}
+	amount := int64(rng.IntN(21) - 10)
+	if len(keys) == 2 {
+		amount = int64(1 + rng.IntN(10))
+	}
+	var reads []Step
+	for _, k := range keys {
+		reads = append(reads, pointRead(name, k))
+	}
+	set := func(k, n int64) Step {
+		return Step{SQL: "UPDATE " + name + " SET n = ?, w = ? WHERE k = ?", Params: []Value{Int64Value(n), writerValue(m), Int64Value(k)}}
+	}
+	decide := func(results []StepResult) ([]Step, bool) {
+		var writes []Step
+		if len(keys) == 1 {
+			n, state := amountOf(results[0])
+			switch {
+			case state == rowMissing:
+				writes = []Step{{SQL: "INSERT INTO " + name + " " + insertColumns + " VALUES (?, ?, ?, ?)", Params: []Value{Int64Value(keys[0]), writerValue(m), NullValue(), Int64Value(startAmount)}}}
+			case state == rowNullAmount:
+				writes = []Step{set(keys[0], startAmount)}
+			case state == rowAmount && n+amount >= 0:
+				writes = []Step{set(keys[0], n+amount)}
+			default:
+				return nil, true
+			}
+		} else {
+			from, fromState := amountOf(results[0])
+			to, toState := amountOf(results[1])
+			if fromState != rowAmount || toState != rowAmount || from < amount {
+				return nil, true
+			}
+			writes = []Step{set(keys[0], from-amount), set(keys[1], to+amount)}
+		}
+		return append(writes, markerStep(m)), false
+	}
+	return txOp{method: MethodTransaction, tenant: tn, steps: reads, decide: decide}
+}
+
+// What a read of one key found.
+const (
+	rowMissing = iota
+	rowNullAmount
+	rowAmount
+	// rowOther is a result with more than one row, or without the column n.
+	rowOther
+)
+
+// amountOf returns what the result res of a read of one key found, and the
+// amount n of the row.
+func amountOf(res StepResult) (int64, int) {
+	if len(res.Rows) == 0 {
+		return 0, rowMissing
+	}
+	pos := slices.IndexFunc(res.Columns, func(c Column) bool { return c.Name == "n" })
+	if len(res.Rows) > 1 || pos < 0 {
+		return 0, rowOther
+	}
+	v := res.Rows[0][pos]
+	switch {
+	case v.Null:
+		return 0, rowNullAmount
+	case v.Int64 != nil:
+		return *v.Int64, rowAmount
+	}
+	return 0, rowOther
+}
+
+// txCut is where the client of a request cuts its connection, as a client
+// that goes away does. After the cut, the client reads no answer.
+type txCut struct {
+	// afterCommit says that a Transaction cuts after it sent CommitTx.
+	// Otherwise, a Transaction cuts after it sent its statement number
+	// step, from 1: before the result of the statement, or, with answered,
+	// after it. A Transaction that sends fewer statements does not cut.
+	afterCommit bool
+	step        int
+	answered    bool
+	// delay is the time from the send of CommitTx to the cut, or from the
+	// start of a batch to the cut.
+	delay time.Duration
+}
+
+// The cuts of a run on a server.
+const (
+	cutNone = iota
+	// cutInRequest cuts batches in the middle of their requests, and
+	// Transactions after a statement.
+	cutInRequest
+	// cutAfterCommit cuts Transactions after they sent CommitTx.
+	cutAfterCommit
+)
+
+// About one request in cutOneIn of a life with cuts, which the seed
+// chooses, cuts its connection. The delay of a cut is 0 in about half of
+// them, and otherwise a time under cutWindow, in which a commit can end.
+const (
+	cutOneIn  = 4
+	cutWindow = 2 * time.Millisecond
+)
+
+// cutDelay returns the delay of a cut.
+func cutDelay(rng *rand.Rand) time.Duration {
+	if rng.IntN(2) == 0 {
+		return 0
+	}
+	return time.Duration(rng.Int64N(int64(cutWindow)))
+}
+
+// withCuts returns the workers of the load l with the cuts of the kind kind
+// in their requests, which the seed s chooses: with cutInRequest, of batches
+// and of Transactions, and with cutAfterCommit, of Transactions.
+func (l txLoad) withCuts(s Seed, kind int) []txWorker {
+	rng := s.Rand(streamCuts)
+	workers := make([]txWorker, len(l.workers))
+	for w, tw := range l.workers {
+		ops := slices.Clone(tw.ops)
+		for i := range ops {
+			if rng.IntN(cutOneIn) != 0 {
+				continue
+			}
+			switch {
+			case ops[i].method == MethodTransaction && kind == cutAfterCommit:
+				ops[i].cut = &txCut{afterCommit: true, delay: cutDelay(rng)}
+			case ops[i].method == MethodTransaction && kind == cutInRequest:
+				// A Transaction that decides can cut at its first decided
+				// statement too.
+				n := len(ops[i].steps)
+				if ops[i].decide != nil {
+					n++
+				}
+				ops[i].cut = &txCut{step: 1 + rng.IntN(n), answered: rng.IntN(2) == 0}
+			case ops[i].method == MethodExecuteTx && kind == cutInRequest:
+				ops[i].cut = &txCut{delay: cutDelay(rng)}
+			}
+		}
+		workers[w] = txWorker{entry: tw.entry, ops: ops}
+	}
+	return workers
+}
+
+// cutLanded reports whether an operation of the history h cut its
+// connection in the way of the kind kind.
+func cutLanded(h []Event, kind int) bool {
+	return slices.ContainsFunc(h, func(ev Event) bool {
+		return ev.Cut && (ev.Finish == FinishCommit) == (kind == cutAfterCommit)
+	})
+}
+
+// cutFiller returns the Transaction number i that a life sends after the
+// workers when no cut of the kind kind landed: it inserts its marker, and
+// cuts its connection before the result of the insert, or after CommitTx.
+func cutFiller(i, kind int) txOp {
+	op := fillerOp(i)
+	op.method = MethodTransaction
+	op.cut = &txCut{afterCommit: kind == cutAfterCommit, step: 1}
+	return op
+}
+
+// errClientCut is why a Transaction whose client cut its connection ended.
+var errClientCut = errors.New("the client cut its connection, and reads no answer")
+
+// txRun is what the client of a Transaction saw.
+type txRun struct {
+	// results are the results of the statements that the server answered.
+	results []StepResult
+	// finish is FinishCommit or FinishRollback when the client sent
+	// CommitTx or RollbackTx, and "" when it sent neither.
+	finish string
+	cut    bool
+	// err is the error that ended the transaction: of the server, of the
+	// connection, or errClientCut.
+	err error
+}
+
+// transact runs the Transaction p on a new stream of the client. Before it
+// sends each statement, it calls sent with the statement, when sent is not
+// nil. It returns what the client saw. It returns an error only when sent
+// fails, when the client cannot cut its connection, or when the server
+// answers out of the order of Transaction: a defect in the harness or in the
+// server.
+func (c *serverClient) transact(ctx context.Context, p txOp, sent func(Step) error) (run txRun, err error) {
+	stream, err := c.db.Transaction(ctx)
+	if err != nil {
+		run.err = err
+		return run, nil
+	}
+	// clean says that the stream ended with no error after the last answer,
+	// so that its close does not fail.
+	clean := false
+	defer func() {
+		if cerr := stream.Close(); err == nil && clean && cerr != nil {
+			err = fmt.Errorf("close the stream of a Transaction that ended: %w", cerr)
+		}
+	}()
+	t := txStream{stream: stream}
+	res, end, err := t.call(&osmiav1.TransactionRequest{Action: &osmiav1.TransactionRequest_Begin{Begin: &osmiav1.BeginTx{Tenant: p.tenant}}})
+	switch {
+	case err != nil:
+		run.err = err
+		return run, nil
+	case end || res.GetBegun() == nil:
+		return run, outOfOrder("BeginTx", "begun", res)
+	}
+	steps, rollback, decided := slices.Clone(p.steps), p.rollback, p.decide == nil
+	for i := 0; ; i++ {
+		if i == len(steps) && !decided {
+			more, rb := p.decide(run.results)
+			steps, rollback, decided = append(steps, more...), rollback || rb, true
+		}
+		if i == len(steps) {
+			break
+		}
+		if sent != nil {
+			if err := sent(steps[i]); err != nil {
+				return run, err
+			}
+		}
+		at := p.cut != nil && !p.cut.afterCommit && p.cut.step == i+1
+		if err := t.send(&osmiav1.TransactionRequest{Action: &osmiav1.TransactionRequest_Execute{Execute: &osmiav1.SqlStep{Sql: steps[i].SQL, Params: protoParams(steps[i].Params)}}}); err != nil {
+			run.err = err
+			return run, nil
+		}
+		if at && !p.cut.answered {
+			return c.cutRun(run)
+		}
+		res, end, err := t.answer()
+		switch {
+		case err != nil:
+			run.err = err
+			return run, nil
+		case end || res.GetStep() == nil:
+			return run, outOfOrder("a SqlStep", "its result", res)
+		}
+		st := res.GetStep()
+		sr, err := resultOf(st.GetCount(), st.GetRows().GetColumns(), st.GetRows().GetRows())
+		if err != nil {
+			return run, err
+		}
+		run.results = append(run.results, sr)
+		if at {
+			return c.cutRun(run)
+		}
+	}
+	if rollback {
+		run.finish = FinishRollback
+		res, end, err := t.call(&osmiav1.TransactionRequest{Action: &osmiav1.TransactionRequest_Rollback{Rollback: &osmiav1.RollbackTx{}}})
+		switch {
+		case err != nil:
+			run.err = err
+		case !end:
+			return run, outOfOrder("RollbackTx", "the end of the stream", res)
+		}
+		clean = err == nil
+		return run, nil
+	}
+	run.finish = FinishCommit
+	if err := t.send(&osmiav1.TransactionRequest{Action: &osmiav1.TransactionRequest_Commit{Commit: &osmiav1.CommitTx{}}}); err != nil {
+		run.err = err
+		return run, nil
+	}
+	if p.cut != nil && p.cut.afterCommit {
+		<-clock.NewTimer(clock.Real{}, p.cut.delay).C()
+		return c.cutRun(run)
+	}
+	res, end, err = t.answer()
+	switch {
+	case err != nil:
+		run.err = err
+		return run, nil
+	case end || res.GetCommitted() == nil:
+		return run, outOfOrder("CommitTx", "committed", res)
+	}
+	// The answer committed says that the transaction committed. An error of
+	// the stream after it, as when a kill ends the server, does not change
+	// that.
+	res, end, err = t.answer()
+	if err == nil && !end {
+		return run, outOfOrder("CommitTx", "the end of the stream after committed", res)
+	}
+	clean = err == nil
+	return run, nil
+}
+
+// cutRun cuts the connections of the client, and returns run with the cut.
+func (c *serverClient) cutRun(run txRun) (txRun, error) {
+	run.cut, run.err = true, errClientCut
+	return run, c.cut()
+}
+
+// txStream is the stream of one Transaction of the client.
+type txStream struct {
+	stream osmiav1connect.DatabaseServiceTransactionClientStream
+}
+
+// send sends msg. A stream that the server ended returns io.EOF from Send,
+// and the error that ended it from the next Receive, so send returns nil
+// then.
+func (t txStream) send(msg *osmiav1.TransactionRequest) error {
+	if err := t.stream.Send(msg); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
+// answer returns the next response of the stream, or end when the stream
+// ended with no error, or the error that ended the stream.
+func (t txStream) answer() (res *osmiav1.TransactionResponse, end bool, err error) {
+	res, err = t.stream.Receive()
+	if errors.Is(err, io.EOF) {
+		return nil, true, nil
+	}
+	return res, false, err
+}
+
+// call sends msg, and returns its answer, as answer does.
+func (t txStream) call(msg *osmiav1.TransactionRequest) (*osmiav1.TransactionResponse, bool, error) {
+	if err := t.send(msg); err != nil {
+		return nil, false, err
+	}
+	return t.answer()
+}
+
+// outOfOrder returns the error of an answer to the message sent that is not
+// the answer want: the response res, or the end of the stream when res is
+// nil.
+func outOfOrder(sent, want string, res *osmiav1.TransactionResponse) error {
+	got := "the end of the stream"
+	if res != nil {
+		got = fmt.Sprintf("the response %v", res)
+	}
+	return fmt.Errorf("the server answered %s with %s, and Transaction answers it with %s", sent, got, want)
+}
+
+// sendTransaction runs the Transaction p as the operation op of worker w,
+// records each statement in rec before it sends it, and returns the end of
+// the operation.
+func (c *serverClient) sendTransaction(ctx context.Context, op, w int, p txOp, rec *recorder) (Event, error) {
+	run, err := c.transact(ctx, p, func(s Step) error {
+		if err := rec.step(op, w, s); err != nil {
+			return fmt.Errorf("record a statement of a Transaction: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return Event{}, err
+	}
+	o, code, reason, err := transactionOutcome(run)
+	if err != nil {
+		return Event{}, err
+	}
+	end := Event{Type: string(o), Response: &Response{Results: run.results}, Code: code, Reason: reason, Finish: run.finish, Cut: run.cut}
+	if run.err != nil {
+		end.Error = run.err.Error()
+	}
+	return end, nil
+}
+
+// transactionOutcome returns the outcome of a Transaction that ended as run
+// says, and the code and the reason of its error. A Transaction whose client
+// did not send CommitTx did not commit: its outcome is Fail whatever the
+// error. It returns an error that wraps errUnexpected for an error that the
+// load does not cause.
+func transactionOutcome(run txRun) (o Outcome, code, reason string, _ error) {
+	o, code, reason, err := outcomeOf(run.err)
+	if err != nil {
+		return "", "", "", err
+	}
+	if run.finish != FinishCommit {
+		o = Fail
+	}
+	return o, code, reason, nil
+}

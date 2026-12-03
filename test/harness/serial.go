@@ -21,7 +21,9 @@ import (
 
 // The serial run of a run on a server sends the batches of the run again,
 // one at a time, to a new server on a new data directory, each through the
-// entry point that the run used. It sends each committed batch in the commit
+// entry point that the run used. It sends an interactive transaction again
+// as a Transaction with the statements that its client sent, and commits
+// it. It sends each committed batch in the commit
 // order. Between them, it sends each batch that succeeded and only read, on
 // each state of the run that the batch can have read. A batch that only
 // reads has no entry, so the commit order does not place it.
@@ -86,14 +88,14 @@ func CheckSerial(ops []Op, steps []SerialStep) []Violation {
 			continue
 		}
 		if s.Response == nil {
-			vs = append(vs, serialViolation("the batch of operation %d, committed at LSN %d, fails in the serial run with %s", op.ID, s.Commit, describeSerialError(s)))
+			vs = append(vs, serialViolation("the transaction of operation %d, committed at LSN %d, fails in the serial run with %s", op.ID, s.Commit, describeSerialError(s)))
 			continue
 		}
 		if op.Outcome != OK {
 			continue
 		}
 		if d := diffResponses(op.Response, s.Response); d != "" {
-			vs = append(vs, serialViolation("the batch of operation %d, committed at LSN %d, %s", op.ID, s.Commit, d))
+			vs = append(vs, serialViolation("the transaction of operation %d, committed at LSN %d, %s", op.ID, s.Commit, d))
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(reads)) {
@@ -109,7 +111,7 @@ func CheckSerial(ops []Op, steps []SerialStep) []Violation {
 			diffs = append(diffs, fmt.Sprintf("on the state at LSN %d, it %s", s.State, d))
 		}
 		if len(diffs) == len(rs) {
-			vs = append(vs, serialViolation("the batch of operation %d, which only reads, gives its results in the serial run on no state of the run from LSN %d to LSN %d: %s", op.ID, rs[0].State, rs[len(rs)-1].State, strings.Join(diffs, "; ")))
+			vs = append(vs, serialViolation("the transaction of operation %d, which only reads, gives its results in the serial run on no state of the run from LSN %d to LSN %d: %s", op.ID, rs[0].State, rs[len(rs)-1].State, strings.Join(diffs, "; ")))
 		}
 	}
 	return vs
@@ -140,23 +142,23 @@ func diffResponses(want, got *Response) string {
 			return fmt.Sprintf("gives the columns %v for statement %d, and %v in the serial run", w.Columns, j, g.Columns)
 		}
 		if a, b := rowSet(w.Rows), rowSet(g.Rows); !slices.Equal(a, b) {
-			return fmt.Sprintf("gives other rows for statement %d than the serial run: %s", j, describeRowDiff(a, b))
+			return fmt.Sprintf("gives other rows for statement %d than the serial run: %s", j, describeRowDiff("the run", a, "the serial run", b))
 		}
 	}
 	return ""
 }
 
-// describeRowDiff says which rows of the sorted lists of rows run and
-// serial only one of them has, in a form for a message.
-func describeRowDiff(run, serial []string) string {
-	var onlyRun, onlySerial []string
-	for i, j := 0, 0; i < len(run) || j < len(serial); {
+// describeRowDiff says which rows of the sorted lists of rows a and b only
+// one of them has, in a form for a message. aName and bName name the lists.
+func describeRowDiff(aName string, a []string, bName string, b []string) string {
+	var onlyA, onlyB []string
+	for i, j := 0, 0; i < len(a) || j < len(b); {
 		switch {
-		case j == len(serial) || i < len(run) && run[i] < serial[j]:
-			onlyRun = append(onlyRun, run[i])
+		case j == len(b) || i < len(a) && a[i] < b[j]:
+			onlyA = append(onlyA, a[i])
 			i++
-		case i == len(run) || serial[j] < run[i]:
-			onlySerial = append(onlySerial, serial[j])
+		case i == len(a) || b[j] < a[i]:
+			onlyB = append(onlyB, b[j])
 			j++
 		default:
 			i++
@@ -169,7 +171,7 @@ func describeRowDiff(run, serial []string) string {
 		}
 		return fmt.Sprintf("%d, such as %s", len(rows), rows[0])
 	}
-	return fmt.Sprintf("rows only in the run: %s; rows only in the serial run: %s", describe(onlyRun), describe(onlySerial))
+	return fmt.Sprintf("rows only in %s: %s; rows only in %s: %s", aName, describe(onlyA), bName, describe(onlyB))
 }
 
 // CheckSerialState checks TX-3 on the state after a serial run. state is the
@@ -193,7 +195,7 @@ func CheckSerialState(state, serial Model) []Violation {
 		case ta.descriptor != tb.descriptor:
 			vs = append(vs, serialViolation("the table %s has another definition in the state of the run than in the state after the serial run", name))
 		case !slices.Equal(ta.rows, tb.rows):
-			vs = append(vs, serialViolation("the table %s has other rows in the state of the run than in the state after the serial run: %s", name, describeRowDiff(ta.rows, tb.rows)))
+			vs = append(vs, serialViolation("the table %s has other rows in the state of the run than in the state after the serial run: %s", name, describeRowDiff("the run", ta.rows, "the serial run", tb.rows)))
 		}
 	}
 	for _, key := range unionKeys(a.other, b.other) {
@@ -238,7 +240,7 @@ func (c *txChecker) serialSteps() ([]SerialStep, error) {
 	reads := make([][]SerialStep, len(commits)+1)
 	done := c.done()
 	for i, op := range c.ops {
-		if op.Request.Method != MethodExecuteTx || c.marker[i] != 0 || op.Outcome != OK {
+		if op.Request.Method == MethodQuery || c.marker[i] != 0 || op.Outcome != OK {
 			continue
 		}
 		obs, err := c.observations(i)
@@ -246,7 +248,7 @@ func (c *txChecker) serialSteps() ([]SerialStep, error) {
 			return nil, err
 		}
 		if len(obs) != len(op.Request.Steps) {
-			return nil, fmt.Errorf("operation %d is a batch without a marker that does not only read", op.ID)
+			return nil, fmt.Errorf("operation %d is a transaction without a marker that does not only read", op.ID)
 		}
 		lower, upper, _ := c.window(i, done)
 		last := -1

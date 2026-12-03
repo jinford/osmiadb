@@ -59,10 +59,10 @@ const (
 	SceneKillInCheckpoint = "kill_in_checkpoint"
 )
 
-// The scenes of the load of batches on a server. The harness counts them
-// from the history, from the trace of the disk of the server, and from the
-// scenes of the test-only build that a server process writes when it ends
-// without a kill (batchScenes).
+// The scenes of the load of batches and interactive transactions on a
+// server. The harness counts them from the history, from the trace of the
+// disk of the server, and from the scenes of the test-only build that a
+// server process writes when it ends without a kill (batchScenes).
 const (
 	// SceneKillInCommit is a kill of a server with SIGKILL after the WAL
 	// wrote a frame of the entries of transactions, and before the sync of
@@ -103,6 +103,15 @@ const (
 	// SceneKillAfterPurge is a kill of a server whose last committed batch
 	// before the kill has PURGE TENANT.
 	SceneKillAfterPurge = "kill_after_purge"
+	// SceneInteractiveConflict is an interactive transaction that ended
+	// with TX_CONFLICT.
+	SceneInteractiveConflict = "interactive_tx_conflict"
+	// SceneCutInRequest is a request whose client cut its connection before
+	// it sent CommitTx: in the middle of a batch, or of a Transaction.
+	SceneCutInRequest = "cut_in_request"
+	// SceneCutAfterCommit is a Transaction whose client cut its connection
+	// after it sent CommitTx, so that its outcome is unknown.
+	SceneCutAfterCommit = "cut_after_commit"
 )
 
 // The scenes of the storage engine of the Table / State layer. The harness
@@ -153,13 +162,14 @@ func engineScenes() Scenes {
 // counts, and writes when it ends without a kill.
 var batchScenes = []string{SceneRetried, SceneSerialized, SceneMergeWithOlderSnapshot, SceneReadAfterFailure}
 
-// TxSceneNames are the names of the scenes of the load of batches on a
-// server. A run of many faults on servers reaches each of them: a single
-// run reaches only some of them.
+// TxSceneNames are the names of the scenes of the load of batches and
+// interactive transactions on a server. A run of many faults on servers
+// reaches each of them: a single run reaches only some of them.
 var TxSceneNames = []string{
 	SceneKillInCommit, SceneSharedSync, SceneRetried, SceneSerialized, SceneTxConflict,
 	SceneBatchUnknown, SceneKillInCheckpoint, SceneDDLAndDML, SceneCreatesOfOneName,
 	SceneTenantsOverlap, SceneTenantAndPlainTables, ScenePurgeAndWrites, SceneKillAfterPurge,
+	SceneInteractiveConflict, SceneCutAfterCommit,
 }
 
 // SceneNames are the names of the scenes that CountScenes counts.
@@ -202,6 +212,9 @@ func CountScenes(h []Event, commits []Commit) Scenes {
 	// not ended.
 	running := map[int]int{}
 	for _, ev := range h {
+		if ev.Type == typeStep {
+			continue
+		}
 		if ev.Type != typeInvoke {
 			delete(running, ev.Op)
 			switch Outcome(ev.Type) {
@@ -252,11 +265,15 @@ func CountScenes(h []Event, commits []Commit) Scenes {
 	return s
 }
 
-// countTxScenes counts the scenes of the batches of ops, the operations of a
-// run on a server whose history has events events. An operation that has no
-// end overlaps each later operation of its life.
+// countTxScenes counts the scenes of the batches and the interactive
+// transactions of ops, the operations of a run on a server whose history has
+// events events, and the cuts of their connections. An operation that has
+// no end overlaps each later operation of its life.
 func countTxScenes(ops []Op, events int) Scenes {
-	s := Scenes{SceneTxConflict: 0, SceneBatchUnknown: 0, SceneDDLAndDML: 0, SceneCreatesOfOneName: 0, SceneTenantsOverlap: 0, SceneTenantAndPlainTables: 0, ScenePurgeAndWrites: 0}
+	s := Scenes{
+		SceneTxConflict: 0, SceneBatchUnknown: 0, SceneDDLAndDML: 0, SceneCreatesOfOneName: 0, SceneTenantsOverlap: 0, SceneTenantAndPlainTables: 0, ScenePurgeAndWrites: 0,
+		SceneInteractiveConflict: 0, SceneCutInRequest: 0, SceneCutAfterCommit: 0,
+	}
 	type batch struct {
 		op        Op
 		end       int
@@ -267,7 +284,19 @@ func countTxScenes(ops []Op, events int) Scenes {
 	}
 	var batches []batch
 	for _, op := range ops {
-		if op.Request == nil || op.Request.Method != MethodExecuteTx {
+		if op.Request == nil {
+			continue
+		}
+		switch {
+		case op.Cut && op.Finish == FinishCommit:
+			s[SceneCutAfterCommit]++
+		case op.Cut:
+			s[SceneCutInRequest]++
+		}
+		if op.Request.Method == MethodTransaction && op.Reason == reasons.TxConflict.Reason() {
+			s[SceneInteractiveConflict]++
+		}
+		if op.Request.Method != MethodExecuteTx {
 			continue
 		}
 		switch {

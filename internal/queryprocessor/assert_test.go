@@ -61,7 +61,8 @@ func TestAFailedFitCommitsNothing(t *testing.T) {
 	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (1, 'a', NULL)"), step("SELECT * FROM t")}, func(res []exec.Result) error {
 		got = res
 		return refused
-	})
+	}, nil)
+
 	if !errors.Is(err, refused) {
 		t.Errorf("ExecuteTx = %v, want the error of fit", err)
 	}
@@ -96,7 +97,7 @@ func TestTheErrorOfAStatementHasItsIndex(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, c.steps, c.fit)
+			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, c.steps, c.fit, nil)
 			e, ok := errors.AsType[*dberr.Error](err)
 			if !ok {
 				t.Fatalf("ExecuteTx = %v, want an error of the list", err)

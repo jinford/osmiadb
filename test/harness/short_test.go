@@ -133,6 +133,7 @@ func checkFaults(t *testing.T, size harness.Size, n int, injected map[string]int
 		harness.FaultWrite:      size.WriteFailures,
 		harness.FaultCorruption: size.Corruptions,
 		harness.FaultClock:      size.ClockJumps,
+		harness.FaultDisconnect: size.Disconnects,
 	}
 	for _, name := range harness.FaultNames {
 		if got := injected[name]; got < want[name]*n {

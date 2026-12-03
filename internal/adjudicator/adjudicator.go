@@ -133,7 +133,7 @@ func Start(c Config) *Adjudicator {
 // checkMark returns an error when the Adjudicator cannot fill the mark m.
 func checkMark(m commitrequest.Mark) error {
 	switch m.Value {
-	case commitrequest.HighestObjectID:
+	case commitrequest.HighestObjectID, commitrequest.LeaderTime:
 		return nil
 	}
 	return fmt.Errorf("a mark has the value %d, which has no meaning", m.Value)
@@ -281,7 +281,8 @@ func (a *Adjudicator) decide(ctx context.Context, p prepared) (commitrequest.Ans
 	if p.req.Catalog < a.catalog {
 		return commitrequest.Answer{Kind: commitrequest.BuildAgain, Catalog: a.catalog}, nil
 	}
-	lsn, err := a.append(ctx, a.fill(p.req))
+	now := a.clock.Now()
+	lsn, err := a.append(ctx, now, a.fill(p.req, now))
 	if err != nil {
 		return commitrequest.Answer{}, err
 	}
@@ -294,9 +295,10 @@ func (a *Adjudicator) decide(ctx context.Context, p prepared) (commitrequest.Ans
 }
 
 // fill returns the mutations of the entry of req: its mutations, and then
-// the write of each of its marks. The caller holds the token of serial, so
-// the values of the marks follow the order of the LSNs.
-func (a *Adjudicator) fill(req commitrequest.Request) []logentry.Mutation {
+// the write of each of its marks. now is the leader time of the entry. The
+// caller holds the token of serial, so the values of the marks follow the
+// order of the LSNs.
+func (a *Adjudicator) fill(req commitrequest.Request, now time.Time) []logentry.Mutation {
 	if len(req.Marks) == 0 {
 		return req.Mutations
 	}
@@ -304,24 +306,34 @@ func (a *Adjudicator) fill(req commitrequest.Request) []logentry.Mutation {
 	mutations = append(mutations, req.Mutations...)
 	for _, m := range req.Marks {
 		var v uint64
+		appendNumber := binary.AppendUvarint
 		switch m.Value {
 		case commitrequest.HighestObjectID:
 			v = a.ids.last()
+		case commitrequest.LeaderTime:
+			// The leader time does not go back, and starts after the epoch.
+			v = uint64(now.UnixNano())
+			appendNumber = binary.BigEndian.AppendUint64
 		}
-		value := binary.AppendUvarint(append([]byte(nil), m.Prefix...), v)
+		value := make([]byte, 0, len(m.Prefix)+(1+len(m.Plus))*binary.MaxVarintLen64+len(m.Suffix))
+		value = appendNumber(append(value, m.Prefix...), v)
+		for _, plus := range m.Plus {
+			value = appendNumber(value, v+plus)
+		}
+		value = append(value, m.Suffix...)
 		mutations = append(mutations, logentry.TablePut{Key: m.Key, Value: value})
 	}
 	return mutations
 }
 
-// append appends the entry of mutations with the leader time of now, and
+// append appends the entry of mutations with the leader time now, and
 // returns its LSN. The caller holds the token of serial, so the leader times
 // of the entries do not go back in the order of their LSNs.
 //
 // When append fails, the entry has no LSN, and the Journal never commits it.
 // It fails with LEADER_UNAVAILABLE when the Journal is closed.
-func (a *Adjudicator) append(ctx context.Context, mutations []logentry.Mutation) (logentry.LSN, error) {
-	data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: a.clock.Now(), Mutations: mutations})
+func (a *Adjudicator) append(ctx context.Context, now time.Time, mutations []logentry.Mutation) (logentry.LSN, error) {
+	data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: now, Mutations: mutations})
 	if err != nil {
 		return 0, fmt.Errorf("encode the entry of %d mutations: %w", len(mutations), err)
 	}

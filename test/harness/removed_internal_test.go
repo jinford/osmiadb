@@ -20,7 +20,7 @@ import (
 
 // opDropC is the operation of dropRequests that drops the table t1, which
 // opCreateC created.
-const opDropC = opRangeQuery + 1
+const opDropC = opCutI + 1
 
 // The markers of the batches of dropRequests that drop a table.
 const (

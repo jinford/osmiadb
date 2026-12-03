@@ -30,7 +30,11 @@ import (
 //   - a changed bit of a committed WAL frame, or a read with an I/O error
 //     (the read needs the test-only build);
 //   - jumps of the clock of the operating system, as the server reads it,
-//     through the control connection (test-only build).
+//     through the control connection (test-only build);
+//   - cuts of the connections of clients: in the middle of a request, or
+//     after a Transaction sent CommitTx. A life with cuts makes a filler
+//     Transaction cut after the workers when no request of the workers did,
+//     so that the cut lands in every run of the seed.
 //
 // The first life runs the setup and the workers of the load. A life with a
 // kill or with a fault of the disk then sends more batches, one at a time,
@@ -100,6 +104,9 @@ type serverLife struct {
 	// holdSteps makes each step of the storage engine of the life wait
 	// until SIGTERM. It needs the test-only build.
 	holdSteps bool
+	// cut is the kind of the cuts of the connections of the clients of a
+	// life with load: cutNone, cutInRequest, or cutAfterCommit.
+	cut int
 }
 
 // serverKill is the point at which SIGKILL ends a server process. Exactly
@@ -140,8 +147,10 @@ func fillerOp(i int) txOp {
 	return txOp{method: MethodExecuteTx, steps: []Step{{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(fillerMarkers + int64(i))}}}}
 }
 
-// events returns the number of the events of the history of the setup and
-// the workers of the load: a start and an end of each request.
+// events returns the least number of the events of the history of the
+// setup and the workers of the load: a start and an end of each request. A
+// Transaction also has an event for each statement that it sends, which it
+// decides while it runs.
 func (l txLoad) events() int {
 	n := 1
 	for _, w := range l.workers {
@@ -180,7 +189,7 @@ func runServerFault(ctx context.Context, root string, run serverRun) (*Result, i
 		return nil, 0, fmt.Errorf("run the seed %s on a server, kept in %s: %w", run.seed, dir, err)
 	}
 	injected := res.Killed + jumps
-	for _, name := range []string{SceneStopOnFailedSync, SceneStopOnWriteError, SceneStopOnChecksum, SceneStopOnReadError, SceneEngineByteChanged} {
+	for _, name := range []string{SceneStopOnFailedSync, SceneStopOnWriteError, SceneStopOnChecksum, SceneStopOnReadError, SceneEngineByteChanged, SceneCutInRequest, SceneCutAfterCommit} {
 		injected += int(res.Scenes[name])
 	}
 	if len(res.Violations) == 0 {
@@ -507,8 +516,18 @@ func (l *serverLives) load(ctx context.Context, p *serverProcess, life serverLif
 	if l.exited(p) {
 		return 0, nil
 	}
-	if err := runTxWorkers(ctx, p.addr, 0, l.plan.workers, l.rec); err != nil {
+	workers := l.plan.workers
+	if life.cut != cutNone {
+		workers = l.plan.withCuts(l.run.seed, life.cut)
+	}
+	if err := runTxWorkers(ctx, p.addr, 0, workers, l.rec); err != nil {
 		return 0, err
+	}
+	if life.cut != cutNone && !cutLanded(l.rec.history(), life.cut) {
+		if err := sendAll(ctx, p.addr, EntryGRPC, 0, l.driver(), []txOp{cutFiller(l.fillers, life.cut)}, l.rec); err != nil {
+			return 0, err
+		}
+		l.fillers++
 	}
 	if !fault {
 		return 0, nil
@@ -751,11 +770,11 @@ func planServerWrite(s Seed, sync bool) []serverLife {
 // planServerFlip returns the lives of a run that changes a bit of a
 // committed WAL frame of a server: of a frame before the last frame, or of
 // the last frame. The first life runs the load, and SIGKILL ends it at the
-// last event of the load. The server makes no checkpoint while the load
-// runs, so the WAL keeps every frame in one segment. A stop by SIGTERM would
-// make a checkpoint of every entry, which removes the segment. The server
-// then stops at each start. After the harness changes the bit back, the last
-// life reads every table.
+// least number of events of the load, at its end or near it. The server
+// makes no checkpoint while the load runs, so the WAL keeps every frame in
+// one segment. A stop by SIGTERM would make a checkpoint of every entry,
+// which removes the segment. The server then stops at each start. After the
+// harness changes the bit back, the last life reads every table.
 func planServerFlip(s Seed, last bool) []serverLife {
 	r := s.Rand(StreamFaults)
 	corrupted := events.DataCorrupted("").Event()
@@ -797,6 +816,14 @@ func planServerRead(s Seed) []serverLife {
 		{disk: []DiskFault{{Op: DiskRead, File: manifestSuffix, Errno: syscall.EIO}}, want: corrupted},
 		{},
 	}
+}
+
+// planServerCut returns the lives of a run of the cuts of the kind kind of
+// the connections of clients of a server: a life with the load, in which
+// clients cut their connections, and a life that reads every table. The
+// seed of the run chooses the requests that cut.
+func planServerCut(kind int) []serverLife {
+	return []serverLife{{load: true, small: true, cut: kind}, {small: true}}
 }
 
 // planServerClock returns the lives of a run of jumps of the clock of a

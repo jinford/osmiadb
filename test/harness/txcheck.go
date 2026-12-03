@@ -28,7 +28,10 @@ import (
 // A batch that writes has a marker: the key of the row that it inserts into
 // markerTable. The marker in a committed entry names the batch of the entry.
 // The statements of the batch run on the state before the entry, as the
-// server runs them, and give the writes that the entry must have.
+// server runs them, and give the writes that the entry must have. An
+// interactive transaction is a batch for these checks: its statements are
+// the statements that its client sent, and its reads are those that the
+// server answered, whatever its outcome.
 //
 //   - TX-1: the marker of a batch that succeeded is committed. A read after a
 //     restart sees the mutations of the batches that succeeded before it.
@@ -49,12 +52,13 @@ import (
 //   - TN-2: a read that succeeded after the commit of PURGE TENANT returns
 //     no row of the tenant that a batch committed before the purge wrote.
 //
-// A committed batch whose statement fails on the state before its entry, or
-// whose entry writes another value than its statements, is a violation of
-// TX-3: the batch does not give the result of the run of the batches one at
-// a time, in the commit order. A row that a committed entry writes and that
-// breaks a rule of CheckState is a violation of TX-5. An error with the code
-// INTERNAL is a violation of no single invariant.
+// A committed batch whose statement fails on the state before its entry,
+// whose read returned other rows than that state has, or whose entry writes
+// another value than its statements, is a violation of TX-3: the batch does
+// not give the result of the run of the batches one at a time, in the commit
+// order. A row that a committed entry writes and that breaks a rule of
+// CheckState is a violation of TX-5. An error with the code INTERNAL is a
+// violation of no single invariant.
 //
 // CheckTransactions returns an error when it cannot read the history or the
 // commits: when a request is not a request of the load, when two batches
@@ -149,7 +153,7 @@ func (c *txChecker) readRequests() error {
 		if op.Request.Method == MethodQuery && c.marker[i] != 0 {
 			return fmt.Errorf("operation %d is a Query with a marker", op.ID)
 		}
-		if op.Outcome == Unknown && op.Code == codeInternal {
+		if op.Code == codeInternal {
 			c.add("", "operation %d got an error with the code INTERNAL: %s", op.ID, op.Error)
 		}
 	}
@@ -235,12 +239,30 @@ func (c *txChecker) checkOutcomes() {
 	}
 }
 
-// describeError returns the reason or the code of the error of op.
+// describeError returns the reason or the code of the error of op, or how
+// a Transaction without either ended.
 func describeError(op Op) string {
-	if op.Reason != "" {
+	switch {
+	case op.Reason != "":
 		return op.Reason
+	case op.Code != "":
+		return "the code " + op.Code
+	case op.Finish == FinishRollback:
+		return "its RollbackTx"
+	case op.Cut:
+		return "a cut of its connection before CommitTx"
 	}
-	return "the code " + op.Code
+	return op.Error
+}
+
+// results returns the results that the client of op got for its statements,
+// in their order: of a batch or a Query that succeeded, and of a
+// Transaction whatever its outcome.
+func results(op Op) []StepResult {
+	if op.Response == nil || op.Outcome != OK && op.Request.Method != MethodTransaction {
+		return nil
+	}
+	return op.Response.Results
 }
 
 // checkEntry checks the entry at lsn with the changes ch against the
@@ -254,17 +276,23 @@ func describeError(op Op) string {
 func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error {
 	op := c.ops[i]
 	add := func(invariant, format string, args ...any) {
-		c.add(invariant, "the committed entry at LSN %d of the batch of operation %d %s", lsn, op.ID, fmt.Sprintf(format, args...))
+		c.add(invariant, "the committed entry at LSN %d of the transaction of operation %d %s", lsn, op.ID, fmt.Sprintf(format, args...))
 	}
 	b := newBatchRun(c.model, ch, op.Request.Tenant)
+	got := results(op)
 	for j, s := range c.statements[i] {
-		err := b.run(s, op.Request.Steps[j].Params)
+		rows, err := b.run(s, op.Request.Steps[j].Params)
 		if errors.Is(err, errNotRun) {
 			return fmt.Errorf("statement %d of operation %d: %w", j, op.ID, err)
 		}
 		if err != nil {
 			add("TX-3", "has its statement %d, which fails on the state before the entry: %v", j, err)
 			return nil
+		}
+		if _, read := s.(*syntax.Query); read && j < len(got) {
+			if seen := rowSet(got[j].Rows); !slices.Equal(seen, rows) {
+				add("TX-3", "has its read %d, which returned other rows than the state before the entry has: %s", j, describeRowDiff("the read", seen, "the state", rows))
+			}
 		}
 	}
 	for _, w := range b.wrong {
@@ -527,12 +555,12 @@ func (c *txChecker) observations(i int) ([]observation, error) {
 			return nil, fmt.Errorf("statement %d of operation %d: %w", j, op.ID, err)
 		}
 		o := observation{table: name, tenant: op.Request.Tenant, where: where, params: op.Request.Steps[j].Params}
+		res := results(op)
 		switch {
-		case op.Outcome == OK:
-			if op.Response == nil || len(op.Response.Results) != len(c.statements[i]) {
-				return nil, fmt.Errorf("operation %d succeeded with no result for each of its %d statements", op.ID, len(c.statements[i]))
-			}
-			o.exists, o.rows = true, rowSet(op.Response.Results[j].Rows)
+		case op.Outcome == OK && len(res) != len(c.statements[i]):
+			return nil, fmt.Errorf("operation %d succeeded with no result for each of its %d statements", op.ID, len(c.statements[i]))
+		case j < len(res):
+			o.exists, o.rows = true, rowSet(res[j].Rows)
 			out = append(out, o)
 		case op.Request.Method == MethodQuery && op.Outcome == Fail && op.Reason == reasons.ObjectNotFound.Reason():
 			out = append(out, o)

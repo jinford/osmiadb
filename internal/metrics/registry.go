@@ -27,6 +27,8 @@ type Registry struct {
 	txHistory   *metrics.OsmiaTxHistoryBytesMetric
 	txLimited   *metrics.OsmiaTxHistoryLimitConflictsTotalMetric
 	inProgress  *metrics.OsmiaQueriesActiveMetric
+	records     *metrics.OsmiaIdempotencyRecordsMetric
+	recordBytes *metrics.OsmiaIdempotencyRecordBytesMetric
 	// storage returns the numbers of the metrics of the storage engine of
 	// the Table / State layer. It is nil until the server opened the
 	// storage.
@@ -113,6 +115,12 @@ func NewRegistry(logWriteFailures func() uint64, memoryLimit int64) (*Registry, 
 	if r.inProgress, err = r.reg.RegisterOsmiaQueriesActive(); err != nil {
 		return nil, fmt.Errorf("register osmia_queries_active: %w", err)
 	}
+	if r.records, err = r.reg.RegisterOsmiaIdempotencyRecords(); err != nil {
+		return nil, fmt.Errorf("register osmia_idempotency_records: %w", err)
+	}
+	if r.recordBytes, err = r.reg.RegisterOsmiaIdempotencyRecordBytes(); err != nil {
+		return nil, fmt.Errorf("register osmia_idempotency_record_bytes: %w", err)
+	}
 	if err := r.registerStorage(); err != nil {
 		return nil, err
 	}
@@ -160,6 +168,13 @@ func (r *Registry) TxHistorySize(bytes int64) { r.txHistory.Set(float64(bytes)) 
 // InProgress records the number n of the transactions or the queries of the
 // kind kind in progress. kind is a kind of system.queries, such as "QUERY".
 func (r *Registry) InProgress(kind string, n int) { r.inProgress.Set(kind, float64(n)) }
+
+// IdempotencyRecords records the number n of the records of the idempotency
+// keys, and their size in the bytes of their keys and values.
+func (r *Registry) IdempotencyRecords(n, bytes int64) {
+	r.records.Set(float64(n))
+	r.recordBytes.Set(float64(bytes))
+}
 
 // ObserveCheckpoint makes osmia_checkpoint_pending_wal_bytes return the
 // value of pending: the size of the entries that the node applied after its

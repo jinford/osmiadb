@@ -86,12 +86,12 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitFails(t *testing.T) {
 			return nil
 		}
 	}
-	if _, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (1, 'a', NULL)")}, hold(snapshotHoldMax)); err != nil {
+	if _, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (1, 'a', NULL)")}, hold(snapshotHoldMax), nil); err != nil {
 		t.Fatalf("a batch that held its snapshot for the limit = %v, want its commit", err)
 	}
 	committed := e.log.CommittedLSN()
 	for _, sql := range []string{"INSERT INTO t VALUES (2, 'b', NULL)", "SELECT * FROM t"} {
-		_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step(sql)}, hold(snapshotHoldMax+time.Nanosecond))
+		_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step(sql)}, hold(snapshotHoldMax+time.Nanosecond), nil)
 		wantReason(t, "a batch of "+sql+" that held its snapshot past the limit", err, reasons.SnapshotExpired)
 	}
 	if after := e.log.CommittedLSN(); after != committed {

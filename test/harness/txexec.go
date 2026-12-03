@@ -424,108 +424,108 @@ func statementTenant(e syntax.Expr, params []Value, batch string) (string, error
 	return tn, nil
 }
 
-// run runs the statement s with the parameters params. It returns an error
-// when the statement fails on the state of the batch, and an error that
-// wraps errNotRun for a form that the load does not send.
-func (b *batchRun) run(s syntax.Statement, params []Value) error {
+// run runs the statement s with the parameters params. For a read, it
+// returns the rows that the read sees, as rowSet gives them. It returns an
+// error when the statement fails on the state of the batch, and an error
+// that wraps errNotRun for a form that the load does not send.
+func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 	switch s := s.(type) {
 	case *syntax.Query:
-		_, _, err := readOf(s)
-		return err
+		return b.read(s, params)
 	case *syntax.CreateTable:
 		name := s.Name.Name.Name
 		if _, err := b.table(name); err == nil {
 			if s.IfNotExists {
-				return nil
+				return nil, nil
 			}
-			return fmt.Errorf("a table has the name %s", name)
+			return nil, fmt.Errorf("a table has the name %s", name)
 		}
 		id, ok := b.ch.names[name]
 		if !ok || b.ch.tables[id] == nil {
 			b.wrong = append(b.wrong, fmt.Sprintf("does not create the table %s of its statement", name))
-			return nil
+			return nil, nil
 		}
 		b.names[name], b.created[name] = b.ch.tables[id], s
 		// A DROP TABLE before it in the batch deleted the name. The entry
 		// puts the name, which the check of the created tables compares.
 		delete(b.writes, string(catalog.NameKey(catalog.PublicID, name)))
-		return nil
+		return nil, nil
 	case *syntax.DropTable:
 		name := s.Name.Name.Name
 		t, err := b.table(name)
 		if errors.Is(err, errNoTable) && s.IfExists {
-			return nil
+			return nil, nil
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, ok := b.created[name]; ok {
-			return fmt.Errorf("%w: a DROP TABLE of a table that the batch creates", errNotRun)
+			return nil, fmt.Errorf("%w: a DROP TABLE of a table that the batch creates", errNotRun)
 		}
 		b.names[name] = nil
 		b.writes[string(catalog.NameKey(catalog.PublicID, name))] = batchWrite{deleted: true}
 		b.writes[string(catalog.DescriptorKey(t.ID))] = batchWrite{deleted: true}
 		b.deleteRanges(access.TableSpans(t.ID))
-		return nil
+		return nil, nil
 	case *syntax.TruncateTable:
 		t, err := b.table(s.Table.Name.Name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		tn := b.tenant
 		if s.Tenant != nil {
 			if !t.HasTenant() {
-				return fmt.Errorf("FOR TENANT of the table %s, which has no tenant column", s.Table.Name.Name)
+				return nil, fmt.Errorf("FOR TENANT of the table %s, which has no tenant column", s.Table.Name.Name)
 			}
 			if tn, err = statementTenant(s.Tenant, params, b.tenant); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		spans, err := truncateSpans(t, tn)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		b.deleteRanges(spans)
-		return nil
+		return nil, nil
 	case *syntax.PurgeTenant:
 		tn, err := statementTenant(s.Tenant, params, b.tenant)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		spans, err := b.purgeSpans(tn)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		b.deleteRanges(spans)
-		return nil
+		return nil, nil
 	case *syntax.Insert:
 		t, err := b.table(s.Table.Name.Name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, kv := range insertRows(t, s, params, b.tenant) {
 			if kv.err != nil {
-				return kv.err
+				return nil, kv.err
 			}
 			if b.exists(t, string(kv.key)) {
-				return fmt.Errorf("the table %s has a row with the key %x", s.Table.Name.Name, kv.key)
+				return nil, fmt.Errorf("the table %s has a row with the key %x", s.Table.Name.Name, kv.key)
 			}
 			b.writes[string(kv.key)] = batchWrite{value: kv.value}
 		}
-		return nil
+		return nil, nil
 	case *syntax.Update:
 		t, err := b.table(s.Table.Name.Name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rows, err := b.rows(t)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, r := range rows {
 			ok, err := holds(s.Where, t, r.row, params)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if !ok {
 				continue
@@ -534,46 +534,74 @@ func (b *batchRun) run(s syntax.Statement, params []Value) error {
 			for _, a := range s.Set {
 				i, found := t.ColumnIndexByName(a.Column.Name)
 				if !found {
-					return fmt.Errorf("the table %s has no column %s", s.Table.Name.Name, a.Column.Name)
+					return nil, fmt.Errorf("the table %s has no column %s", s.Table.Name.Name, a.Column.Name)
 				}
 				if next[i], err = eval(a.Value, t, r.row, params); err != nil {
-					return err
+					return nil, err
 				}
 			}
 			key, value, err := access.Table{Def: t}.EncodeRow(next)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if string(key) != r.key {
-				return fmt.Errorf("%w: an UPDATE of the primary key", errNotRun)
+				return nil, fmt.Errorf("%w: an UPDATE of the primary key", errNotRun)
 			}
 			b.writes[r.key] = batchWrite{value: value}
 		}
-		return nil
+		return nil, nil
 	case *syntax.Delete:
 		if s.Table == nil {
 			break
 		}
 		t, err := b.table(s.Table.Name.Name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rows, err := b.rows(t)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, r := range rows {
 			ok, err := holds(s.Where, t, r.row, params)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if ok {
 				b.writes[r.key] = batchWrite{deleted: true}
 			}
 		}
-		return nil
+		return nil, nil
 	}
-	return fmt.Errorf("%w: the statement %T", errNotRun, s)
+	return nil, fmt.Errorf("%w: the statement %T", errNotRun, s)
+}
+
+// read returns the rows that the read q with the parameters params sees on
+// the state of the batch, as rowSet gives them.
+func (b *batchRun) read(q *syntax.Query, params []Value) ([]string, error) {
+	name, where, err := readOf(q)
+	if err != nil {
+		return nil, err
+	}
+	t, err := b.table(name)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := b.rows(t)
+	if err != nil {
+		return nil, err
+	}
+	var seen [][]types.Value
+	for _, r := range rows {
+		ok, err := holds(where, t, r.row, params)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			seen = append(seen, r.row)
+		}
+	}
+	return typedRowSet(seen)
 }
 
 // readOf returns the table and the condition of a read of the load: SELECT *

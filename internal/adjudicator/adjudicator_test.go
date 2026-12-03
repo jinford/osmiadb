@@ -1,12 +1,17 @@
 package adjudicator
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
@@ -223,4 +228,44 @@ func TestAMarkHoldsTheHighestObjectIDAtTheAppend(t *testing.T) {
 	if _, err := a.NewObjectID(); err == nil {
 		t.Fatal("NewObjectID gave an ID after the last one")
 	}
+}
+
+// The mark of the leader time holds the leader time of its entry, which is
+// the commit time, and that time plus each number of Plus, between Prefix and
+// Suffix. Each time has 8 bytes, so the size of the value does not depend on
+// the time.
+func TestAMarkHoldsTheLeaderTimeOfItsEntry(t *testing.T) {
+	j := newJournal(0)
+	a := Start(Config{Journal: j, Clock: &tickClock{now: t0}})
+	const ttl = uint64(time.Hour)
+	req := Request{Marks: []Mark{{Key: []byte("record"), Prefix: []byte("p"), Value: commitrequest.LeaderTime, Plus: []uint64{ttl}, Suffix: []byte("response")}}}
+	ans := commit(t, a, req)
+	entry := j.entry(t, ans.LSN)
+	if len(entry.Mutations) != 1 {
+		t.Fatalf("the entry has %d mutations, want the write of the mark alone", len(entry.Mutations))
+	}
+	put := entry.Mutations[0].(logentry.TablePut)
+	at := uint64(entry.LeaderTime.UnixNano())
+	want := binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64([]byte("p"), at), at+ttl)
+	want = append(want, "response"...)
+	if string(put.Key) != "record" || !bytes.Equal(put.Value, want) {
+		t.Fatalf("the mark wrote %q at %q, want %q at \"record\"", put.Value, put.Key, want)
+	}
+	if len(put.Value) != len("p")+2*commitrequest.LeaderTimeBytes+len("response") {
+		t.Fatalf("the value has %d bytes, want %d", len(put.Value), len("p")+2*commitrequest.LeaderTimeBytes+len("response"))
+	}
+}
+
+// tickClock is a clock that moves forward by one nanosecond at each reading,
+// so that two readings never give the same time.
+type tickClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *tickClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(time.Nanosecond)
+	return c.now
 }

@@ -101,8 +101,72 @@ func TestOpsRefusesAHistoryThatTheHarnessDoesNotRecord(t *testing.T) {
 	}
 }
 
+// transactionHistory has a Transaction of worker 0 that sends two
+// statements and commits, while a batch of worker 1 runs.
+func transactionHistory() []harness.Event {
+	read := harness.Step{SQL: "SELECT * FROM t0 WHERE k >= ? AND k < ?", Params: []harness.Value{harness.Int64Value(1), harness.Int64Value(2)}}
+	insert := harness.Step{SQL: "INSERT INTO marker (id) VALUES (?)", Params: []harness.Value{harness.Int64Value(7)}}
+	result := harness.StepResult{Columns: []harness.Column{{Name: "k", Type: "INT64"}}, Rows: [][]harness.Value{{harness.Int64Value(1)}}}
+	return []harness.Event{
+		{Index: 0, Op: 0, Worker: 0, Type: "invoke", Request: &harness.Request{Method: harness.MethodTransaction, EntryPoint: harness.EntryGRPC, Tenant: "a"}},
+		{Index: 1, Op: 0, Worker: 0, Type: "step", Step: &read},
+		{Index: 2, Op: 1, Worker: 1, Type: "invoke", Request: &harness.Request{Method: harness.MethodExecuteTx, EntryPoint: harness.EntryGRPC, Steps: []harness.Step{read}}},
+		{Index: 3, Op: 0, Worker: 0, Type: "step", Step: &insert},
+		{Index: 4, Op: 0, Worker: 0, Type: "ok", Response: &harness.Response{Results: []harness.StepResult{result, {Count: 1}}}, Finish: harness.FinishCommit},
+		{Index: 5, Op: 1, Worker: 1, Type: "fail", Reason: "TX_CONFLICT"},
+	}
+}
+
+// Ops gives a Transaction the statements of its events, in their order, and
+// leaves the start of the history as it is.
+func TestOpsPutsTheStatementsOfATransactionInItsRequest(t *testing.T) {
+	h := transactionHistory()
+	ops, err := harness.Ops(h)
+	if err != nil {
+		t.Fatalf("Ops: %v", err)
+	}
+	tx := ops[0]
+	want := []harness.Step{*h[1].Step, *h[3].Step}
+	if !reflect.DeepEqual(tx.Request.Steps, want) || tx.Request.Tenant != "a" {
+		t.Errorf("the Transaction has the request %+v, want the tenant a and the statements %+v", tx.Request, want)
+	}
+	if tx.Outcome != harness.OK || tx.Finish != harness.FinishCommit || tx.Cut || len(tx.Response.Results) != 2 {
+		t.Errorf("the Transaction ended as %+v, want OK after CommitTx with 2 results", tx)
+	}
+	if len(h[0].Request.Steps) != 0 {
+		t.Errorf("Ops changed the start of the Transaction in the history to %+v", h[0].Request)
+	}
+	if ops[1].Outcome != harness.Fail || len(ops[1].Request.Steps) != 1 {
+		t.Errorf("the batch is %+v, want a failure with its one statement", ops[1])
+	}
+}
+
+func TestOpsRefusesAStatementOutsideATransaction(t *testing.T) {
+	h := transactionHistory()
+	step := *h[1].Step
+	for _, tc := range []struct {
+		name    string
+		history []harness.Event
+	}{
+		{"a statement of a batch", append(h[:3:3], harness.Event{Index: 3, Op: 1, Worker: 1, Type: "step", Step: &step})},
+		{"a statement after the end", append(h[:5:5], harness.Event{Index: 5, Op: 0, Worker: 0, Type: "step", Step: &step})},
+		{"a statement before the start", []harness.Event{{Index: 0, Op: 0, Type: "step", Step: &step}}},
+		{"a statement of another worker", append(h[:1:1], harness.Event{Index: 1, Op: 0, Worker: 1, Type: "step", Step: &step})},
+		{"an event of a statement without one", append(h[:1:1], harness.Event{Index: 1, Op: 0, Worker: 0, Type: "step"})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := harness.Ops(tc.history); err == nil {
+				t.Error("Ops returned no error")
+			}
+		})
+	}
+}
+
 func TestHistoryKeepsEveryEventInItsFile(t *testing.T) {
-	h := sampleHistory(t)
+	h := append(sampleHistory(t), transactionHistory()...)
+	for i := range h {
+		h[i].Index = i
+	}
 	var buf bytes.Buffer
 	if err := harness.WriteHistory(&buf, h); err != nil {
 		t.Fatalf("WriteHistory: %v", err)
@@ -148,6 +212,15 @@ func TestCountScenes(t *testing.T) {
 	}
 	if missing := got.Missing(harness.SceneNames); !reflect.DeepEqual(missing, []string{harness.SceneSameLeaderTime}) {
 		t.Errorf("Missing returned %v, want [%s]", missing, harness.SceneSameLeaderTime)
+	}
+}
+
+// The statements of a Transaction do not end it: the batch of the other
+// worker starts while the Transaction runs.
+func TestCountScenesSkipsTheStatementsOfATransaction(t *testing.T) {
+	got := harness.CountScenes(transactionHistory(), nil)
+	if got[harness.SceneOverlap] != 1 || got[harness.SceneFail] != 1 || got[harness.SceneUnknown] != 0 {
+		t.Errorf("CountScenes returned %v, want 1 overlap, 1 failure, and no unknown outcome", got)
 	}
 }
 
