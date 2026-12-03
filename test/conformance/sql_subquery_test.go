@@ -24,7 +24,8 @@ import (
 // FALSE otherwise, also with no row. A subquery reads the columns of the
 // queries around it by their names, after its own, so it runs for each row
 // of the query around it; it can be in each clause, and in INSERT, UPDATE,
-// and DELETE.
+// and DELETE. It can have WITH, UNION, and unnest, and read the queries of
+// WITH of the query around it.
 func TestASubqueryGivesTheValuesOfItsQueryForEachRow(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -146,6 +147,18 @@ func TestASubqueryGivesTheValuesOfItsQueryForEachRow(t *testing.T) {
 				// query two levels out, and a subquery in ON.
 				{sql: "SELECT o.id FROM orders AS o WHERE EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id AND l.sku IN (SELECT s.sku FROM skus AS s WHERE s.price > 4))", columns: id, want: ids(1)},
 				{sql: "SELECT o.id FROM orders AS o WHERE EXISTS (SELECT 1 FROM skus AS s WHERE EXISTS (SELECT 1 FROM lines AS l WHERE l.sku = s.sku AND l.order_id = o.id AND l.n = 2))", columns: id, want: ids(1)},
+				// A subquery with WITH, UNION, and unnest: a query of WITH of
+				// the query around it, a part of UNION that reads the row
+				// around it, and unnest of a column of that row.
+				{sql: "WITH w AS (SELECT order_id FROM lines WHERE sku = 'pen') SELECT id FROM orders WHERE id IN (SELECT order_id FROM w)", columns: id, want: ids(1, 2)},
+				{sql: "WITH w AS (SELECT order_id, n FROM lines) SELECT o.id FROM orders AS o WHERE EXISTS (SELECT 1 FROM w WHERE w.order_id = o.id AND w.n = 2)", columns: id, want: ids(1)},
+				{sql: "SELECT id FROM orders WHERE id IN (SELECT order_id FROM lines WHERE sku = 'ink' UNION SELECT 3)", columns: id, want: ids(1, 3)},
+				{sql: "SELECT o.id FROM orders AS o WHERE 'ink' IN (SELECT l.sku FROM lines AS l WHERE l.order_id = o.id UNION SELECT s.sku FROM skus AS s WHERE o.id = 3)", columns: id, want: ids(1, 3)},
+				{
+					sql:     "SELECT l.order_id, l.n FROM lines AS l WHERE 'b' IN (SELECT x FROM unnest(l.tags) AS x)",
+					columns: cols("order_id", "INT64", "n", "INT64"),
+					want:    []*osmiav1.Row{values(i(2), i(1))},
+				},
 				{
 					sql:     "SELECT o.id, l.n FROM orders AS o JOIN lines AS l ON l.order_id = o.id AND l.sku IN (SELECT sku FROM skus WHERE price < 4)",
 					columns: cols("id", "INT64", "n", "INT64"),
