@@ -12,6 +12,7 @@ import (
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
@@ -47,7 +48,7 @@ func parseSteps(t testing.TB, steps []Step) []*syntax.Parsed {
 	t.Helper()
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
-		p, err := parse(s.SQL, len(s.Params), exec.EntryTransaction, tenant.ID{})
+		p, err := parse(s.SQL, len(s.Params), statements.RpcTransaction, tenant.ID{})
 		if err != nil {
 			t.Fatalf("parse %q: %v", s.SQL, err)
 		}
@@ -395,11 +396,11 @@ func TestAQueryRunsWithoutTheAdjudicator(t *testing.T) {
 	l := e.start(t, &fixedClock{t0})
 	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
 	r := newReader(e.log, stateViews{e.machine.Views()}, (&fixedClock{t0}).Now, nil)
-	parsed, err := parse("SELECT * FROM t", 0, exec.EntryQuery, tenant.ID{})
+	parsed, err := parse("SELECT * FROM t", 0, statements.RpcQuery, tenant.ID{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
+	res := &queryRows{Result: exec.Result{Rows: [][]types.Value{}}}
 	if err := r.query(t.Context(), newRequest(t.Context(), tenant.ID{}), parsed, nil, res); err != nil {
 		t.Fatalf("the query of the reader: %v", err)
 	}

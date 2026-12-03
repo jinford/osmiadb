@@ -38,11 +38,12 @@ package exec
 
 import (
 	"fmt"
-	"slices"
+	"strings"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
@@ -86,8 +87,6 @@ type Result struct {
 	// Count is the count of the statement. It is 0 for a statement that has
 	// no count.
 	Count uint64
-	// HasCount is true when the statement has a count. DDL has none.
-	HasCount bool
 	// Columns are the columns of the rows. They are nil when the statement
 	// returns no rows.
 	Columns []Column
@@ -108,44 +107,20 @@ type Rows interface {
 // Column is a column of the rows of a result.
 type Column = bind.Column
 
-// Entry is the RPC that sends a statement.
-type Entry uint8
-
-// The RPCs that send statements.
-const (
-	// EntryQuery is Query.
-	EntryQuery Entry = iota + 1
-	// EntryTransaction is ExecuteTx and Transaction.
-	EntryTransaction
-)
-
-// sendable holds the classes of the statements that each RPC can send.
-var sendable = map[Entry][]syntax.Class{
-	EntryQuery:       {syntax.ClassQuery},
-	EntryTransaction: {syntax.ClassQuery, syntax.ClassTableDML, syntax.ClassStreamDML, syntax.ClassDDL, syntax.ClassAuth},
-}
-
-// noTenant holds the classes of the statements that a transaction with a
-// tenant ID cannot run, with the reason. The definitions and the privileges
-// belong to no tenant.
-var noTenant = map[syntax.Class]string{
-	syntax.ClassDDL:  " changes a definition, and a definition belongs to no tenant; send it in a transaction without a tenant ID",
-	syntax.ClassAuth: " changes roles, privileges, or tokens, which belong to no tenant; send it in a transaction without a tenant ID",
-}
-
-// Check checks that the RPC e can send the statement p, with params values
+// Check checks that the RPC rpc can send the statement p, with params values
 // of parameters, in a transaction or a query with the tenant ID tn. It
-// returns INVALID_REQUEST when it cannot.
-func Check(p *syntax.Parsed, params int, e Entry, tn tenant.ID) error {
+// returns INVALID_REQUEST when it cannot. The class of the kind of the
+// statement decides the RPCs that can send it, and whether a request with a
+// tenant ID can.
+func Check(p *syntax.Parsed, params int, rpc statements.Rpc, tn tenant.ID) error {
 	kind := p.Statement.Kind()
-	if !slices.Contains(sendable[e], kind.Class()) {
-		return notSendable(kind, e)
+	class := kind.Class()
+	if !class.Sends(rpc) {
+		return notSendable(kind, rpc)
 	}
-	if why, refused := noTenant[kind.Class()]; refused {
-		if _, ok := tn.Get(); ok {
-			//msgcheck:allow the name of the kind of the statement is a constant of the parser, such as CREATE TABLE
-			return dberr.New(reasons.InvalidRequest, kind.String()+why)
-		}
+	if _, ok := tn.Get(); ok && !class.TenantID() {
+		//msgcheck:allow the names of the kind and of its class are constants of the list of the statements, such as CREATE TABLE and DDL
+		return dberr.New(reasons.InvalidRequest, "a request with a tenant ID cannot send "+kind.Name()+", which is a statement of the class "+class.Title()+"; send it in a transaction without a tenant ID")
 	}
 	if params != p.Params {
 		return dberr.New(reasons.InvalidRequest, fmt.Sprintf("the statement has %d parameters, and the request sends %d values", p.Params, params))
@@ -154,21 +129,19 @@ func Check(p *syntax.Parsed, params int, e Entry, tn tenant.ID) error {
 }
 
 // notSendable returns the INVALID_REQUEST error of the statement of the kind
-// that the RPC e cannot send.
-func notSendable(kind syntax.StatementKind, e Entry) error {
-	var why string
-	switch {
-	case kind.Class() == syntax.ClassTxControl:
-		why = " is a command of osmia sql, and the server does not run it; send the statements of a transaction with ExecuteTx or Transaction"
-	case kind.Class() == syntax.ClassControl:
-		why = " is a statement of operational control, and is not a part of a transaction; send it alone with Control"
-	case e == EntryQuery:
-		why = " is not a query, and Query only reads; send it with ExecuteTx or Transaction"
-	default:
-		why = " cannot be sent with this RPC"
+// that the RPC rpc cannot send. It names the RPCs that can send it.
+func notSendable(kind statements.Kind, rpc statements.Rpc) error {
+	class := kind.Class()
+	var can []string
+	for _, r := range class.Rpcs() {
+		can = append(can, r.Text())
 	}
-	//msgcheck:allow the name of the kind of the statement is a constant of the parser, such as INSERT
-	return dberr.New(reasons.InvalidRequest, kind.String()+why)
+	why := "; the server runs no statement of the class: the statements of one " + statements.RpcTransaction.Text() + " are one transaction"
+	if len(can) > 0 {
+		why = "; send it with " + strings.Join(can, ", or ")
+	}
+	//msgcheck:allow the names of the kind, of its class, and of the RPCs are constants of the list of the statements, such as INSERT, Table DML, and Query
+	return dberr.New(reasons.InvalidRequest, rpc.Text()+" cannot send "+kind.Name()+", which is a statement of the class "+class.Title()+why)
 }
 
 // run is one statement as it runs, or one run of a subquery of it.
@@ -212,7 +185,7 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value,
 		if err != nil {
 			return Result{}, err
 		}
-		return Result{Count: n, HasCount: true, Columns: res.columns, Rows: res.rows}, nil
+		return Result{Count: n, Columns: res.columns, Rows: res.rows}, nil
 	case *plan.Explain:
 		return explain(tx, acct, p)
 	case *plan.Insert:

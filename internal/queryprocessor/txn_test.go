@@ -203,7 +203,7 @@ func batch(t testing.TB, l *Processor, steps ...Step) []exec.Result {
 // the count of the rows.
 func query(t *testing.T, l *Processor, sql string) exec.Result {
 	t.Helper()
-	res := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
+	res := &queryRows{Result: exec.Result{Rows: [][]types.Value{}}}
 	if err := l.Query(t.Context(), tenant.ID{}, sql, nil, res); err != nil {
 		t.Fatalf("Query %q: %v", sql, err)
 	}
@@ -268,10 +268,10 @@ func TestABatchReadsItsOwnWritesAndLaterReadersReadTheCommit(t *testing.T) {
 		step("INSERT INTO t VALUES (?, ?, ?), (1, 'a', NULL)", i64(2), str("b"), types.BoolValue(true)),
 		step("SELECT * FROM t"))
 	want := [][]types.Value{row(i64(1), str("a"), types.Null()), row(i64(2), str("b"), types.BoolValue(true))}
-	if r := res[0]; r.HasCount || r.Columns != nil {
+	if r := res[0]; r.Count != 0 || r.Columns != nil {
 		t.Errorf("the result of CREATE TABLE = %+v, want no count and no rows", r)
 	}
-	if r := res[1]; !r.HasCount || r.Count != 2 || r.Columns != nil {
+	if r := res[1]; r.Count != 2 || r.Columns != nil {
 		t.Errorf("the result of INSERT = %+v, want the count 2 and no rows", r)
 	}
 	checkRows(t, "SELECT in the batch", res[2], want)
@@ -286,7 +286,7 @@ func TestABatchReadsItsOwnWritesAndLaterReadersReadTheCommit(t *testing.T) {
 // not have the rows want, in that order.
 func checkRows(t *testing.T, what string, res exec.Result, want [][]types.Value) {
 	t.Helper()
-	if !res.HasCount || res.Count != uint64(len(want)) || !reflect.DeepEqual(res.Columns, tColumns) || !reflect.DeepEqual(res.Rows, want) {
+	if res.Count != uint64(len(want)) || !reflect.DeepEqual(res.Columns, tColumns) || !reflect.DeepEqual(res.Rows, want) {
 		t.Errorf("%s = %+v, want the count %d, the columns %+v, and the rows %+v", what, res, len(want), tColumns, want)
 	}
 }
@@ -531,8 +531,8 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 	}
 	checkRows(t, "SELECT after the refused batches", query(t, l, "SELECT * FROM t"), [][]types.Value{row(i64(1), str("a"), types.Null())})
 	res := batch(t, l, step("CREATE TABLE IF NOT EXISTS t (other INT64, PRIMARY KEY (other))"))
-	if len(res) != 1 || res[0].HasCount {
-		t.Errorf("CREATE TABLE IF NOT EXISTS of a table that exists = %+v, want one result with no count", res)
+	if len(res) != 1 || res[0].Count != 0 || res[0].Columns != nil {
+		t.Errorf("CREATE TABLE IF NOT EXISTS of a table that exists = %+v, want one result with no count and no rows", res)
 	}
 	checkRows(t, "SELECT after CREATE TABLE IF NOT EXISTS", query(t, l, "SELECT * FROM t"), [][]types.Value{row(i64(1), str("a"), types.Null())})
 	if n := l.Snapshots().Len(); n != 0 {

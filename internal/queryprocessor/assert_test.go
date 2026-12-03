@@ -9,6 +9,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
@@ -18,30 +19,31 @@ import (
 // count of the condition and one away from it, on both sides. A condition on
 // a statement with no count is an invalid request.
 func TestAnAssertionChecksTheCountOfItsStatement(t *testing.T) {
-	count := func(n uint64) exec.Result { return exec.Result{Count: n, HasCount: true} }
+	count := func(n uint64) exec.Result { return exec.Result{Count: n} }
 	for _, c := range []struct {
 		a    Assertion
+		kind statements.Kind
 		res  exec.Result
 		want reasons.Error
 	}{
-		{Assertion{}, exec.Result{}, reasons.Error{}},
-		{Assertion{}, count(3), reasons.Error{}},
-		{Assertion{CountEq, 2}, count(1), reasons.AssertionFailed},
-		{Assertion{CountEq, 2}, count(2), reasons.Error{}},
-		{Assertion{CountEq, 2}, count(3), reasons.AssertionFailed},
-		{Assertion{CountMin, 2}, count(1), reasons.AssertionFailed},
-		{Assertion{CountMin, 2}, count(2), reasons.Error{}},
-		{Assertion{CountMin, 2}, count(3), reasons.Error{}},
-		{Assertion{CountMax, 2}, count(1), reasons.Error{}},
-		{Assertion{CountMax, 2}, count(2), reasons.Error{}},
-		{Assertion{CountMax, 2}, count(3), reasons.AssertionFailed},
-		{Assertion{CountEq, 0}, exec.Result{}, reasons.InvalidRequest},
-		{Assertion{CountMax, 0}, exec.Result{}, reasons.InvalidRequest},
+		{Assertion{}, statements.CreateTable, exec.Result{}, reasons.Error{}},
+		{Assertion{}, statements.Update, count(3), reasons.Error{}},
+		{Assertion{CountEq, 2}, statements.Update, count(1), reasons.AssertionFailed},
+		{Assertion{CountEq, 2}, statements.Update, count(2), reasons.Error{}},
+		{Assertion{CountEq, 2}, statements.Update, count(3), reasons.AssertionFailed},
+		{Assertion{CountMin, 2}, statements.Update, count(1), reasons.AssertionFailed},
+		{Assertion{CountMin, 2}, statements.Update, count(2), reasons.Error{}},
+		{Assertion{CountMin, 2}, statements.Update, count(3), reasons.Error{}},
+		{Assertion{CountMax, 2}, statements.Update, count(1), reasons.Error{}},
+		{Assertion{CountMax, 2}, statements.Update, count(2), reasons.Error{}},
+		{Assertion{CountMax, 2}, statements.Update, count(3), reasons.AssertionFailed},
+		{Assertion{CountEq, 0}, statements.CreateTable, exec.Result{}, reasons.InvalidRequest},
+		{Assertion{CountMax, 0}, statements.CreateTable, exec.Result{}, reasons.InvalidRequest},
 	} {
-		err := c.a.check(c.res)
+		err := c.a.check(c.kind, c.res)
 		if c.want == (reasons.Error{}) {
 			if err != nil {
-				t.Errorf("%+v on %+v = %v, want nil", c.a, c.res, err)
+				t.Errorf("%+v on %s with %+v = %v, want nil", c.a, c.kind, c.res, err)
 			}
 			continue
 		}

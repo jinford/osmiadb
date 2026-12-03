@@ -1,6 +1,10 @@
 package syntax
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
+)
 
 func TestStatements(t *testing.T) {
 	tests := []struct {
@@ -195,66 +199,65 @@ func TestMoreThanOneStatement(t *testing.T) {
 
 func TestStatementKinds(t *testing.T) {
 	tests := []struct {
-		sql   string
-		kind  StatementKind
-		class Class
+		sql  string
+		kind statements.Kind
 	}{
-		{"SELECT 1", KindSelect, ClassQuery},
-		{"WITH a AS (SELECT 1) SELECT * FROM a", KindSelect, ClassQuery},
-		{"EXPLAIN SELECT 1", KindExplain, ClassQuery},
-		{"INSERT INTO t VALUES (1)", KindInsert, ClassTableDML},
-		{"UPDATE t SET a = 1", KindUpdate, ClassTableDML},
-		{"DELETE FROM t", KindDelete, ClassTableDML},
-		{"TRUNCATE TABLE t", KindTruncateTable, ClassTableDML},
-		{"EMIT INTO s TYPE 'a'", KindEmit, ClassStreamDML},
-		{"CANCEL FROM s NAMED 'n'", KindCancel, ClassStreamDML},
-		{"ACK ?", KindAck, ClassStreamDML},
-		{"NAK ? DELAY INTERVAL '10 minutes'", KindNak, ClassStreamDML},
-		{"TERM ? REASON 'invalid order'", KindTerm, ClassStreamDML},
-		{"REDRIVE CONSUMER w", KindRedriveConsumer, ClassStreamDML},
-		{"DELETE FROM dead_letters(w)", KindDeleteDeadLetters, ClassStreamDML},
-		{"DELETE FROM DEAD_LETTERS(w)", KindDeleteDeadLetters, ClassStreamDML},
-		{"SEEK CONSUMER w TO 1", KindSeekConsumer, ClassStreamDML},
-		{"TRUNCATE STREAM s", KindTruncateStream, ClassStreamDML},
-		{"PURGE TENANT 'a'", KindPurgeTenant, ClassStreamDML},
-		{"CREATE SCHEMA billing", KindCreateSchema, ClassDDL},
-		{"DROP SCHEMA billing CASCADE", KindDropSchema, ClassDDL},
-		{"CREATE TABLE t (a INT64, PRIMARY KEY (a))", KindCreateTable, ClassDDL},
-		{"ALTER TABLE t DROP COLUMN a", KindAlterTable, ClassDDL},
-		{"DROP TABLE t", KindDropTable, ClassDDL},
-		{"CREATE INDEX i ON t (a)", KindCreateIndex, ClassDDL},
-		{"ALTER INDEX i ON t REBUILD", KindAlterIndex, ClassDDL},
-		{"DROP INDEX i ON t", KindDropIndex, ClassDDL},
-		{"CREATE STREAM s", KindCreateStream, ClassDDL},
-		{"ALTER STREAM s SET (max_age = NULL)", KindAlterStream, ClassDDL},
-		{"DROP STREAM IF EXISTS s", KindDropStream, ClassDDL},
-		{"CREATE CONSUMER c ON s", KindCreateConsumer, ClassDDL},
-		{"ALTER CONSUMER c SET (ack_wait = INTERVAL '1 minute')", KindAlterConsumer, ClassDDL},
-		{"DROP CONSUMER c", KindDropConsumer, ClassDDL},
-		{"CREATE ROLE r", KindCreateRole, ClassAuth},
-		{"DROP ROLE r", KindDropRole, ClassAuth},
-		{"GRANT SELECT ON t TO r", KindGrant, ClassAuth},
-		{"REVOKE SELECT ON t FROM r", KindRevoke, ClassAuth},
-		{"CREATE TOKEN app_key FOR ROLE app_server", KindCreateToken, ClassAuth},
-		{"CREATE TOKEN issuer FOR ROLE app_server", KindCreateToken, ClassAuth},
-		{"DROP TOKEN app_key", KindDropToken, ClassAuth},
-		{"DROP TOKEN issuer", KindDropToken, ClassAuth},
-		{"DROP TOKEN issuer;", KindDropToken, ClassAuth},
-		{"CREATE TOKEN ISSUER company_auth (jwks_url = 'x')", KindCreateTokenIssuer, ClassAuth},
-		{"ALTER TOKEN ISSUER company_auth SET (audience = 'x')", KindAlterTokenIssuer, ClassAuth},
-		{"DROP TOKEN ISSUER IF EXISTS company_auth", KindDropTokenIssuer, ClassAuth},
-		{"PAUSE JOB ?", KindPauseJob, ClassControl},
-		{"RESUME JOB ?", KindResumeJob, ClassControl},
-		{"KILL JOB ?", KindKillJob, ClassControl},
-		{"PAUSE CONSUMER c", KindPauseConsumer, ClassControl},
-		{"RESUME CONSUMER c", KindResumeConsumer, ClassControl},
-		{"KILL QUERY ?", KindKillQuery, ClassControl},
-		{"ALTER CLUSTER FINALIZE UPGRADE", KindAlterCluster, ClassControl},
-		{"BEGIN FOR TENANT 'tenant_42'", KindBegin, ClassTxControl},
-		{"commit", KindCommit, ClassTxControl},
-		{"ROLLBACK;", KindRollback, ClassTxControl},
+		{"SELECT 1", statements.Select},
+		{"WITH a AS (SELECT 1) SELECT * FROM a", statements.Select},
+		{"EXPLAIN SELECT 1", statements.Explain},
+		{"INSERT INTO t VALUES (1)", statements.Insert},
+		{"UPDATE t SET a = 1", statements.Update},
+		{"DELETE FROM t", statements.Delete},
+		{"TRUNCATE TABLE t", statements.TruncateTable},
+		{"EMIT INTO s TYPE 'a'", statements.Emit},
+		{"CANCEL FROM s NAMED 'n'", statements.Cancel},
+		{"ACK ?", statements.Ack},
+		{"NAK ? DELAY INTERVAL '10 minutes'", statements.Nak},
+		{"TERM ? REASON 'invalid order'", statements.Term},
+		{"REDRIVE CONSUMER w", statements.RedriveConsumer},
+		{"DELETE FROM dead_letters(w)", statements.DeleteFromDeadLetters},
+		{"DELETE FROM DEAD_LETTERS(w)", statements.DeleteFromDeadLetters},
+		{"SEEK CONSUMER w TO 1", statements.SeekConsumer},
+		{"TRUNCATE STREAM s", statements.TruncateStream},
+		{"PURGE TENANT 'a'", statements.PurgeTenant},
+		{"CREATE SCHEMA billing", statements.CreateSchema},
+		{"DROP SCHEMA billing CASCADE", statements.DropSchema},
+		{"CREATE TABLE t (a INT64, PRIMARY KEY (a))", statements.CreateTable},
+		{"ALTER TABLE t DROP COLUMN a", statements.AlterTable},
+		{"DROP TABLE t", statements.DropTable},
+		{"CREATE INDEX i ON t (a)", statements.CreateIndex},
+		{"ALTER INDEX i ON t REBUILD", statements.AlterIndex},
+		{"DROP INDEX i ON t", statements.DropIndex},
+		{"CREATE STREAM s", statements.CreateStream},
+		{"ALTER STREAM s SET (max_age = NULL)", statements.AlterStream},
+		{"DROP STREAM IF EXISTS s", statements.DropStream},
+		{"CREATE CONSUMER c ON s", statements.CreateConsumer},
+		{"ALTER CONSUMER c SET (ack_wait = INTERVAL '1 minute')", statements.AlterConsumer},
+		{"DROP CONSUMER c", statements.DropConsumer},
+		{"CREATE ROLE r", statements.CreateRole},
+		{"DROP ROLE r", statements.DropRole},
+		{"GRANT SELECT ON t TO r", statements.Grant},
+		{"REVOKE SELECT ON t FROM r", statements.Revoke},
+		{"CREATE TOKEN app_key FOR ROLE app_server", statements.CreateToken},
+		{"CREATE TOKEN issuer FOR ROLE app_server", statements.CreateToken},
+		{"DROP TOKEN app_key", statements.DropToken},
+		{"DROP TOKEN issuer", statements.DropToken},
+		{"DROP TOKEN issuer;", statements.DropToken},
+		{"CREATE TOKEN ISSUER company_auth (jwks_url = 'x')", statements.CreateTokenIssuer},
+		{"ALTER TOKEN ISSUER company_auth SET (audience = 'x')", statements.AlterTokenIssuer},
+		{"DROP TOKEN ISSUER IF EXISTS company_auth", statements.DropTokenIssuer},
+		{"PAUSE JOB ?", statements.PauseJob},
+		{"RESUME JOB ?", statements.ResumeJob},
+		{"KILL JOB ?", statements.KillJob},
+		{"PAUSE CONSUMER c", statements.PauseConsumer},
+		{"RESUME CONSUMER c", statements.ResumeConsumer},
+		{"KILL QUERY ?", statements.KillQuery},
+		{"ALTER CLUSTER FINALIZE UPGRADE", statements.AlterCluster},
+		{"BEGIN FOR TENANT 'tenant_42'", statements.Begin},
+		{"commit", statements.Commit},
+		{"ROLLBACK;", statements.Rollback},
 	}
-	seen := map[StatementKind]bool{}
+	seen := map[statements.Kind]bool{}
 	for _, tt := range tests {
 		parsed, err := Parse(tt.sql)
 		if err != nil {
@@ -262,12 +265,12 @@ func TestStatementKinds(t *testing.T) {
 			continue
 		}
 		k := parsed.Statement.Kind()
-		if k != tt.kind || k.Class() != tt.class {
-			t.Errorf("Parse(%q) has the kind %s of the class %d, want %s of the class %d", tt.sql, k, k.Class(), tt.kind, tt.class)
+		if k != tt.kind {
+			t.Errorf("Parse(%q) has the kind %s, want %s", tt.sql, k, tt.kind)
 		}
 		seen[k] = true
 	}
-	for _, k := range AllKinds() {
+	for _, k := range statements.All() {
 		if !seen[k] {
 			t.Errorf("no case has the kind %s", k)
 		}

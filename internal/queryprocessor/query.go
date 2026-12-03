@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
@@ -28,7 +29,7 @@ import (
 // SNAPSHOT_EXPIRED. The rows that it passed to out before an error are the
 // first rows of the result.
 func (p *Processor) Query(ctx context.Context, tn tenant.ID, sql string, params []types.Value, out exec.Rows) error {
-	parsed, err := parse(sql, len(params), exec.EntryQuery, tn)
+	parsed, err := parse(sql, len(params), statements.RpcQuery, tn)
 	if err != nil {
 		return err
 	}

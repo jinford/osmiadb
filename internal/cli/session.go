@@ -15,6 +15,7 @@ import (
 
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
@@ -58,16 +59,16 @@ func (s *session) run(ctx context.Context, sql string) error {
 	switch {
 	case ok && perr != nil:
 		return &statementError{err: fmt.Errorf("%s: %w", strings.ToUpper(strings.Fields(sql)[0]), perr)}
-	case ok && tc.Kind == syntax.KindBegin:
+	case ok && tc.Kind == statements.Begin:
 		return s.begin(ctx, tc)
-	case ok && tc.Kind == syntax.KindCommit:
+	case ok && tc.Kind == statements.Commit:
 		return s.commit()
 	case ok:
 		return s.rollback()
 	case s.inTx():
 		return s.step(sql)
 	}
-	if parsed, err := syntax.Parse(sql); err == nil && parsed.Statement.Kind().Class() == syntax.ClassQuery {
+	if parsed, err := syntax.Parse(sql); err == nil && parsed.Statement.Kind().Class().Sends(statements.RpcQuery) {
 		return s.query(ctx, sql)
 	}
 	return s.execute(ctx, sql)

@@ -129,7 +129,7 @@ func TestABatchRunsAgainFromANewSnapshotAtTheTimeOfItsStart(t *testing.T) {
 	if want := first.Taken.Add(c.took); !second.Taken.Equal(want) {
 		t.Errorf("the snapshot of the second run of A has the leader time %s, want %s, the time of the start of that run", second.Taken, want)
 	}
-	if !res[0].HasCount || res[0].Count != 1 {
+	if res[0].Count != 1 {
 		t.Errorf("the UPDATE of A = %+v, want the count 1", res[0])
 	}
 	if got := nOfW(t, l); !types.Equal(got, i64(11)) {
@@ -168,7 +168,7 @@ func TestABatchThatKeepsConflictingRunsAloneWhenShortAndFailsWhenLong(t *testing
 			if c.long {
 				wantReason(t, "batch A", err, reasons.TxConflict)
 				wantRuns, wantAlone, wantN = concurrentRuns, 0, i64(10*concurrentRuns)
-			} else if err != nil || !res[0].HasCount || res[0].Count != 1 {
+			} else if err != nil || res[0].Count != 1 {
 				t.Errorf("batch A = %+v, %v, want the count 1", res, err)
 			}
 			if len(a.runs) != wantRuns || a.alone() != wantAlone || !a.runs[len(a.runs)-1].alone && wantAlone == 1 {

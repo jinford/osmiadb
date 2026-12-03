@@ -15,6 +15,7 @@ import (
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
@@ -318,7 +319,7 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 	}()
 	runIn := func(sql string) {
 		t.Helper()
-		parsed, err := parse(sql, 0, exec.EntryTransaction, tenant.ID{})
+		parsed, err := parse(sql, 0, statements.RpcTransaction, tenant.ID{})
 		if err != nil {
 			t.Fatal(err)
 		}

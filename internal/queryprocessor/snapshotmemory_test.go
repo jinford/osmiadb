@@ -43,7 +43,7 @@ func TestASnapshotStaysInTheMemoryOfTheLeader(t *testing.T) {
 	checkRows(t, "the SELECT of the batch", res[0], want)
 	unchanged("after a batch that only reads")
 
-	q := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
+	q := &queryRows{Result: exec.Result{Rows: [][]types.Value{}}}
 	q.wait = func() { unchanged("while a query holds its snapshot") }
 	if err := l.Query(t.Context(), tenant.ID{}, "SELECT * FROM t", nil, q); err != nil {
 		t.Fatalf("Query: %v", err)

@@ -105,6 +105,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | SQL の型と、その能力と Protobuf での表現 | [型の一覧と能力](design/types.ja.md#型の一覧と能力)、[型の Protobuf 表現](design/api.ja.md#型の-protobuf-表現) | 9 |
 | 演算子と、その被演算子の型と優先順位 | [演算子](design/expressions.ja.md#演算子) | 9 |
 | 組み込み関数（スカラー関数、集計関数、テーブル値関数）と、その引数と結果の型 | [スカラー関数](design/expressions.ja.md#スカラー関数)、[集計関数](design/expressions.ja.md#集計関数)、[テーブル値関数](design/expressions.ja.md#テーブル値関数) | 9 |
+| SQL の文の種類と、その区分、送れる RPC、件数と行 | [文の一覧](design/sql.ja.md#文の一覧)、[文の送り方](design/sql.ja.md#文の送り方)、[文の結果](design/sql.ja.md#文の結果) | 9 |
 
 * 表にない一覧は、設計書を正本のままにする。その一覧のすべての項目を扱うコードを、一覧から生成することも、一覧で確かめることもしないためである。
 * 移す前は、設計書が正本である。移すときは、まだ作っていない機能の項目も含めて、すべての項目を定義ファイルに移す。
