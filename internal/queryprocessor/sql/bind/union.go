@@ -53,7 +53,6 @@ func (b *binder) bindUnion(q *syntax.Query, sc *scope, sel *selectPart) error {
 		}
 		p := part.query
 		if len(p.Columns) != len(cols) {
-			//msgcheck:allow the numbers are counts and an offset
 			return dberr.New(reasons.InvalidRequest, fmt.Sprintf("the SELECT after the UNION at the offset %d has %d columns, and the first SELECT has %d; each SELECT of a UNION gives the same number of columns", q.Unions[i].At, len(p.Columns), len(cols)))
 		}
 		for j := range cols {

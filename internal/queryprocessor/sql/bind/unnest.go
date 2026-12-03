@@ -41,7 +41,6 @@ func (b *binder) tableFunction(f *syntax.TableFunc, sc *scope) (Source, error) {
 		return nil, at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the DB has no function %s in FROM", name)), f.Pos())
 	}
 	if len(f.Args) != 1 {
-		//msgcheck:allow the number is a count
 		return nil, at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the call of the function unnest has %d arguments, and the function takes 1", len(f.Args))), f.Pos())
 	}
 	arg := f.Args[0]
