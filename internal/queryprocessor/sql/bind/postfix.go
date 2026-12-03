@@ -1,0 +1,54 @@
+package bind
+
+import (
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+// postfixRule checks a step s of a chain of postfix operators, where the
+// value so far has the type t: it checks the operand of the step in the
+// scope sc, and returns the step, and the type of the value after it.
+type postfixRule func(b *binder, t types.Type, s syntax.Step, sc *scope) (foldStep, types.Type, error)
+
+// isPostfix reports whether op is a postfix operator: [i], ->'k', or ->>'k'.
+func isPostfix(op syntax.BinaryOp) bool {
+	return op == syntax.OpIndex || op == syntax.OpJSON || op == syntax.OpJSONText
+}
+
+// postfixRuleOf returns the rule of the postfix operator op. The rule of [i]
+// is in composite.go, and the rules of ->'k' and ->>'k' are in json.go. It
+// fails with UNIMPLEMENTED for an operator that this server does not run.
+func postfixRuleOf(op syntax.BinaryOp) (postfixRule, error) {
+	if op == syntax.OpIndex {
+		return indexRule()
+	}
+	return jsonRule(op)
+}
+
+// compilePostfix checks a chain of postfix operators, such as m['k'][1] or
+// doc->'a'->>'b'. Each step applies the rule of its operator to the value
+// so far.
+func (b *binder) compilePostfix(e *syntax.Fold, sc *scope) (*Expr, error) {
+	// The last step is the outermost operator of the chain, so its error
+	// comes first.
+	rules := make([]postfixRule, len(e.Steps))
+	for i := len(e.Steps) - 1; i >= 0; i-- {
+		rule, err := postfixRuleOf(e.Steps[i].Op)
+		if err != nil {
+			return nil, err
+		}
+		rules[i] = rule
+	}
+	first, err := b.compile(e.First, sc)
+	if err != nil {
+		return nil, err
+	}
+	typ := first.typ
+	steps := make([]foldStep, len(e.Steps))
+	for i, s := range e.Steps {
+		if steps[i], typ, err = rules[i](b, typ, s, sc); err != nil {
+			return nil, err
+		}
+	}
+	return folded(typ, first, steps), nil
+}

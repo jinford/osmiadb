@@ -13,6 +13,37 @@
 // statement, the catalog, the tenant ID of the transaction, and the types
 // that the values of the parameters give, so the same statement with other
 // values of the same types binds to the same result.
+//
+// An expression after bind evaluates for a row in an Env: the values of the
+// parameters, the transaction time, and the source of the UUIDs of one run
+// of the statement. Every expression that is not a column alone comes from
+// newExpr with its operands, so it reads a column when an operand reads one,
+// and is Volatile when an operand is. A call of a volatile function, such
+// as uuidv7(), is Volatile: it has another value at each evaluation, so the
+// planner never evaluates it once for the statement.
+//
+// The functions of SQL are in a table by name. Each file of the package
+// registers the functions of its area at init, with register: the name in
+// lower case, the function that checks a call and returns its expression,
+// and whether the function is volatile. A call finds its function by the
+// name without case. A name that no function has fails with SQL_SYNTAX, and
+// a function without a check, such as an aggregate function, fails with
+// UNIMPLEMENTED. Two functions of one name stop the program at init.
+//
+// The checks of the expressions are in files by area:
+//
+//   - expr.go: the leaves, the comparisons, IS NULL, AND, OR, and NOT.
+//   - literal.go: the literals, their types, and CAST.
+//   - scope.go: the names of the columns.
+//   - arith.go: the unary '-', the arithmetic operators, and the numeric
+//     functions. arithExpect gives what a literal operand expects.
+//   - cond.go: BETWEEN, IN, LIKE, CASE, ||, and the conditional functions.
+//   - fold.go and postfix.go: the chains of operators of one level, and the
+//     rules of the postfix operators, which are in composite.go ([i]) and
+//     json.go (-> and ->>).
+//   - composite.go, json.go, strings.go, and timeid.go: the functions of
+//     their areas.
+//   - call.go: the table of the functions, and the check of a call.
 package bind
 
 import (

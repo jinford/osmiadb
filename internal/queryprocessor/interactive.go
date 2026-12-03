@@ -157,7 +157,7 @@ func (it *Interactive) Execute(s Step) (exec.Result, error) {
 	var res exec.Result
 	parsed, err := parse(s.SQL, len(s.Params), exec.EntryTransaction, it.tx.Tenant())
 	if err == nil {
-		res, err = execute(it.tx, i, parsed, s)
+		res, err = execute(it.tx, i, parsed, s, it.p.ids)
 	}
 	if err != nil {
 		it.end(err)

@@ -51,6 +51,13 @@ func (c oneTable) Descriptor(id catalog.ObjectID) (catalog.Descriptor, bool, err
 // the kinds of the values params.
 func planOf(t *testing.T, tbl *catalog.Table, sql string, params []types.Value) Plan {
 	t.Helper()
+	return Build(boundOf(t, tbl, sql, params))
+}
+
+// boundOf returns the statement sql on the table public.t after bind, with
+// the kinds of the values params.
+func boundOf(t *testing.T, tbl *catalog.Table, sql string, params []types.Value) bind.Statement {
+	t.Helper()
 	p, perr := syntax.Parse(sql)
 	if perr != nil {
 		t.Fatalf("parse %q: %v", sql, perr)
@@ -67,7 +74,7 @@ func planOf(t *testing.T, tbl *catalog.Table, sql string, params []types.Value) 
 	if err != nil {
 		t.Fatalf("bind %q: %v", sql, err)
 	}
-	return Build(s)
+	return s
 }
 
 // bound is a bound of a range with its value.
@@ -84,7 +91,7 @@ func sameBound(a, b bound) bool { return a.inclusive == b.inclusive && types.Equ
 func rangeValues(t *testing.T, r Range, params []types.Value) (equal []types.Value, lower, upper []bound) {
 	t.Helper()
 	eval := func(x *bind.Expr) types.Value {
-		v, err := x.Eval(nil, params)
+		v, err := x.Eval(nil, &bind.Env{Params: params})
 		if err != nil {
 			t.Fatalf("evaluate an end of the range: %v", err)
 		}
@@ -158,6 +165,47 @@ func TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey(t *testing.T) {
 	}
 }
 
+// A comparison with a Volatile expression, such as a call of uuidv7(),
+// narrows no range: the expression has a value for each row, and none for
+// the whole statement. The other terms of AND narrow the range as before.
+func TestAVolatileExpressionNarrowsNoRange(t *testing.T) {
+	tbl := pairs(t)
+	for _, c := range []struct {
+		where string
+		// operand returns the operand of WHERE that is Volatile.
+		operand func(where *bind.Expr) *bind.Expr
+		columns []string
+	}{
+		{"a = 1", func(w *bind.Expr) *bind.Expr { return w.Args[1] }, nil},
+		{"1 = a", func(w *bind.Expr) *bind.Expr { return w.Args[0] }, nil},
+		{"a = 1 AND b = 'x'", func(w *bind.Expr) *bind.Expr { return w.Args[1].Args[1] }, []string{"a"}},
+		{"a = 1 AND b = 'x'", func(w *bind.Expr) *bind.Expr { return w.Args[0].Args[1] }, nil},
+		{"a > 1 AND a < 5", func(w *bind.Expr) *bind.Expr { return w.Args[0].Args[1] }, []string{"a"}},
+	} {
+		sel := boundOf(t, tbl, "SELECT * FROM t WHERE "+c.where, nil).(*bind.Select)
+		c.operand(sel.Where).Volatile = true
+		p := Build(sel).(*Select)
+		r := p.Scan.Range
+		for _, x := range slices.Concat(r.Equal, boundValues(r.Lower), boundValues(r.Upper)) {
+			if x.Volatile {
+				t.Errorf("the range of %q has a Volatile value", c.where)
+			}
+		}
+		if reads := Reads(p); len(reads) != 1 || !slices.Equal(reads[0].RangeColumns, c.columns) {
+			t.Errorf("the reads of %q with a Volatile operand = %v, want one read with the range columns %v", c.where, reads, c.columns)
+		}
+	}
+}
+
+// boundValues returns the values of the bounds bs.
+func boundValues(bs []Bound) []*bind.Expr {
+	out := make([]*bind.Expr, len(bs))
+	for i, b := range bs {
+		out[i] = b.Value
+	}
+	return out
+}
+
 // The plan holds no value of a parameter: the same statement with other
 // values of the same kinds has the same range, and the executor evaluates
 // its ends with the values.
@@ -176,7 +224,7 @@ func TestAPlanHoldsNoValueOfAParameter(t *testing.T) {
 		if !slices.EqualFunc(equal, params[1:2], types.Equal) || len(lower) != 1 || !sameBound(lower[0], bound{params[2], true}) {
 			t.Errorf("the range of the plan with %v = %v, lower %v; want the values of the parameters", params, equal, lower)
 		}
-		if v, err := u.Values[0].Eval(nil, params); err != nil || !types.Equal(v, params[0]) {
+		if v, err := u.Values[0].Eval(nil, &bind.Env{Params: params}); err != nil || !types.Equal(v, params[0]) {
 			t.Errorf("the value of SET with %v = %v, %v, want %v", params, v, err, params[0])
 		}
 	}

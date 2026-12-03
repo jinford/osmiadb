@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/osmiadb/osmia/internal/dberr"
@@ -96,12 +97,7 @@ func negativeNumber(e *syntax.Unary) (*syntax.Literal, bool) {
 
 // constantOf returns the expression whose value is v, of the type t.
 func constantOf(v types.Value, t types.Type) *Expr {
-	return &Expr{
-		typ:      t,
-		eval:     func(_, _ []types.Value) (types.Value, error) { return v, nil },
-		Column:   -1,
-		Constant: true,
-	}
+	return newExpr(t, func([]types.Value, *Env) (types.Value, error) { return v, nil })
 }
 
 // literal returns the expression of the literal l, where its place expects
@@ -337,25 +333,20 @@ func (b *binder) compileArray(e *syntax.ArrayLit, sc *scope, want expect) (*Expr
 	if err != nil {
 		return nil, err
 	}
-	return &Expr{
-		typ: typ,
-		eval: func(row, params []types.Value) (types.Value, error) {
-			vs := make([]types.Value, len(elems))
-			for i, x := range elems {
-				v, err := x.eval(row, params)
-				if err != nil {
-					return types.Value{}, err
-				}
-				if v.IsNull() {
-					return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the element %d of the ARRAY[...] at the offset %d is NULL; an Array has no NULL element", i+1, e.At))
-				}
-				vs[i] = v
+	return newExpr(typ, func(row []types.Value, env *Env) (types.Value, error) {
+		vs := make([]types.Value, len(elems))
+		for i, x := range elems {
+			v, err := x.eval(row, env)
+			if err != nil {
+				return types.Value{}, err
 			}
-			return checked(types.ArrayValue(vs), typ, check, "ARRAY[...]", e.At)
-		},
-		Column:   -1,
-		Constant: allConstant(elems),
-	}, nil
+			if v.IsNull() {
+				return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the element %d of the ARRAY[...] at the offset %d is NULL; an Array has no NULL element", i+1, e.At))
+			}
+			vs[i] = v
+		}
+		return checked(types.ArrayValue(vs), typ, check, "ARRAY[...]", e.At)
+	}, elems...), nil
 }
 
 // compileMap checks MAP[...], where its place expects want.
@@ -405,28 +396,23 @@ func (b *binder) compileMap(e *syntax.MapLit, sc *scope, want expect) (*Expr, er
 	if err != nil {
 		return nil, err
 	}
-	return &Expr{
-		typ: typ,
-		eval: func(row, params []types.Value) (types.Value, error) {
-			ks, vs := make([]types.Value, len(keys)), make([]types.Value, len(values))
-			for i := range keys {
-				var err error
-				if ks[i], err = keys[i].eval(row, params); err != nil {
-					return types.Value{}, err
-				}
-				if vs[i], err = values[i].eval(row, params); err != nil {
-					return types.Value{}, err
-				}
+	return newExpr(typ, func(row []types.Value, env *Env) (types.Value, error) {
+		ks, vs := make([]types.Value, len(keys)), make([]types.Value, len(values))
+		for i := range keys {
+			var err error
+			if ks[i], err = keys[i].eval(row, env); err != nil {
+				return types.Value{}, err
 			}
-			m, err := types.MapValue(ks, vs)
-			if err != nil {
-				return types.Value{}, inLiteral(err, "MAP[...]", e.At)
+			if vs[i], err = values[i].eval(row, env); err != nil {
+				return types.Value{}, err
 			}
-			return checked(m, typ, check, "MAP[...]", e.At)
-		},
-		Column:   -1,
-		Constant: allConstant(keys) && allConstant(values),
-	}, nil
+		}
+		m, err := types.MapValue(ks, vs)
+		if err != nil {
+			return types.Value{}, inLiteral(err, "MAP[...]", e.At)
+		}
+		return checked(m, typ, check, "MAP[...]", e.At)
+	}, slices.Concat(keys, values)...), nil
 }
 
 // compileStruct checks STRUCT(...), where its place expects want. A
@@ -482,26 +468,21 @@ func (b *binder) compileStruct(e *syntax.StructLit, sc *scope, want expect) (*Ex
 	if err != nil {
 		return nil, err
 	}
-	return &Expr{
-		typ: typ,
-		eval: func(row, params []types.Value) (types.Value, error) {
-			vs := make([]types.Value, len(fields))
-			for i, x := range fields {
-				v, err := x.eval(row, params)
-				if err != nil {
-					return types.Value{}, err
-				}
-				if f := typ.Fields()[i]; v.IsNull() && !f.Type.Nullable() {
-					//msgcheck:allow the name of a field is the name of an object, which the rule allows
-					return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the field %s of the STRUCT(...) at the offset %d is NULL, and its type %s does not allow NULL", f.Name, e.At, f.Type))
-				}
-				vs[i] = v
+	return newExpr(typ, func(row []types.Value, env *Env) (types.Value, error) {
+		vs := make([]types.Value, len(fields))
+		for i, x := range fields {
+			v, err := x.eval(row, env)
+			if err != nil {
+				return types.Value{}, err
 			}
-			return checked(types.StructValue(vs), typ, check, "STRUCT(...)", e.At)
-		},
-		Column:   -1,
-		Constant: allConstant(fields),
-	}, nil
+			if f := typ.Fields()[i]; v.IsNull() && !f.Type.Nullable() {
+				//msgcheck:allow the name of a field is the name of an object, which the rule allows
+				return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the field %s of the STRUCT(...) at the offset %d is NULL, and its type %s does not allow NULL", f.Name, e.At, f.Type))
+			}
+			vs[i] = v
+		}
+		return checked(types.StructValue(vs), typ, check, "STRUCT(...)", e.At)
+	}, fields...), nil
 }
 
 // literalType returns the type of ARRAY[...], STRUCT(...), or MAP[...], of
@@ -559,16 +540,6 @@ func unifyAll(xs []*Expr, es []syntax.Expr, msg string) (types.Type, error) {
 		t = u
 	}
 	return t, nil
-}
-
-// allConstant reports whether no expression of xs reads a column.
-func allConstant(xs []*Expr) bool {
-	for _, x := range xs {
-		if !x.Constant {
-			return false
-		}
-	}
-	return true
 }
 
 // unify returns the type of the values of the types a and b together, as
@@ -685,19 +656,14 @@ func (b *binder) compileCast(e *syntax.Cast, sc *scope) (*Expr, error) {
 	if !typ.Nullable() && (x.typ.Nullable() || isNull(x.typ)) && types.CheckNullable(typ) == nil {
 		typ, _ = types.NullableOf(typ)
 	}
-	return &Expr{
-		typ: typ,
-		eval: func(row, params []types.Value) (types.Value, error) {
-			v, err := x.eval(row, params)
-			if err != nil {
-				return types.Value{}, err
-			}
-			if v, err = conv(v); err != nil {
-				return types.Value{}, inLiteral(err, "CAST", e.At)
-			}
-			return v, nil
-		},
-		Column:   -1,
-		Constant: x.Constant,
-	}, nil
+	return newExpr(typ, func(row []types.Value, env *Env) (types.Value, error) {
+		v, err := x.eval(row, env)
+		if err != nil {
+			return types.Value{}, err
+		}
+		if v, err = conv(v); err != nil {
+			return types.Value{}, inLiteral(err, "CAST", e.At)
+		}
+		return v, nil
+	}, x), nil
 }

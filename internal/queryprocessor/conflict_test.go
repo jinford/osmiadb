@@ -61,7 +61,7 @@ func parseSteps(t testing.TB, steps []Step) []*syntax.Parsed {
 // record of the reads.
 func runIn(t testing.TB, tx *txn.Tx, steps ...Step) []exec.Result {
 	t.Helper()
-	res, err := run(tx, batchRun{parsed: parseSteps(t, steps), steps: steps})
+	res, err := run(tx, batchRun{parsed: parseSteps(t, steps), steps: steps}, nil)
 	if err != nil {
 		t.Fatalf("run %v: %v", steps, err)
 	}

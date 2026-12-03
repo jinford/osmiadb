@@ -22,7 +22,7 @@ func (r *run) insert(p *plan.Insert) (Result, error) {
 	for i, values := range p.Rows {
 		row := make([]types.Value, len(t.Def.Columns))
 		for j, x := range values {
-			v, err := x.Eval(nil, r.params)
+			v, err := x.Eval(nil, &r.env)
 			if err != nil {
 				return Result{}, err
 			}
@@ -57,7 +57,7 @@ func (r *run) update(p *plan.Update) (Result, error) {
 	err := r.scan(&p.Scan, p.Where, func(old access.Row, size int) (bool, error) {
 		row := slices.Clone(old.Values)
 		for i, x := range p.Values {
-			v, err := x.Eval(old.Values, r.params)
+			v, err := x.Eval(old.Values, &r.env)
 			if err != nil {
 				return false, err
 			}
@@ -158,7 +158,7 @@ func (r *run) purgeTenant(p *plan.PurgeTenant) (Result, error) {
 // the transaction has another tenant ID. A NULL does not stand for every
 // tenant, so that a parameter with no value does not widen the statement.
 func (r *run) namedTenant(x *bind.Expr, clause string) (tenant.ID, error) {
-	v, err := x.Eval(nil, r.params)
+	v, err := x.Eval(nil, &r.env)
 	if err != nil {
 		return tenant.ID{}, err
 	}
