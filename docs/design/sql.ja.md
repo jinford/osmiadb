@@ -95,7 +95,7 @@ SQL の構文は、OLTP とアプリ内蔵の時系列集計（管理画面・�
 | Append-Only テーブル（`CREATE APPEND ONLY TABLE`、`TIME INDEX`、`TTL`）と時系列集計関数（`date_trunc`、`time_bucket`、`date_part`、`percentile`） | 採用（[Append-Only テーブル](tables.ja.md#append-only-テーブル)、[式と関数](expressions.ja.md)） |
 | 演算子、条件式、組み込み関数、集計関数、ID 生成関数、`last_insert_value()` | 採用（[式と関数](expressions.ja.md)） |
 | `SELECT` の基本（`WHERE`、`ORDER BY`、`LIMIT` / `OFFSET`、`DISTINCT`、`GROUP BY` / `HAVING`） | 採用 |
-| `JOIN`（`INNER`、`LEFT`、`CROSS`、`RIGHT`、`FULL`）と、`FROM` の複数の項目 | 持たない。宣言した関係はリンクでたどり、それ以外の関係はサブクエリで読む（下記）。`FROM` に 2 つの項目を書けるのは、配列の列を行に展開する `unnest` だけである（[テーブル値関数](expressions.ja.md#テーブル値関数)） |
+| `JOIN`（`INNER`、`LEFT`、`CROSS`、`RIGHT`、`FULL`）と、`FROM` の複数の項目 | 持たない。宣言した関係はリンクでたどり、それ以外の関係はサブクエリで読む（下記）。`FROM` に 2 つの項目を書けるのは、配列の列を行に展開する `unnest` だけである（[配列の列を行に展開する](expressions.ja.md#配列の列を行に展開する)） |
 | サブクエリ（`IN`、`EXISTS`、スカラー、`ARRAY(<query>)`。相関するものを含む） | 採用。相関を外して結合に書き換えるような最適化はしない（[入れ子の結果](expressions.ja.md#入れ子の結果)） |
 | `WITH`（共通テーブル式） | 再帰しないものだけを採用。木構造は、経路を列に持つ（materialized path）などの設計で表す |
 | `UNION` / `UNION ALL`、`INSERT ... SELECT`、`RETURNING`（`INSERT`、`UPDATE`、`DELETE`） | 採用 |
