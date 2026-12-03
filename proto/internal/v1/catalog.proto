@@ -45,6 +45,18 @@ message TableDescriptor {
   // Skip: an old binary that skips this field applies each entry as a new
   // binary does, because the State Machine never reads a descriptor.
   uint32 tenant_column_id = 7;
+  // The secondary indexes, in the order of their IDs.
+  //
+  // Skip: as tenant_column_id.
+  repeated IndexDescriptor indexes = 8;
+  // The unique constraints, in the order of their IDs.
+  //
+  // Skip: as tenant_column_id.
+  repeated UniqueDescriptor uniques = 9;
+  // The CHECK constraints, in the order of their IDs.
+  //
+  // Skip: as tenant_column_id.
+  repeated CheckDescriptor checks = 10;
 }
 
 // ColumnDescriptor is the definition of one column of a table.
@@ -61,6 +73,70 @@ message ColumnDescriptor {
   // Skip: an old binary that skips this field applies each entry as a new
   // binary does, because the State Machine never reads a descriptor.
   uint32 max_field_id = 4;
+  // The expression of DEFAULT, which an INSERT evaluates for the column
+  // when it does not name it. It is not set when the column has no DEFAULT.
+  //
+  // Skip: as max_field_id.
+  Expression default_value = 5;
+  // The expression of AS (...) STORED, from which each write computes the
+  // value of the column. It is not set when the column is not generated.
+  //
+  // Skip: as max_field_id.
+  Expression generated = 6;
+  // Whether the column is AUTO_INCREMENT.
+  //
+  // Skip: as max_field_id.
+  bool auto_increment = 7;
+}
+
+// Expression is an expression of the definition of a table: a DEFAULT, the
+// expression of a generated column, or the condition of a CHECK constraint.
+message Expression {
+  // The text of the expression in SQL, as the statement that defined it
+  // wrote it. It names the columns of the table by their names.
+  string sql = 1;
+}
+
+// IndexDescriptor is a secondary index of a table.
+message IndexDescriptor {
+  // The ID of the index in its table. It is 1 or more.
+  uint32 index_id = 1;
+  string name = 2;
+  // The columns of the key of the index, in the order of the key. At most
+  // one of them is an Array: the index then has an entry for each element.
+  repeated IndexColumn columns = 3;
+  // The version of the encoding of the keys of the entries. A build that
+  // does not know the version refuses the descriptor.
+  uint32 key_version = 4;
+}
+
+// IndexColumn is a column of the key of an index.
+message IndexColumn {
+  uint32 column_id = 1;
+  // Whether the key holds the values of the column in descending order.
+  bool descending = 2;
+}
+
+// UniqueDescriptor is a unique constraint of a table.
+message UniqueDescriptor {
+  // The ID of the constraint in its table. It is 1 or more.
+  uint32 constraint_id = 1;
+  string name = 2;
+  // The IDs of the columns of the constraint, in the order of the key of
+  // its entries.
+  repeated uint32 column_ids = 3;
+  // The version of the encoding of the keys of the entries. A build that
+  // does not know the version refuses the descriptor.
+  uint32 key_version = 4;
+}
+
+// CheckDescriptor is a CHECK constraint of a table.
+message CheckDescriptor {
+  // The ID of the constraint in its table. It is 1 or more.
+  uint32 constraint_id = 1;
+  string name = 2;
+  // The condition that each row meets.
+  Expression condition = 3;
 }
 
 // ColumnType is the type of a column, or of a part of the type of a column.
