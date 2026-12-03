@@ -209,7 +209,7 @@ func TestAPrimaryKeyOfEachTypeKeepsTheOrderOfItsValues(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
@@ -281,7 +281,7 @@ func TestTheLimitsAndTheRulesOfTheTypes(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
@@ -347,7 +347,7 @@ func TestAParameterThatBreaksTheCheckOfItsTypeFails(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
@@ -436,7 +436,7 @@ func TestAParameterOutsideTheRangeOfProtobufJSONFails(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    []entryPoint{entryGRPC},
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
