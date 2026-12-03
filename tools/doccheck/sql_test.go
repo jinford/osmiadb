@@ -104,6 +104,8 @@ func TestParsedInFull(t *testing.T) {
 		statements.DeleteFromDeadLetters: true,
 		statements.TruncateTable:         true,
 		statements.PurgeTenant:           true,
+		statements.CreateSchema:          true,
+		statements.DropSchema:            true,
 		statements.CreateTable:           true,
 		statements.DropTable:             true,
 		statements.CreateIndex:           true,

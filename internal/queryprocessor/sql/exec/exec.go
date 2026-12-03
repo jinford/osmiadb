@@ -217,6 +217,10 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value,
 		return r.truncateTable(p, env)
 	case *plan.PurgeTenant:
 		return r.purgeTenant(p, env)
+	case *plan.CreateSchema:
+		return r.createSchema(p)
+	case *plan.DropSchema:
+		return Result{}, access.DropNamespace(tx, acct, p.ID, p.Name, p.Cascade)
 	case *plan.CreateTable:
 		return r.createTable(p)
 	case *plan.DropTable:
