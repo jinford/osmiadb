@@ -17,14 +17,15 @@ import (
 // of the build. The server refuses no write for the free space of its disk:
 // disk_write_stop_bytes is 0, and disk_space_low is FALSE. It sends no
 // backup: backup_pending_wal_bytes is 0, and backup_lag is NULL. A server in
-// memory keeps no data on a disk, and has 0 for disk_free_bytes.
+// memory has no data directory, and NULL for disk_free_bytes.
 func readServer(c *Context, yield func(row systemviews.ServerRow[types.Value]) error) error {
-	var free uint64
+	free := types.Null()
 	if c.Server.DiskFree != nil {
-		var err error
-		if free, err = c.Server.DiskFree(); err != nil {
+		n, err := c.Server.DiskFree()
+		if err != nil {
 			return err
 		}
+		free = types.Uint64Value(n)
 	}
 	limit := types.Null()
 	if l := c.Server.MemoryLimit; l > 0 && l < math.MaxInt64 {
@@ -38,7 +39,7 @@ func readServer(c *Context, yield func(row systemviews.ServerRow[types.Value]) e
 		MinDowngradeVersion:   types.StringValue(version.String()),
 		TzdataVersion:         types.StringValue(tzdata.Version()),
 		UnicodeVersion:        types.StringValue(version.UnicodeVersion()),
-		DiskFreeBytes:         types.Uint64Value(free),
+		DiskFreeBytes:         free,
 		DiskWriteStopBytes:    types.Uint64Value(0),
 		DiskSpaceLow:          types.BoolValue(false),
 		BackupPendingWalBytes: types.Uint64Value(0),
