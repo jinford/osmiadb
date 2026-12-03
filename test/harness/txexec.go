@@ -169,7 +169,7 @@ func binary(op syntax.BinaryOp, l, r Value) (Value, error) {
 			syntax.OpLe: c <= 0, syntax.OpGt: c > 0, syntax.OpGe: c >= 0,
 		}
 		return BoolValue(holds[op]), nil
-	case syntax.OpMul, syntax.OpDiv, syntax.OpMod, syntax.OpDistinct, syntax.OpNotDistinct, syntax.OpJSON, syntax.OpJSONText, syntax.OpIndex:
+	case syntax.OpMul, syntax.OpDiv, syntax.OpMod, syntax.OpDistinct, syntax.OpNotDistinct, syntax.OpJSON, syntax.OpJSONText, syntax.OpIndex, syntax.OpField:
 	}
 	return Value{}, fmt.Errorf("%w: the operator %d on %s", errNotRun, op, l.kind())
 }

@@ -87,8 +87,10 @@ type Param struct {
 	Index int
 }
 
-// ColumnRef refers to a column. Parts has one to three names: a column, a
-// table and a column, or a namespace, a table, and a column.
+// ColumnRef refers to a column, or to a field of a column: names joined by
+// '.', such as a, t.a, ns.t.a, or t.a.b. Parts has one or more names. The
+// parser does not decide which names name the table, which the column, and
+// which the fields: that depends on the names of the table and its columns.
 type ColumnRef struct {
 	Parts []*Ident
 }
@@ -133,8 +135,11 @@ const (
 	OpJSON
 	// OpJSONText is '->>'.
 	OpJSONText
-	// OpIndex is x[i], an element of an array.
+	// OpIndex is x[i], an element of an array, or x[k], the value of a key
+	// of a map.
 	OpIndex
+	// OpField is x.name, a field of a struct.
+	OpField
 )
 
 // Binary applies a comparison or IS [NOT] DISTINCT FROM. These operators do
@@ -164,10 +169,10 @@ type Chain struct {
 
 // Fold applies left-associative operators of one level from left to right:
 // it starts from First, and applies each step to the value so far. The
-// levels are '+' and '-'; '*', '/', and '%'; and '[]', '->', and '->>'. The
-// parser keeps a chain of one level as one node, so that a long chain does
-// not build a deep tree: a + b - c is one Fold with the steps + b and - c,
-// and x[1]->'k' is one Fold with the steps [1] and ->'k'.
+// levels are '+' and '-'; '*', '/', and '%'; and '[]', '.name', '->', and
+// '->>'. The parser keeps a chain of one level as one node, so that a long
+// chain does not build a deep tree: a + b - c is one Fold with the steps + b
+// and - c, and x[1].a->'k' is one Fold with the steps [1], .a, and ->'k'.
 type Fold struct {
 	First Expr
 	Steps []Step
@@ -175,11 +180,13 @@ type Fold struct {
 
 // Step is one operator of a Fold and its right operand. At is the offset of
 // the operator. For OpIndex, At is the offset of '[', and Y is the
-// subscript.
+// subscript. For OpField, At is the offset of '.', Name is the name of the
+// field, and Y is nil.
 type Step struct {
-	At int
-	Op BinaryOp
-	Y  Expr
+	At   int
+	Op   BinaryOp
+	Y    Expr
+	Name *Ident
 }
 
 // IsNull is X IS [NOT] NULL. At is the offset of IS.
