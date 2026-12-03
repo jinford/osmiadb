@@ -132,7 +132,7 @@ func TestARefIsAType(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
@@ -392,7 +392,7 @@ func TestExplainShowsTheKeysAndTheChecksOfLinks(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
