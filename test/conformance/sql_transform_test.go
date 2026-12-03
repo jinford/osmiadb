@@ -53,6 +53,9 @@ func (tl *transformTally) skipped() int { return tl.wider + tl.narrower + tl.ord
 //   - where: the rows of WHERE p, of WHERE NOT p, and of WHERE p IS NULL,
 //     with UNION ALL or put together, are the rows of the query without p.
 //   - on: the same, with p in the ON of an INNER JOIN or a CROSS JOIN.
+//   - in: x IN (S) in the outermost AND of WHERE passes the rows that
+//     EXISTS (S') passes, where S' is S with the condition that its column
+//     equals x. S reads the rows of the query at times.
 //   - with: the query in WITH, each table in WITH, and each subquery that
 //     reads no outer row in WITH, give the rows of the query.
 //   - union: the rows of UNION are the rows of each SELECT, once each, and
@@ -64,13 +67,15 @@ func (tl *transformTally) skipped() int { return tl.wider + tl.narrower + tl.ord
 // The rows compare as multisets, by the equality of DISTINCT: a JSON
 // number is equal to the same number with other digits. A query that fails
 // fails with an error of an evaluation, and each form fails with the same
-// reason. The test skips a form, and counts it, in two cases. A form can
+// reason. The test skips a form, and counts it, in these cases. A form can
 // fail with another error of an evaluation than the query, because the
 // order of the rows decides which error comes first. A form that evaluates
 // an expression on rows where the query does not need it can fail where
-// the query does not: the error of an expression that the result does not
-// need need not occur. The test fails when it skips more than one form of
-// ten of a transformation.
+// the query does not, and a query that evaluates an expression on rows
+// where the form does not need it can fail where the form does not: the
+// error of an expression that the result does not need need not occur.
+// The test fails when it skips more than one form of ten of a
+// transformation.
 func TestTransformedFormsOfGeneratedQueriesGiveTheSameRows(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
