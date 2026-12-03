@@ -76,6 +76,11 @@ func TestStatements(t *testing.T) {
 		{"DROP TABLE t", "(drop-table t)"},
 		{"drop table if exists s.t cascade;", "(drop-table if-exists s.t cascade)"},
 		{"DROP TABLE if", "(drop-table if)"},
+		{"CREATE SCHEMA billing", "(create-schema billing)"},
+		{"create schema if not exists billing;", "(create-schema if-not-exists billing)"},
+		{"DROP SCHEMA billing", "(drop-schema billing)"},
+		{"drop schema if exists billing cascade", "(drop-schema if-exists billing cascade)"},
+		{"DROP SCHEMA if", "(drop-schema if)"},
 
 		// EXPLAIN.
 		{"EXPLAIN SELECT * FROM t WHERE a = ?", "(explain (query (select [*] (from t) (where (= a ?0)))))"},
@@ -193,6 +198,11 @@ func TestStatementErrors(t *testing.T) {
 		{"CREATE INDEX IF EXISTS i ON t (a)", 16, "expected ON, found a name"},
 		{"DROP TABLE", 10, "expected the name of a table, found the end of the statement"},
 		{"DROP TABLE t RESTRICT", 13, "expected the end of the statement, found a name"},
+		{"CREATE SCHEMA", 13, "expected the name of a namespace, found the end of the statement"},
+		{"CREATE SCHEMA a.b", 15, "expected the end of the statement, found '.'"},
+		{"CREATE SCHEMA IF EXISTS a", 17, "expected the end of the statement, found a name"},
+		{"DROP SCHEMA", 11, "expected the name of a namespace, found the end of the statement"},
+		{"DROP SCHEMA a RESTRICT", 14, "expected the end of the statement, found a name"},
 		{"TRUNCATE TABLE", 14, "expected the name of a table, found the end of the statement"},
 		{"TRUNCATE TABLE t FOR", 20, "expected TENANT, found the end of the statement"},
 		{"TRUNCATE TABLE t FOR TENANT", 27, "expected an expression, found the end of the statement"},

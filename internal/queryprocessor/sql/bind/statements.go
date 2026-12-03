@@ -43,8 +43,8 @@ func (kindBinders) DeleteFromDeadLetters(statements.Kind) bindFunc { return unbu
 func (kindBinders) SeekConsumer(statements.Kind) bindFunc          { return unbuilt }
 func (kindBinders) TruncateStream(statements.Kind) bindFunc        { return unbuilt }
 func (kindBinders) PurgeTenant(statements.Kind) bindFunc           { return typed((*binder).bindPurgeTenant) }
-func (kindBinders) CreateSchema(statements.Kind) bindFunc          { return unbuilt }
-func (kindBinders) DropSchema(statements.Kind) bindFunc            { return unbuilt }
+func (kindBinders) CreateSchema(statements.Kind) bindFunc          { return typed((*binder).bindCreateSchema) }
+func (kindBinders) DropSchema(statements.Kind) bindFunc            { return typed((*binder).bindDropSchema) }
 func (kindBinders) CreateTable(statements.Kind) bindFunc           { return typed((*binder).bindCreateTable) }
 func (kindBinders) AlterTable(statements.Kind) bindFunc            { return unbuilt }
 func (kindBinders) DropTable(statements.Kind) bindFunc             { return typed((*binder).bindDropTable) }
