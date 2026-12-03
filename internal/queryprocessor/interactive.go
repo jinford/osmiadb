@@ -1,0 +1,235 @@
+package queryprocessor
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/osmiadb/osmia/internal/commitrequest"
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+)
+
+// Begin is what an interactive transaction begins with.
+type Begin struct {
+	// Tenant is the tenant ID of the transaction, or the zero ID for none.
+	Tenant tenant.ID
+}
+
+// End is how the client ends an interactive transaction. The zero End is
+// Rollback.
+type End bool
+
+const (
+	// Rollback ends the transaction with no effect.
+	Rollback End = false
+	// Commit commits the transaction.
+	Commit End = true
+)
+
+// Transaction runs one interactive transaction, which begins with b. It
+// counts the transaction in progress, and takes its snapshot of the last
+// committed state. Then it calls run with the transaction. run runs the
+// statements of the client with Execute, in the order of the client, and
+// returns how the client ends the transaction. Transaction then commits the
+// transaction, or ends it with no effect. A commit returns after the State
+// Machine applied its entry, so a later transaction reads its writes.
+//
+// The transaction aborts, and commits nothing, when a statement fails, when
+// run fails, when ctx ends, and when it holds its snapshot past
+// snapshotHoldMax. Its commit does not run it again: a conflict fails it
+// with TX_CONFLICT. When a precondition of the transaction does not hold
+// after the entries that it conflicted with, the commit fails with the error
+// of the precondition instead, as the run of a batch after a conflict does.
+//
+// While run waits for the client between two statements, the end of ctx
+// aborts the transaction at once, and the commit of another transaction
+// aborts it when it holds its snapshot past the limit. Execute and the
+// commit then fail with the error of the abort.
+func (p *Processor) Transaction(ctx context.Context, b Begin, run func(*Interactive) (End, error)) error {
+	if err := p.begin(kindInteractive); err != nil {
+		return err
+	}
+	s, err := p.snapshot(ctx, p.journal.CommittedLSN(), false)
+	if err != nil {
+		p.end(kindInteractive)
+		return err
+	}
+	it := &Interactive{p: p, tx: p.newTx(s, newRequest(ctx, b.Tenant))}
+	p.snapshots.watch(s.entry, holderTransaction, it.expire)
+	stop := context.AfterFunc(ctx, func() { it.abort(ctx.Err()) })
+	defer stop()
+	end, err := run(it)
+	switch {
+	case err != nil:
+		return it.fail(err)
+	case end == Rollback:
+		return it.rollback()
+	}
+	return it.commit(ctx)
+}
+
+// Interactive is an interactive transaction while Transaction runs it. It
+// holds one transaction over one snapshot, from the begin until its end.
+// Whatever ends it ends it once: it then closes the transaction, which
+// releases the snapshot, and ends the count in progress. Its methods are
+// safe for concurrent use.
+type Interactive struct {
+	p *Processor
+
+	// mu guards the fields below. A statement and the commit hold it while
+	// they run, so the transaction does not end under them.
+	mu sync.Mutex
+	// tx is the transaction. It is nil after the end.
+	tx *txn.Tx
+	// err is the reason of the end, which each later call returns: the
+	// error with which the transaction aborted, or errEnded.
+	err error
+	// steps is the number of the statements that ran.
+	steps int
+}
+
+// errEnded is the reason of the end of a transaction that committed or
+// rolled back.
+var errEnded = errors.New("the interactive transaction ended")
+
+// Execute runs the statement of the step s in the transaction, and returns
+// its result. The statement reads the writes of the statements before it,
+// and runs as a statement of a batch does. When it fails, the transaction
+// aborts, and Execute returns the error, with no index of the statement.
+// After the transaction ended, Execute runs nothing, and returns the reason
+// of the end.
+func (it *Interactive) Execute(s Step) (exec.Result, error) {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	if it.tx == nil {
+		return exec.Result{}, it.err
+	}
+	i := it.steps
+	it.steps++
+	var res exec.Result
+	parsed, err := parse(s.SQL, len(s.Params), exec.EntryTransaction, it.tx.Tenant())
+	if err == nil {
+		res, err = execute(it.tx, i, parsed, s)
+	}
+	if err != nil {
+		it.end(err)
+		return exec.Result{}, it.err
+	}
+	return res, nil
+}
+
+// commit commits the transaction, and ends it. It counts the commit, or the
+// conflict.
+func (it *Interactive) commit(ctx context.Context) error {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	if it.tx == nil {
+		return it.err
+	}
+	tx := it.tx
+	err := it.p.commit(ctx, tx, it.p.adj.Commit)
+	if c, ok := errors.AsType[conflictError](err); ok {
+		err = it.p.conflicted(ctx, tx.Preconditions(), c)
+	}
+	if err != nil {
+		it.end(err)
+		return it.err
+	}
+	it.p.metrics.TxCommitted(kindInteractive)
+	it.end(errEnded)
+	return nil
+}
+
+// rollback ends the transaction with no effect. It returns the error of the
+// close of the transaction, or the reason of the end when the transaction
+// ended before.
+func (it *Interactive) rollback() error {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	if it.tx == nil {
+		return it.err
+	}
+	err := it.tx.Close()
+	it.end(errEnded)
+	return err
+}
+
+// fail ends the transaction with err, the failure of the function of the
+// server, and returns err, with the error of the close of the transaction.
+func (it *Interactive) fail(err error) error {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	if it.tx == nil {
+		return err
+	}
+	it.end(err)
+	return it.err
+}
+
+// abort ends the transaction with err, when it has not ended. The end of
+// the context of the request calls it, and waits for the statement or the
+// commit that runs, which the end of the context stops.
+func (it *Interactive) abort(err error) {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	it.end(err)
+}
+
+// expire ends the transaction with err, the SNAPSHOT_EXPIRED error of its
+// snapshot, when it waits for the client. The commit of another transaction
+// calls it. When a statement or the commit runs, expire does nothing: they
+// check the limit of the snapshot themselves.
+func (it *Interactive) expire(err error) {
+	if !it.mu.TryLock() {
+		return
+	}
+	defer it.mu.Unlock()
+	it.end(err)
+}
+
+// end ends the transaction with the reason err, when it has not ended: it
+// closes the transaction, which releases its snapshot, and ends its count in
+// progress. The reason holds the error of the close too. The caller holds
+// mu.
+func (it *Interactive) end(err error) {
+	if it.tx == nil {
+		return
+	}
+	if cerr := it.tx.Close(); cerr != nil {
+		err = errors.Join(err, cerr)
+	}
+	it.tx, it.err = nil, err
+	it.p.end(kindInteractive)
+}
+
+// conflicted returns the error of the commit of an interactive transaction
+// that conflicted, as c tells: TX_CONFLICT. When one of the preconditions of
+// the transaction does not hold on the state after the entries that it
+// conflicted with, it returns the error of that precondition instead.
+func (p *Processor) conflicted(ctx context.Context, preconditions []txn.Required, c conflictError) error {
+	s, err := p.snapshot(ctx, c.last, false)
+	if err != nil {
+		return err
+	}
+	err = p.recheck(s, kindInteractive, preconditions, c.reason == commitrequest.HistoryLimit)
+	if err == nil {
+		err = interactiveConflict(c)
+	}
+	if cerr := s.Close(); cerr != nil {
+		err = errors.Join(err, cerr)
+	}
+	return err
+}
+
+// interactiveConflict returns the TX_CONFLICT error of an interactive
+// transaction whose commit conflicted, as c tells.
+func interactiveConflict(c conflictError) error {
+	if c.reason == commitrequest.HistoryLimit {
+		return dberr.New(reasons.TxConflict, "the transaction committed nothing, because the history of the committed writes dropped an entry after its snapshot at its budget, so its conflicts cannot be checked; run the transaction again from its begin")
+	}
+	return dberr.New(reasons.TxConflict, "the transaction committed nothing, because a transaction that committed after its snapshot wrote into a range that it read; run the transaction again from its begin")
+}

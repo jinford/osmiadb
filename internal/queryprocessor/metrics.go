@@ -24,8 +24,9 @@ type Metrics interface {
 
 // The kinds of the transactions and the queries in the metrics.
 const (
-	kindBatch = "BATCH_TX"
-	kindQuery = "QUERY"
+	kindBatch       = "BATCH_TX"
+	kindInteractive = "INTERACTIVE_TX"
+	kindQuery       = "QUERY"
 )
 
 // noMetrics records nothing.

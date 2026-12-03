@@ -51,15 +51,11 @@ func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxR
 	}
 	steps := make([]queryprocessor.Step, len(req.GetStatements()))
 	for i, st := range req.GetStatements() {
-		ps, err := params(st.GetParams(), fmt.Sprintf("the statement %d", i+1))
+		step, err := toStep(st, fmt.Sprintf("the statement %d", i+1))
 		if err != nil {
 			return nil, queryprocessor.AtStep(i, err)
 		}
-		a, err := assertion(st.GetAssert(), i)
-		if err != nil {
-			return nil, queryprocessor.AtStep(i, err)
-		}
-		steps[i] = queryprocessor.Step{SQL: st.GetSql(), Params: ps, Assert: a}
+		steps[i] = step
 	}
 	l, err := s.running()
 	if err != nil {
@@ -79,10 +75,25 @@ func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxR
 	return res, nil
 }
 
-// assertion returns a, the assert of the statement at index step, as the
-// leader checks it. A nil a has no condition. An a with no condition fails
-// with INVALID_REQUEST, as an assert has one condition.
-func assertion(a *osmiav1.Assertion, step int) (queryprocessor.Assertion, error) {
+// toStep returns st as the leader runs it. where names the statement in the
+// messages, such as "the statement 2".
+func toStep(st *osmiav1.SqlStep, where string) (queryprocessor.Step, error) {
+	ps, err := params(st.GetParams(), where)
+	if err != nil {
+		return queryprocessor.Step{}, err
+	}
+	a, err := assertion(st.GetAssert(), where)
+	if err != nil {
+		return queryprocessor.Step{}, err
+	}
+	return queryprocessor.Step{SQL: st.GetSql(), Params: ps, Assert: a}, nil
+}
+
+// assertion returns a, the assert of a statement, as the leader checks it.
+// where names the statement in the messages. A nil a has no condition. An a
+// with no condition fails with INVALID_REQUEST, as an assert has one
+// condition.
+func assertion(a *osmiav1.Assertion, where string) (queryprocessor.Assertion, error) {
 	switch c := a.GetCondition().(type) {
 	case *osmiav1.Assertion_CountEq:
 		return queryprocessor.Assertion{Condition: queryprocessor.CountEq, N: c.CountEq}, nil
@@ -95,16 +106,18 @@ func assertion(a *osmiav1.Assertion, step int) (queryprocessor.Assertion, error)
 			return queryprocessor.Assertion{}, nil
 		}
 	}
-	return queryprocessor.Assertion{}, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the assert of the statement %d has no condition; set one of count_eq, count_min, and count_max", step+1))
+	//msgcheck:allow where names the statement by its position
+	return queryprocessor.Assertion{}, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the assert of %s has no condition; set one of count_eq, count_min, and count_max", where))
 }
 
-// responseMaxBytes is the limit of the size of the response of ExecuteTx,
-// counted in the bytes of its Protobuf encoding on every entry point.
+// responseMaxBytes is the limit of the size of a response message that is
+// not of Query: the response of ExecuteTx, and each response of Transaction.
+// It is counted in the bytes of the Protobuf encoding on every entry point.
 const responseMaxBytes = 64 << 20
 
-// fitResponse returns SIZE_LIMIT_EXCEEDED when the Protobuf encoding of res
-// is larger than responseMaxBytes.
-func fitResponse(res *osmiav1.ExecuteTxResponse) error {
+// fitResponse returns SIZE_LIMIT_EXCEEDED when the Protobuf encoding of the
+// response message res is larger than responseMaxBytes.
+func fitResponse(res proto.Message) error {
 	if n := proto.Size(res); n > responseMaxBytes {
 		return dberr.New(reasons.SizeLimitExceeded, fmt.Sprintf("the response message has %d bytes in Protobuf, more than the limit of %d bytes; read many rows with Query", n, responseMaxBytes),
 			dberr.Field(reasons.MetadataLimit, "response"))
@@ -128,8 +141,14 @@ func refuseUnbuiltTxFields(req *osmiav1.ExecuteTxRequest) error {
 	default:
 		return nil
 	}
-	//msgcheck:allow the message holds the names of fields of the schema of osmia.v1
-	return dberr.New(reasons.Unimplemented, "this server does not build the field "+field+" of ExecuteTxRequest")
+	return unbuilt(field, "ExecuteTxRequest")
+}
+
+// unbuilt returns the UNIMPLEMENTED error of the field field of the message
+// message of osmia.v1, whose feature the server does not build.
+func unbuilt(field, message string) error {
+	//msgcheck:allow the message holds the names of fields and of a message of the schema of osmia.v1
+	return dberr.New(reasons.Unimplemented, "this server does not build the field "+field+" of "+message)
 }
 
 // requestTenant returns the tenant ID in the field tenant of a request of

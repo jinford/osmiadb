@@ -1,5 +1,6 @@
 // Package queryprocessor runs the requests of the clients on the leader: the
-// batch transactions of ExecuteTx, and the reads of Query.
+// batch transactions of ExecuteTx, the interactive transactions of
+// Transaction, and the reads of Query.
 //
 // A request reads a snapshot: the state at one LSN, which the State Machine
 // gives. A query reads its snapshot, and ends. A batch runs its statements in
@@ -11,6 +12,22 @@
 // the append of its entry, so it commits. A long batch that keeps
 // conflicting fails with TX_CONFLICT.
 //
+// An interactive transaction lives across the messages of its client. The
+// server calls Transaction with the begin, and a function that reads the
+// messages. Transaction counts the transaction in progress, takes its
+// snapshot, and calls the function with an Interactive. The function runs
+// each statement as it arrives with Execute, which runs it as a statement
+// of a batch, and returns Commit or Rollback. Transaction then commits or
+// rolls back. So the API has no begin of a transaction in progress, and no
+// statement after the commit: the server refuses such messages. A failed
+// statement aborts the transaction, and a conflict at the commit fails it
+// with TX_CONFLICT: the server does not run the statements of the client
+// again. While the function waits for the next message, the end of the
+// context of the request aborts the transaction at once, and the commit of
+// another transaction aborts it when it held its snapshot past
+// snapshotHoldMax. Whatever ends the transaction, it ends once, and then
+// releases its snapshot and its count in progress.
+//
 // A commit returns after the State Machine applied its entry. So a
 // transaction or a query that starts after the commit returned reads the
 // writes.
@@ -20,10 +37,10 @@
 // that version, which the package catalog keeps, so a statement on an object
 // whose definition did not change decodes no definition.
 //
-// Each batch and each query has the account of its request, of the class
-// account.User and with no tenant. Each run of a batch, and the read of a
-// query, has the account of a transaction in it, which ends the run when it
-// holds its snapshot past snapshotHoldMax.
+// Each batch, interactive transaction, and query has the account of its
+// request, of the class account.User. Each run of a batch, an interactive
+// transaction, and the read of a query, has the account of a transaction in
+// it, which ends the run when it holds its snapshot past snapshotHoldMax.
 //
 // The packages under this one hold the parts of the Query Processor, each
 // above the next: sql runs the statements, txn holds a transaction over its
