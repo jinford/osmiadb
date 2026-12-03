@@ -258,11 +258,13 @@ CREATE CONSUMER report_worker  ON nightly;
 ## Stream を読む
 
 ```sql
-SELECT e.seq, e.type, CAST(e.payload AS JSON) AS body, i.status
+SELECT e.seq, e.type, CAST(e.payload AS JSON) AS body,
+       (SELECT i.status FROM billing.invoices AS i
+        WHERE i.id = CAST(json_value(CAST(e.payload AS JSON), '$.invoice_id') AS INT64)) AS status
 FROM billing.domain_events AS e
-JOIN billing.invoices AS i
-  ON i.id = CAST(json_value(CAST(e.payload AS JSON), '$.invoice_id') AS INT64)
 WHERE e.emitted_at > NOW() - INTERVAL '1 hour'
+  AND EXISTS (SELECT 1 FROM billing.invoices AS i
+              WHERE i.id = CAST(json_value(CAST(e.payload AS JSON), '$.invoice_id') AS INT64))
 ORDER BY e.seq;
 ```
 

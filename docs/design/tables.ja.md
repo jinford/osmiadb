@@ -263,6 +263,47 @@ TTL occurred_at + INTERVAL '180 days';
 * **`TRUNCATE TABLE [FOR TENANT ...]` および `PURGE TENANT`：** 通常テーブルと同じく使える。コミット時点で読み取りから即座に見えなくなり、物理ファイルは上限時間内にディスクから消去する（[消したデータが残る時間](operations.ja.md#消したデータが残る時間)）。
 * **競合判定（OCC）：** `INSERT` だけは読んだ範囲を持たず、他の並行 `INSERT` と競合しない。トランザクション内の `SELECT` は読んだ `(tenant_id, time_index の範囲)` を記録し、同じ範囲への並行 `INSERT` と競合する（[競合の条件](transactions.ja.md#競合の条件)）。
 
+### 指す行の列で集計する
+
+```sql
+CREATE TABLE products (
+  tenant_id STRING,
+  id        UUID DEFAULT uuidv7(),
+  name      STRING,
+  category  STRING,
+  PRIMARY KEY (id)
+) TENANT BY tenant_id;
+
+CREATE APPEND ONLY TABLE sale_facts (
+  tenant_id   STRING,
+  occurred_at TIMESTAMP DEFAULT NOW(),
+  product_id  UUID,
+  amount      DECIMAL(12, 2),
+  TIME INDEX (occurred_at)
+) TENANT BY tenant_id;
+
+WITH by_product AS (
+  SELECT f.product_id, sum(f.amount) AS amount
+  FROM sale_facts AS f
+  WHERE f.occurred_at >= ?
+  GROUP BY f.product_id
+), by_category AS (
+  SELECT (SELECT p.category FROM products AS p WHERE p.id = b.product_id) AS category,
+         b.amount
+  FROM by_product AS b
+)
+SELECT c.category, sum(c.amount) AS revenue
+FROM by_category AS c
+WHERE c.category IS NOT NULL
+GROUP BY c.category
+ORDER BY revenue DESC;
+```
+
+* 例は、売上の事実を、指す商品の分類ごとに合計する。事実は、商品の ID を普通の列に持つ（[宣言と制約の規則](#宣言と制約の規則)）。商品の列は、サブクエリで読む。
+* 先に商品ごとに集計するので、`products` は、商品ごとに 1 回読む。事実の行ごとには読まない。
+* `WHERE c.category IS NOT NULL` は、もう存在しない商品の事実を除く。除かなければ、それらの合計は、分類が `NULL` の 1 行になる。
+* 読む値は、文を実行した時点の分類である。事実が起きた時点の分類が要る場合は、上の `order_facts` の `category` のように、事実の行に入れる。
+
 ## テーブルのデータを消す
 
 `TRUNCATE TABLE` と `PURGE TENANT` は、[`TRUNCATE` と `PURGE`](tenants.ja.md#truncate-と-purge)にある。テーブル自体の削除は、[削除](schema-changes.ja.md#削除)にある。
