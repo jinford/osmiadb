@@ -21,7 +21,11 @@
 | `osmia dlq delete <consumer>` | Delete the events of a DLQ in parts, after a check of the target |
 | `osmia cluster add <node-id> <raft-address>` | Add a node to a high availability cluster |
 | `osmia cluster remove <node-id>` | Remove a node from a high availability cluster |
-| `osmia cluster transfer-leader <node-id>` | Transfer the leadership to the given node |
+| `osmia cluster transfer-leader <shard-id> <node-id>` | Transfer the leadership of the given shard to the given node |
+| `osmia cluster pin-tenant <tenant-id>` | Isolate a tenant on a dedicated shard |
+| `osmia cluster unpin-tenant <tenant-id>` | Return a pinned tenant to the shared virtual bucket shards |
+| `osmia cluster add-learner <shard-id> <node-id>` | Add a read-only learner replica of the given shard on the given node |
+| `osmia cluster remove-learner <shard-id> <node-id>` | Remove a read-only learner replica of the given shard from the given node |
 | `osmia finalize` | Switch from the compatibility mode to the new disk format |
 <!-- defgen end: defs/cli.txtpb#remote_commands -->
 
@@ -33,7 +37,7 @@
   * `osmia jobs`、`osmia jobs wait`：[ジョブ](jobs.ja.md)
   * `osmia dlq redrive`：[再投入](consumers.ja.md#再投入)
   * `osmia dlq delete`：[削除](consumers.ja.md#削除)
-  * `osmia cluster add`、`osmia cluster remove`、`osmia cluster transfer-leader`：[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)
+  * `osmia cluster add`、`osmia cluster remove`、`osmia cluster transfer-leader`、`osmia cluster pin-tenant`、`osmia cluster unpin-tenant`、`osmia cluster add-learner`、`osmia cluster remove-learner`：[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)
   * `osmia finalize`：[アップグレード](operations.ja.md#アップグレード)
 
 ### ローカル操作コマンド
@@ -47,14 +51,12 @@
 | `osmia upgrade-check` | Stopped (or a copy of the data) | Check, without a change to the data, whether the data can move to a new binary |
 | `osmia restore` | Restores into a new directory | Restore from a backup to any point in time |
 | `osmia create-admin-token` | Must be stopped | Issue a new `admin` token when the token is lost |
-| `osmia cluster force-single` | Must be stopped | Make a surviving node a single node when the majority is lost |
 <!-- defgen end: defs/cli.txtpb#local_commands -->
 
 * 各コマンドの仕様は、次の節にある。
   * `osmia status`、`osmia upgrade-check`：[アップグレード](operations.ja.md#アップグレード)
   * `osmia restore`：[バックアップと復元](operations.ja.md#バックアップと復元)
   * `osmia create-admin-token`：[最初の管理者](security.ja.md#最初の管理者)
-  * `osmia cluster force-single`：[過半数喪失時の復旧](high-availability.ja.md#過半数喪失時の復旧)
 
 * 論理ダンプ・インポート専用のコマンド（SQL ダンプ等）は持たない。バックアップと復元は物理的なチェックポイントと WAL を使う `osmia restore` に一本化し、アドホックなデータ抽出には `osmia sql --format json` を使う。`osmia schema inspect` が出力するのは、定義だけである。行とイベントは、出力しない。
 
@@ -168,7 +170,7 @@ osmia version --format json
 
 ## 安全規則と終了コード
 
-* 影響が大きい対人操作（`osmia dlq redrive`、`osmia dlq delete`、`osmia finalize`、`osmia cluster force-single`）は、対象や影響内容を表示して確認プロンプトを求める。
+* 影響が大きい対人操作（`osmia dlq redrive`、`osmia dlq delete`、`osmia finalize`、`osmia cluster remove`）は、対象や影響内容を表示して確認プロンプトを求める。
 * `--dry-run` に対応するコマンド（`osmia dlq redrive`、`osmia dlq delete`）は、対象件数と内訳を表示するだけで実行せずに終了する。`osmia migrate up` の `--dry-run` は、実行して取り消す（[`osmia migrate up`](migrations.ja.md#osmia-migrate-up)）。
 * 非対話環境（スクリプトや CI）では確認プロンプトを自動で承認せずエラー終了する。確認を省略する場合は `--yes` を明示する。
 * 終了コードは次のとおりとする。

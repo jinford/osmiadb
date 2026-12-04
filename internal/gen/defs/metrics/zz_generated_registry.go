@@ -84,7 +84,7 @@ func (c labeledFuncCollector) Collect(ch chan<- prometheus.Metric) {
 
 // Items returns the items of the list, in the order of the list.
 func Items() []Item {
-	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaShards, OsmiaShardEpoch, OsmiaShardSplitInProgress, OsmiaCatalogVersion, OsmiaCatalogSyncLagVersions, OsmiaCommitlogFsyncDurationSeconds, OsmiaCommitlogGroupSize, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaTxHistoryBytes, OsmiaTxHistoryLimitConflictsTotal, OsmiaQueriesActive, OsmiaSnapshotOldestAgeSeconds, OsmiaCatalogVersions, OsmiaCatalogBytes, OsmiaIdempotencyRecords, OsmiaIdempotencyRecordBytes, OsmiaJobsActive, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, OsmiaMemoryLimitBytes, OsmiaCheckpointPendingWalBytes, OsmiaAuthFailuresTotal, OsmiaTlsCertificateExpiryTimestampSeconds, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds, OsmiaStorageWriteBufferBytes, OsmiaStorageWriteStallSecondsTotal, OsmiaStorageWriteBufferRangeDeletions, OsmiaStorageLevel0Runs, OsmiaStorageMergePendingBytes, OsmiaStorageExtraSlices, OsmiaStorageManifestBytes, OsmiaStorageStepBytesTotal, OsmiaStoragePinnedBytes, OsmiaStorageCacheBytes, OsmiaStorageOpenFiles, OsmiaStorageDeletedDataOldestAgeSeconds, OsmiaStorageDeletedDataFiles, OsmiaStorageValueGarbageBytes, OsmiaStorageFiles, OsmiaColumnarWriteBufferBytes, OsmiaColumnarWriteStallSecondsTotal, OsmiaColumnarParts, OsmiaColumnarMaxPartsPerPartition, OsmiaColumnarSizeBytes, OsmiaColumnarStepBytesTotal, OsmiaColumnarDeletedDataParts, OsmiaColumnarDeletedDataOldestAgeSeconds, OsmiaColumnarExpiredPartsTotal}
+	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterNodeHealthy, OsmiaShards, OsmiaShardEpoch, OsmiaShardSplitInProgress, OsmiaCatalogVersion, OsmiaCatalogSyncLagVersions, OsmiaCommitlogFsyncDurationSeconds, OsmiaCommitlogGroupSize, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaTxHistoryBytes, OsmiaTxHistoryLimitConflictsTotal, OsmiaQueriesActive, OsmiaSnapshotOldestAgeSeconds, OsmiaCatalogVersions, OsmiaCatalogBytes, OsmiaIdempotencyRecords, OsmiaIdempotencyRecordBytes, OsmiaJobsActive, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, OsmiaMemoryLimitBytes, OsmiaCheckpointPendingWalBytes, OsmiaAuthFailuresTotal, OsmiaTlsCertificateExpiryTimestampSeconds, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds, OsmiaStorageWriteBufferBytes, OsmiaStorageWriteStallSecondsTotal, OsmiaStorageWriteBufferRangeDeletions, OsmiaStorageLevel0Runs, OsmiaStorageMergePendingBytes, OsmiaStorageExtraSlices, OsmiaStorageManifestBytes, OsmiaStorageStepBytesTotal, OsmiaStoragePinnedBytes, OsmiaStorageCacheBytes, OsmiaStorageOpenFiles, OsmiaStorageDeletedDataOldestAgeSeconds, OsmiaStorageDeletedDataFiles, OsmiaStorageValueGarbageBytes, OsmiaStorageFiles, OsmiaColumnarWriteBufferBytes, OsmiaColumnarWriteStallSecondsTotal, OsmiaColumnarParts, OsmiaColumnarMaxPartsPerPartition, OsmiaColumnarSizeBytes, OsmiaColumnarStepBytesTotal, OsmiaColumnarDeletedDataParts, OsmiaColumnarDeletedDataOldestAgeSeconds, OsmiaColumnarExpiredPartsTotal}
 }
 
 // OsmiaBuildInfoMetric is the gauge osmia_build_info in a Registry.
@@ -277,32 +277,6 @@ func (r *Registry) RegisterOsmiaBackupLagSecondsFunc(f func() (float64, error)) 
 	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_backup_lag_seconds", "The delay since the last send completed", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
-// OsmiaClusterLeaderMetric is the gauge osmia_cluster_leader in a Registry.
-type OsmiaClusterLeaderMetric struct {
-	v *prometheus.GaugeVec
-}
-
-// RegisterOsmiaClusterLeader registers the gauge osmia_cluster_leader in r.
-// It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaClusterLeader() (*OsmiaClusterLeaderMetric, error) {
-	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_cluster_leader", Help: "1 if this node is the leader, otherwise 0"}, nil)
-	if err := r.reg.Register(v); err != nil {
-		return nil, err
-	}
-	return &OsmiaClusterLeaderMetric{v: v}, nil
-}
-
-// Set sets the series with the labels to n.
-func (m *OsmiaClusterLeaderMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
-
-// RegisterOsmiaClusterLeaderFunc registers the gauge osmia_cluster_leader in r.
-// Each time r collects the metric, f returns the value.
-// When f fails, r cannot collect the metric.
-// It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaClusterLeaderFunc(f func() (float64, error)) error {
-	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_cluster_leader", "1 if this node is the leader, otherwise 0", nil, nil), typ: prometheus.GaugeValue, f: f})
-}
-
 // OsmiaClusterNodeHealthyMetric is the gauge osmia_cluster_node_healthy in a Registry.
 type OsmiaClusterNodeHealthyMetric struct {
 	v *prometheus.GaugeVec
@@ -330,37 +304,6 @@ func (m *OsmiaClusterNodeHealthyMetric) Set(nodeID string, n float64) {
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaClusterNodeHealthyFunc(f func(add func(nodeID string, n float64)) error) error {
 	return r.reg.Register(labeledFuncCollector{desc: prometheus.NewDesc("osmia_cluster_node_healthy", "1 if the node gave a recent response, otherwise 0", []string{"node_id"}, nil), typ: prometheus.GaugeValue, f: func(add func(float64, ...string)) error {
-		return f(func(nodeID string, n float64) { add(n, nodeID) })
-	}})
-}
-
-// OsmiaClusterLogLagEntriesMetric is the gauge osmia_cluster_log_lag_entries in a Registry.
-type OsmiaClusterLogLagEntriesMetric struct {
-	v *prometheus.GaugeVec
-}
-
-// RegisterOsmiaClusterLogLagEntries registers the gauge osmia_cluster_log_lag_entries in r.
-// It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaClusterLogLagEntries() (*OsmiaClusterLogLagEntriesMetric, error) {
-	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_cluster_log_lag_entries", Help: "The lag behind the log of the leader"}, []string{"node_id"})
-	if err := r.reg.Register(v); err != nil {
-		return nil, err
-	}
-	return &OsmiaClusterLogLagEntriesMetric{v: v}, nil
-}
-
-// Set sets the series with the labels to n.
-func (m *OsmiaClusterLogLagEntriesMetric) Set(nodeID string, n float64) {
-	m.v.WithLabelValues(nodeID).Set(n)
-}
-
-// RegisterOsmiaClusterLogLagEntriesFunc registers the gauge osmia_cluster_log_lag_entries in r.
-// Each time r collects the metric, f calls add once for each series, with the
-// labels and the value.
-// When f fails, r cannot collect the metric.
-// It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaClusterLogLagEntriesFunc(f func(add func(nodeID string, n float64)) error) error {
-	return r.reg.Register(labeledFuncCollector{desc: prometheus.NewDesc("osmia_cluster_log_lag_entries", "The lag behind the log of the leader", []string{"node_id"}, nil), typ: prometheus.GaugeValue, f: func(add func(float64, ...string)) error {
 		return f(func(nodeID string, n float64) { add(n, nodeID) })
 	}})
 }

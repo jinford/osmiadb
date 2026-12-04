@@ -21,7 +21,7 @@
 
 * 永続性は Journal（シャードの Raft ログ＋ノード共有 CommitLog）が担う。Columnar Store は独自の WAL を持たない。
 * 書き込むのは、そのシャードの State Machine の 1 つの goroutine だけである。読み取りは、複数の goroutine（およびフォロワー／Read-only Learner の `Query`）が同時に行う。
-* シャードの永続状態の唯一の根は、KV Store のマニフェストである（[責務と、その境界](architecture.ja.md#責務とその境界)）。Columnar Store の有効なパートファイル一覧（`columnar_part`）と論理削除（`columnar_tombstone`）は KV Store の状態として持ち、KV Store フラッシュの前に新規 `.cpart` を `fsync` する。
+* シャードの永続状態の唯一の根は、KV Store のマニフェストである（[責務と、その境界](architecture.ja.md#責務とその境界)）。Columnar Store の有効なパートファイル一覧（`columnar_part`）、フラッシュ済み位置（`columnar_flushed_lsn`）、および論理削除（`columnar_tombstone`）は KV Store の状態として持ち、KV Store フラッシュの前に新規 `.cpart` を `fsync` する。Journal へ通知するチェックポイント位置は `checkpoint_lsn = min(kv_flushed_lsn, columnar_flushed_lsn)` とし、KV Store が単独で自動フラッシュしても未フラッシュの Active MemPart に対応する WAL が削除されないようにする。
 * すべてのファイル入出力は `VFS` を通る。ファイルをメモリに写像（`mmap`）しない。
 * 同じ入力列と時刻から生成される `.cpart` ファイルのバイト列と SHA-256 ファイル名は決定論的に一致する（[不変条件](architecture.ja.md#不変条件)の CL-3）。
 
@@ -101,4 +101,4 @@
 位置づけ：規範
 
 * 上限は [大きさと時間の上限](limits.ja.md#大きさと時間の上限) に定める（1 行 1 MiB、MemPart 合計 64 MiB、1 パーティションの未併合パート数 32/64、1 回の `INSERT` で同時に開く時間パーティション数 64）。
-* 監視指標は [監視指標](operations.ja.md#監視指標) の Columnar Store 向け指標（`osmia_columnar_*`）で公開し、パートの詳細は [`system.columnar_parts`](system-views.ja.md#systemcolumnar_parts) で確認できる。
+* 監視指標は [監視指標](operations.ja.md#監視指標) の Columnar Store 向け指標（`osmia_columnar_*`）で公開し、テーブルごとの行数・サイズ・`TTL` は [`system.tables`](system-views.ja.md#systemtables) で確認できる。内部の `.cpart` ファイル名はシステムビューに公開しない（[外から説明でき、内部を漏らさない](../principles.ja.md#外から説明でき内部を漏らさない)）。

@@ -81,42 +81,45 @@ osmia \
 
 ## メンバー変更とリーダー移譲
 
+通常のシャード配置・レプリカ数維持（3 または 5 レプリカ）・ノード追加時の分散・ノード削除時のシャード退避・サイズ増加時のシャード分割は、Meta Raft が自動で調整する。運用者が手動で行う操作は必要最小限の宣言的コマンドに限る（[誤用できない構造にする](../principles.ja.md#誤用できない構造にする)）。
+
 ```sql
 ALTER CLUSTER ADD NODE <式> AT <式>;
 ALTER CLUSTER REMOVE NODE <式>;
-ALTER CLUSTER TRANSFER LEADER TO <式>;
-ALTER CLUSTER MOVE SHARD <式> FROM <式> TO <式>;
-ALTER CLUSTER SPLIT SHARD <式>;
-ALTER CLUSTER PIN TENANT <式> TO SHARD <式>;
+ALTER CLUSTER TRANSFER LEADER OF SHARD <式> TO <式>;
+ALTER CLUSTER PIN TENANT <式>;
 ALTER CLUSTER UNPIN TENANT <式>;
+ALTER CLUSTER ADD LEARNER <式> TO SHARD <式>;
+ALTER CLUSTER REMOVE LEARNER <式> FROM SHARD <式>;
 ALTER CLUSTER FINALIZE UPGRADE;
 ```
 
 ```sh
 osmia cluster add <node-id> <raft-address>
 osmia cluster remove <node-id>
-osmia cluster transfer-leader <node-id>
-osmia cluster move-shard <shard-id> <from-node> <to-node>
-osmia cluster split-shard <shard-id>
-osmia cluster pin-tenant <tenant-id> <shard-id>
+osmia cluster transfer-leader <shard-id> <node-id>
+osmia cluster pin-tenant <tenant-id>
 osmia cluster unpin-tenant <tenant-id>
+osmia cluster add-learner <shard-id> <node-id>
+osmia cluster remove-learner <shard-id> <node-id>
 osmia finalize
 ```
 
 * `<式>` は、ノード ID、アドレス、シャード ID、テナント ID を表す `STRING` の式である。
 * これらの文は、`admin` のロールを持つ認証情報だけが実行できる。運用制御の文であり、`Control` RPC で送る（[文の送り方](sql.ja.md#文の送り方)）。
-* **シャード移動（`MOVE SHARD`）：** 対象シャードの Raft グループへ移動先ノードを Learner として追加し、`InstallSnapshot` で追いつかせてから Voter へ昇格し、必要ならリーダーを移譲したうえで移動元ノードを外す。書き込みと読み取りを止めずに行う。
-* **シャード分割（`SPLIT SHARD`）：** 対象シャードが担当する仮想バケット区間 `[a, b)` を `[a, m)` と `[m, b)` に 2 分割する。元のチェックポイントから 2 つの新シャードを構築して追いつかせた後、Meta Raft で `ShardMap` の `epoch` を原子的に切り替える。切替後に不要になったバケット範囲は範囲の削除で回収する。
-* **大口テナントの専用シャード化（`PIN TENANT` / `UNPIN TENANT`）：** 同じ Split / Move の仕組みで特定テナントだけを専用シャードへ切り出し、他テナントから物理的に隔離する。
-* 1 ノードに配置できるシャード数には上限を設ける（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。上限を超える移動・分割は `INVALID_STATE` で拒否する。
+* **シャード移動と自動リバランス：** ノードの追加・削除や負荷の偏りに応じ、Meta Raft が対象シャードの Raft グループへ移動先ノードを Learner として追加し、`InstallSnapshot` で追いつかせてから Voter へ昇格し、必要ならリーダーを移譲したうえで移動元ノードを外す。書き込みと読み取りを止めずに行う。
+* **シャード分割（自動）：** シャードのデータ量や負荷が閾値を超えた場合、対象シャードが担当する仮想バケット区間 `[a, b)` を `[a, m)` と `[m, b)` に 2 分割する。元のチェックポイントから 2 つの新シャードを構築して追いつかせた後、Meta Raft で `ShardMap` の `epoch` を原子的に切り替える。テナント付き KV キーは `tenant_id` の直前に 2 バイトの `bucket_id` を持つため、切替後に不要になったバケット区間は範囲の削除で回収する（[キーの種類](architecture.ja.md#キーの種類)）。
+* **大口テナントの専用シャード化（`PIN TENANT` / `UNPIN TENANT`）：** `PIN TENANT <tenant-id>` は指定テナントを自動で新しい専用シャードへ切り出して他テナントから物理的に隔離する。`UNPIN TENANT <tenant-id>` は共有の仮想バケットシャードへ戻す。
+* **Read-only Learner 管理（`ADD LEARNER` / `REMOVE LEARNER`）：** 集計クエリ負荷の隔離用に、指定シャードの投票権なしレプリカ（Learner）を任意ノードへ追加・削除する。
+* 1 ノードに配置できるシャード数には上限を設ける（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。上限を超える配置・ピン留め・Learner 追加は `INVALID_STATE` で拒否する。
 * `ALTER CLUSTER FINALIZE UPGRADE` は、新しいディスクフォーマットへ切り替える（[アップグレード](operations.ja.md#アップグレード)）。すべてのノードが新しいバイナリで動いているときだけ成功する。そうでなければ、エラー（`INVALID_STATE`）とする。
 * 各ノードは、ほかのノードにつなぐとき、自分のバイナリのバージョンと、扱えるフォーマットを伝える。Meta リーダーは、これで finalize の条件を確かめる。途中のフォーマットへ自動で切り替えるのも、すべてのノードがそのフォーマットを扱えるときだけである。
 * ログの末尾のフォーマットを扱えないノードは、クラスタに入れない。
   * そのノードを足す `ALTER CLUSTER ADD NODE` は、エラー（`INVALID_STATE`）とする。
   * 構成に入っているノードが、そのバイナリでつないできた場合は、リーダーはエントリもチェックポイントも送らずに断る。断られたノードは起動しない。
 * クラスタの状態は `system.cluster` で、シャードごとの配置・状態は `system.shards` で確認できる（[`system.cluster`](system-views.ja.md#systemcluster)）。
-* ノードの追加と削除は 1 台ずつ行い、いずれかのシャードが過半数を割る操作はサーバーが拒否する（`INVALID_STATE`）。ノードを削除する前に対象ノード上のシャードを別ノードへ移動する。
-* 単一ノード構成から移行するには、今のノードを `--node-id` と `--raft-listen` を付けて再起動し、ノードを 1 台ずつ足してからシャードを分散配置する。
+* ノードの追加と削除は 1 台ずつ行い、いずれかのシャードが過半数を割る操作や退避先が不足する削除はサーバーが拒否する（`INVALID_STATE`）。`REMOVE NODE` は対象ノード上のシャードを自動退避してからノードを外す。
+* 単一ノード構成から移行するには、今のノードを `--node-id` と `--raft-listen` を付けて再起動し、ノードを 1 台ずつ足す（3 台に達すると自動で 3 レプリカ構成へ拡張・分散される）。
 * 足すノードは、空のデータディレクトリで、`--node-id` と `--raft-listen` を付けて起動しておく。
 * `SIGTERM` を受けたノードは、可能なら自分がリーダーを務めるシャードのリーダー権限をフォロワーへ移譲してから終了する（[起動と設定](operations.ja.md#起動と設定)）。
 
@@ -150,5 +153,4 @@ osmia finalize
 ## 過半数喪失時の復旧
 
 * いずれかのシャードで過半数のレプリカが同時に失われた場合、そのシャードは自動復旧せず書き込みと読み取りを止める（スプリットブレインを防ぐため）。
-* 復旧は、バックアップから `osmia restore` で新しい単一ノードを復元し、ノードを追加してシャードの冗長性を回復する手順を基本とする（[バックアップと復元](operations.ja.md#バックアップと復元)）。
-* 生き残った最新のレプリカから、バックアップにまだ送れていない変更も含めて取り戻す必要がある場合は、そのノードを停止した状態で `osmia cluster force-single --data-dir <ディレクトリ>` を実行し、確認のうえで単一ノード構成へ切り戻す。その後、新しいノードを追加して冗長性を回復する。
+* 復旧は、バックアップから `osmia restore` で新しいノードを復元し、ノードを追加してシャードの冗長性を回復する手順に統一する（[バックアップと復元](operations.ja.md#バックアップと復元)）。Multi-Raft では単一ノードに全シャードが存在しないため、生き残った 1 ノードから強制的に単一ノード化するコマンドは持たない。

@@ -46,10 +46,8 @@
 | `node_id` | `STRING` | The ID of the node |
 | `raft_address` | `STRING` | The address for the communication between the nodes |
 | `client_address` | `STRING` | The address for clients |
-| `role` | `STRING` | `'LEADER'` or `'FOLLOWER'` |
+| `version` | `STRING` | The version of the binary running on the node |
 | `healthy` | `BOOL` | Whether the node gave a recent response |
-| `last_contact_at` | `Nullable(TIMESTAMP)` | The last time at which a response from the leader was confirmed |
-| `log_lag_entries` | `UINT64` | The lag behind the log of the leader, in entries |
 | `disk_free_bytes` | `UINT64` | The free space of the data directory of the node, in bytes |
 <!-- defgen end: defs/systemviews.txtpb#cluster -->
 
@@ -77,7 +75,7 @@
 
 ### `system.settings`
 
-答えたノードの、有効なサーバーの設定項目ごとに 1 行を返す（[起動と設定](operations.ja.md#起動と設定)）。高可用性構成では、リーダーの設定である。
+答えたノードの、有効なサーバーの設定項目ごとに 1 行を返す（[起動と設定](operations.ja.md#起動と設定)）。高可用性構成では、リクエストを受け付けた入口ノードの設定を返す。
 
 <!-- defgen begin: defs/systemviews.txtpb#settings -->
 | 列 | 型 | 内容 |
@@ -183,25 +181,6 @@
 <!-- defgen end: defs/systemviews.txtpb#constraints -->
 
 * `key_encoding_version` の版は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
-
-### `system.columnar_parts`
-
-Columnar Store が保持する有効な `.cpart` ファイルごとに 1 行を返す（[列指向ストレージ](columnar-storage.ja.md)）。
-
-<!-- defgen begin: defs/systemviews.txtpb#columnar_parts -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `shard_id` | `STRING` | The ID of the shard |
-| `schema_name` | `STRING` | The namespace |
-| `table_name` | `STRING` | The name of the Append-Only table |
-| `partition_date` | `DATE` | The day of the time partition, in UTC |
-| `part_name` | `STRING` | The name of the `.cpart` file (its SHA-256) |
-| `row_count` | `UINT64` | The number of the rows in the part |
-| `size_bytes` | `UINT64` | The size of the file of the part, in bytes |
-| `min_time` | `TIMESTAMP` | The smallest `TIME INDEX` value in the part |
-| `max_time` | `TIMESTAMP` | The largest `TIME INDEX` value in the part |
-| `has_deleted_data` | `BOOL` | Whether the part holds data that `PURGE TENANT` or `DROP COLUMN` left for a rewrite |
-<!-- defgen end: defs/systemviews.txtpb#columnar_parts -->
 
 ## Stream・Consumer
 
@@ -382,7 +361,8 @@ KILL QUERY ?;
 ```
 
 * `<式>` は、実行 ID を表す `UUID` の式である。
-* `KILL QUERY` は、運用制御の文であり、`Control` RPC で送る（[文の送り方](sql.ja.md#文の送り方)）。
+* `system.queries` の読み取りは、高可用性構成では入口ノードがクラスタ内の全ノードへ並列に問い合わせて集約して返す。
+* `KILL QUERY` は、運用制御の文であり、`Control` RPC で送る（[文の送り方](sql.ja.md#文の送り方)）。高可用性構成では、入口ノードが対象クエリを実行しているノードへ転送して強制終了する。
 * `KILL QUERY` で、実行中の `Query` またはトランザクションを強制終了できる。終了されたクライアントには `QUERY_KILLED` を返し、トランザクションはアボートする。
 * 同じ認証情報（[認証情報の見分け方](security.ja.md#認証情報の見分け方)）が開始したものだけが見えて強制終了できる。`admin` はすべてを見て強制終了でき、`monitor` はすべてを閲覧できる。見えないものを名指しした場合のエラーは、[トランザクションの外の RPC](tenants.ja.md#トランザクションの外の-rpc)にある。
 
@@ -466,7 +446,7 @@ GROUP BY fingerprint, statement, reason;
 
 ### 保存
 
-* 集計は、リーダーが 1 分ごとに確定エントリとして保存する（[責務と、その境界](architecture.ja.md#責務とその境界)）。再起動のあとも、リーダーが替わったあとも残る。
+* 集計は、各シャードのリーダー（フォロワー／Learner での `Query` を含む場合は担当シャードのリーダーへ集計）が 1 分ごとに確定エントリとして保存する（[責務と、その境界](architecture.ja.md#責務とその境界)）。読み取り時は入口ノードが各シャードの統計を集約して返す。再起動のあとも、リーダーが替わったあとも残る。
 * リーダーのプロセスが突然止まった場合は、保存していない最大 1 分ぶんが失われる。
 * `DISK_FULL` で書き込みを断っている間は、保存しない（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)）。その間に終わった区切りは残らない。進行中の区切りは、ビューで見える。
 

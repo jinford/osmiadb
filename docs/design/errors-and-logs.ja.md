@@ -148,7 +148,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | その他 | `event` ごとのフィールド |
 
 ```json
-{"time":"2026-11-30T01:23:45.678901Z","level":"info","event":"leader_changed","message":"leader changed","node_id":"n2"}
+{"time":"2026-11-30T01:23:45.678901Z","level":"info","event":"leader_changed","message":"leader changed","shard_id":"shard_1","node_id":"n2"}
 ```
 
 * 監査イベントの行は、`category` に `audit` を持つ（[監査](#監査)）。
@@ -210,12 +210,14 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `jwks_fetch_recovered` | `info` | `fetching JWKS recovered` | Fetching the public keys succeeded again | `token_issuer_name` (string) |
 | `tls_reload_failing` | `warn` | `reloading a TLS file is failing` | The server found a changed certificate file that it could not use. The server keeps using the files that it has | `certificate` (string), `error` (string) |
 | `tls_reload_recovered` | `info` | `reloading a TLS file recovered` | The server could use the changed certificate files again | `certificate` (string) |
-| `leader_changed` | `info` | `leader changed` | The leader changed | `node_id` (string; the new leader) |
+| `leader_changed` | `info` | `leader changed` | The leader of a shard changed | `shard_id` (string), `node_id` (string; the new leader) |
+| `shard_moved` | `info` | `shard moved` | A replica of a shard moved to another node | `shard_id` (string), `from_node_id` (string), `to_node_id` (string) |
+| `shard_split` | `info` | `shard split` | A shard was split into two shards | `shard_id` (string), `epoch` (unsigned integer) |
 | `member_added` | `info` | `member added` | A node was added to the configuration | `node_id` (string) |
 | `member_removed` | `info` | `member removed` | A node was removed from the configuration | `node_id` (string) |
 | `node_unreachable` | `warn` | `node unreachable` | The server can no longer communicate with another node | `node_id` (string) |
 | `node_reachable` | `info` | `node reachable` | The server can communicate with the other node again | `node_id` (string) |
-| `state_diverged` | `error` | `state differs between nodes` | In a high availability configuration, the state digest of this node differs from the digest that a majority of the nodes reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory | `error` (string; the position of the comparison, and the digest that each node reported) |
+| `state_diverged` | `error` | `state differs between nodes` | In a high availability configuration, the state digest of this node for a shard differs from the digest that a majority of the replicas reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory | `shard_id` (string), `error` (string; the position of the comparison, and the digest that each node reported) |
 | `upgrade_finalized` | `info` | `upgrade finalized` | The server switched to the new disk format | `format_version` (unsigned integer), `feature_level` (unsigned integer) |
 | `job_state_changed` | `info` | `job state changed` | The state of a job changed, except when the job became `FAILED` | `job_id` (string), `kind` (string), `state` (string) |
 | `job_failed` | `warn` | `job failed` | A job became `FAILED` | `job_id` (string), `kind` (string) |

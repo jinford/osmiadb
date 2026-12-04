@@ -59,9 +59,36 @@ commands {
 }
 commands {
   name: "cluster transfer-leader"
+  arguments: "<shard-id>"
   arguments: "<node-id>"
   kind: KIND_REMOTE
-  description: "Transfer the leadership to the given node"
+  description: "Transfer the leadership of the given shard to the given node"
+}
+commands {
+  name: "cluster pin-tenant"
+  arguments: "<tenant-id>"
+  kind: KIND_REMOTE
+  description: "Isolate a tenant on a dedicated shard"
+}
+commands {
+  name: "cluster unpin-tenant"
+  arguments: "<tenant-id>"
+  kind: KIND_REMOTE
+  description: "Return a pinned tenant to the shared virtual bucket shards"
+}
+commands {
+  name: "cluster add-learner"
+  arguments: "<shard-id>"
+  arguments: "<node-id>"
+  kind: KIND_REMOTE
+  description: "Add a read-only learner replica of the given shard on the given node"
+}
+commands {
+  name: "cluster remove-learner"
+  arguments: "<shard-id>"
+  arguments: "<node-id>"
+  kind: KIND_REMOTE
+  description: "Remove a read-only learner replica of the given shard from the given node"
 }
 commands {
   name: "finalize"
@@ -91,12 +118,6 @@ commands {
   kind: KIND_LOCAL
   server_state: "Must be stopped"
   description: "Issue a new `admin` token when the token is lost"
-}
-commands {
-  name: "cluster force-single"
-  kind: KIND_LOCAL
-  server_state: "Must be stopped"
-  description: "Make a surviving node a single node when the majority is lost"
 }
 commands {
   name: "migrate diff"

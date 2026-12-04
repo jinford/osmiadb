@@ -739,7 +739,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 **作るもの**
 
-* Meta 領域（カタログ・`ShardMap`）と複数 Data Shard（Shard 0 ＋ 既定 8 個の仮想バケットシャード）の単一ノード内構成（[シャードとテナント配置](design/high-availability.ja.md#シャードとテナント配置)、[責務と、その境界](design/architecture.ja.md#責務とその境界)）。
+* Meta 領域（カタログ・`ShardMap`）と複数 Data Shard（Shard 0 ＋ 既定 8 個の仮想バケットシャード）の単一ノード内構成、およびテナント付き KV キーへの `bucket_id`（2 バイト）導入（[シャードとテナント配置](design/high-availability.ja.md#シャードとテナント配置)、[責務と、その境界](design/architecture.ja.md#責務とその境界)、[キーの種類](design/architecture.ja.md#キーの種類)）。
 * ノード共有 CommitLog（複数シャードの WAL 追記を 1 回のグループコミット `fsync` に束ねる層）。
 * シャード単位のトランザクション境界：テナント付き Tx / `Query` からの共有テーブル参照・書き込みの禁止、`CROSS TENANT` 書き込みと全テナント一括書き込み（句なし `TRUNCATE` 等）の禁止、単一テナント書き込みのリクエスト `tenant` 指定への統一（[テナントなしのデータ](design/tenants.ja.md#テナントなしのデータ)、[読み書きできる範囲](design/tenants.ja.md#読み書きできる範囲)、[読み取りの一貫性](design/transactions.ja.md#読み取りの一貫性)）。
 * DDL とデータ DML のトランザクション分離、DDL の `ExecuteTx` 専用化、`catalog_version` と `min_catalog_version` の伝播（[DDL とトランザクション](design/schema-changes.ja.md#ddl-とトランザクション)）。
@@ -770,7 +770,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 構造化 `AppendBatch`（`ExecuteTxRequest.appends`、`AppendResult`、`appendIndex` / `rowIndex` メタデータ）（[設計方針](design/api.ja.md#設計方針)、[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[エラー](design/api.ja.md#エラー)）。
 * 列バッチによるフィルタ・`GROUP BY` 集計実行器、`TIME INDEX` 逆順走査の早期打ち切り（`ORDER BY <time_index> DESC LIMIT N`）、および時系列集計関数（`date_trunc`、`time_bucket`、`date_part`、`percentile`）（[時刻](design/expressions.ja.md#時刻)、[集計関数](design/expressions.ja.md#集計関数)）。
 * Append-Only テーブルの `EXPLAIN`（`filter_indexes` 含む）、OCC 競合規則（`INSERT` / `AppendBatch` 非競合・トランザクション内 `SELECT` 時間範囲競合）、1 行 1 MiB ほかの上限（[`EXPLAIN`](design/sql.ja.md#explain)、[競合の条件](design/transactions.ja.md#競合の条件)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
-* `system.columnar_parts` と、`system.tables` の Append-Only テーブルの列（[`system.columnar_parts`](design/system-views.ja.md#systemcolumnar_parts)、[`system.tables`](design/system-views.ja.md#systemtables)）。
+* `system.tables` の Append-Only テーブルの列（[`system.tables`](design/system-views.ja.md#systemtables)）。
 * Columnar Store の監視指標（`osmia_columnar_*`）と、KV Store のキーの種類 `columnar_part`・`columnar_tombstone`（[監視指標](design/operations.ja.md#監視指標)、[キーの種類](design/architecture.ja.md#キーの種類)）。
 
 **後に回すもの**
@@ -1118,20 +1118,20 @@ Meta Raft と各 Data Shard の Journal を Multi-Raft に差し替え、複数�
 
 **作るもの**
 
-* メンバーの変更、リーダーの移譲、およびオンラインのシャード移動・分割・テナント専用ピン留め（`MOVE SHARD`、`SPLIT SHARD`、`PIN TENANT`、`UNPIN TENANT`）（[メンバー変更とリーダー移譲](design/high-availability.ja.md#メンバー変更とリーダー移譲)）。`osmia cluster` を含む。
+* メンバーの変更、自動リバランス・自動シャード分割、リーダーの移譲、テナント専用ピン留め（`PIN TENANT`、`UNPIN TENANT`）、Read-only Learner 管理（`ADD LEARNER`、`REMOVE LEARNER`）（[メンバー変更とリーダー移譲](design/high-availability.ja.md#メンバー変更とリーダー移譲)）。`osmia cluster` を含む。
 * 1 台ずつのアップグレードと、高可用性構成での finalize（[バックアップとアップグレード](design/high-availability.ja.md#バックアップとアップグレード)）。
-* 過半数を失ったときの復旧（[過半数喪失時の復旧](design/high-availability.ja.md#過半数喪失時の復旧)）。`osmia cluster force-single` を含む。
+* 過半数を失ったときのバックアップからの復旧（[過半数喪失時の復旧](design/high-availability.ja.md#過半数喪失時の復旧)）。
 * 高可用性構成の、データの破損からの復旧の手順（[止まり続けるときの復旧](design/errors-and-logs.ja.md#止まり続けるときの復旧)）。
 
 **完了の条件**
 
 * SH-2 の照合を始める。
-* 単一ノードから 3 台へ、3 台から 6 台へ、負荷を流したまま移り、シャードを移動・分割しても不変条件が破れない。
+* 単一ノードから 3 台へ、3 台から 6 台へ、負荷を流したまま移り、シャードを自動移動・分割しても不変条件が破れない。
 * 負荷を流したまま特定テナントを `PIN TENANT` で専用シャードへ切り出し、データの欠損や重複が起きない。
 * 負荷を流したまま、1 台ずつアップグレードする。公式 SDK を使うトランザクションと `Query` は、すべて成功する。
 * 高可用性構成のシャード別バックアップから復元した DB が、単一ノード構成で起動する。
-* 破損で止まったノードを外し、新しいノードを足す。コミットしたデータを失わない。
-* 場面：シャード移動・分割の途中でのリーダー停止。古い `epoch` 宛て内部転送の拒否と入口ノードによる自動再転送。追いつく前のノードの停止。過半数を割る削除とノード上限超過の拒否。過半数を失った後の単一ノード構成への切り戻し。
+* 新しいノードを足してシャードを自動退避してから、破損で止まったノードを外す。コミットしたデータを失わない。
+* 場面：シャード移動・分割の途中でのリーダー停止。古い `epoch` 宛て内部転送の拒否と入口ノードによる自動再転送。追いつく前のノードの停止。過半数を割る削除とノード上限超過の拒否。過半数を失った後のバックアップからの復旧。
 
 ## 段階 9：全体の検証
 

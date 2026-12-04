@@ -56,7 +56,7 @@ func (a Access) Description() string {
 	case AccessAuthenticated:
 		return "An authenticated credential can read it with no other privilege"
 	case AccessTenant:
-		return "Read by the rules of a table that declares `TENANT BY tenant`. A transaction with a tenant ID sees only the rows of its tenant. A transaction without a tenant ID sees every row, and needs the privilege to read across tenants. `monitor` reads every row without that privilege"
+		return "Read by the rules of a table that declares `TENANT BY tenant`. A transaction or `Query` with a tenant ID sees only the rows of its tenant. A `Query` without a tenant ID sees every row, and needs the privilege to read across tenants. `monitor` reads every row without that privilege"
 	case AccessOwner:
 		return "A credential sees and operates on only the rows that the same credential registered or runs. `admin` sees and operates on every row, and `monitor` only reads every row"
 	case AccessOperator:
@@ -103,7 +103,7 @@ func Lookup(name string) (View, bool) {
 
 // All returns every view, in the order of the list.
 func All() []View {
-	return []View{Server, Cluster, Shards, Settings, Schemas, Tables, TableTenants, Columns, Indexes, Constraints, ColumnarParts, Streams, StreamTenants, Consumers, ConsumerTenants, Inflight, Jobs, Queries, StatementStats, Tokens, TokenIssuers, Roles, Grants}
+	return []View{Server, Cluster, Shards, Settings, Schemas, Tables, TableTenants, Columns, Indexes, Constraints, Streams, StreamTenants, Consumers, ConsumerTenants, Inflight, Jobs, Queries, StatementStats, Tokens, TokenIssuers, Roles, Grants}
 }
 
 // The views of the list, in the order of the list.
@@ -118,19 +118,18 @@ var (
 	Columns         = View{8}  // system.columns
 	Indexes         = View{9}  // system.indexes
 	Constraints     = View{10} // system.constraints
-	ColumnarParts   = View{11} // system.columnar_parts
-	Streams         = View{12} // system.streams
-	StreamTenants   = View{13} // system.stream_tenants
-	Consumers       = View{14} // system.consumers
-	ConsumerTenants = View{15} // system.consumer_tenants
-	Inflight        = View{16} // system.inflight
-	Jobs            = View{17} // system.jobs
-	Queries         = View{18} // system.queries
-	StatementStats  = View{19} // system.statement_stats
-	Tokens          = View{20} // system.tokens
-	TokenIssuers    = View{21} // system.token_issuers
-	Roles           = View{22} // system.roles
-	Grants          = View{23} // system.grants
+	Streams         = View{11} // system.streams
+	StreamTenants   = View{12} // system.stream_tenants
+	Consumers       = View{13} // system.consumers
+	ConsumerTenants = View{14} // system.consumer_tenants
+	Inflight        = View{15} // system.inflight
+	Jobs            = View{16} // system.jobs
+	Queries         = View{17} // system.queries
+	StatementStats  = View{18} // system.statement_stats
+	Tokens          = View{19} // system.tokens
+	TokenIssuers    = View{20} // system.token_issuers
+	Roles           = View{21} // system.roles
+	Grants          = View{22} // system.grants
 )
 
 // Column is a column of a view or of the rows of a statement. Code outside
@@ -194,8 +193,6 @@ type Handlers[C, V any] interface {
 	Indexes(v View) Reader[C, IndexesRow[V]]
 	// Constraints returns what reads system.constraints.
 	Constraints(v View) Reader[C, ConstraintsRow[V]]
-	// ColumnarParts returns what reads system.columnar_parts.
-	ColumnarParts(v View) Reader[C, ColumnarPartsRow[V]]
 	// Streams returns what reads system.streams.
 	Streams(v View) Reader[C, StreamsRow[V]]
 	// StreamTenants returns what reads system.stream_tenants.
@@ -235,19 +232,18 @@ func NewTable[C, V any](impl Handlers[C, V]) Table[C, V] {
 	t.r[8] = values(impl.Columns(Columns))
 	t.r[9] = values(impl.Indexes(Indexes))
 	t.r[10] = values(impl.Constraints(Constraints))
-	t.r[11] = values(impl.ColumnarParts(ColumnarParts))
-	t.r[12] = values(impl.Streams(Streams))
-	t.r[13] = values(impl.StreamTenants(StreamTenants))
-	t.r[14] = values(impl.Consumers(Consumers))
-	t.r[15] = values(impl.ConsumerTenants(ConsumerTenants))
-	t.r[16] = values(impl.Inflight(Inflight))
-	t.r[17] = values(impl.Jobs(Jobs))
-	t.r[18] = values(impl.Queries(Queries))
-	t.r[19] = values(impl.StatementStats(StatementStats))
-	t.r[20] = values(impl.Tokens(Tokens))
-	t.r[21] = values(impl.TokenIssuers(TokenIssuers))
-	t.r[22] = values(impl.Roles(Roles))
-	t.r[23] = values(impl.Grants(Grants))
+	t.r[11] = values(impl.Streams(Streams))
+	t.r[12] = values(impl.StreamTenants(StreamTenants))
+	t.r[13] = values(impl.Consumers(Consumers))
+	t.r[14] = values(impl.ConsumerTenants(ConsumerTenants))
+	t.r[15] = values(impl.Inflight(Inflight))
+	t.r[16] = values(impl.Jobs(Jobs))
+	t.r[17] = values(impl.Queries(Queries))
+	t.r[18] = values(impl.StatementStats(StatementStats))
+	t.r[19] = values(impl.Tokens(Tokens))
+	t.r[20] = values(impl.TokenIssuers(TokenIssuers))
+	t.r[21] = values(impl.Roles(Roles))
+	t.r[22] = values(impl.Grants(Grants))
 	return t
 }
 
@@ -306,16 +302,14 @@ type ClusterRow[V any] struct {
 	NodeId        V // node_id STRING
 	RaftAddress   V // raft_address STRING
 	ClientAddress V // client_address STRING
-	Role          V // role STRING
+	Version       V // version STRING
 	Healthy       V // healthy BOOL
-	LastContactAt V // last_contact_at Nullable(TIMESTAMP)
-	LogLagEntries V // log_lag_entries UINT64
 	DiskFreeBytes V // disk_free_bytes UINT64
 }
 
 // Values returns the values of the row, in the order of the columns.
 func (r ClusterRow[V]) Values() []V {
-	return []V{r.NodeId, r.RaftAddress, r.ClientAddress, r.Role, r.Healthy, r.LastContactAt, r.LogLagEntries, r.DiskFreeBytes}
+	return []V{r.NodeId, r.RaftAddress, r.ClientAddress, r.Version, r.Healthy, r.DiskFreeBytes}
 }
 
 // ShardsRow is a row of system.shards, with one field for each column. The linter
@@ -459,28 +453,6 @@ type ConstraintsRow[V any] struct {
 // Values returns the values of the row, in the order of the columns.
 func (r ConstraintsRow[V]) Values() []V {
 	return []V{r.SchemaName, r.TableName, r.ConstraintName, r.ConstraintType, r.Definition, r.KeyEncodingVersion}
-}
-
-// ColumnarPartsRow is a row of system.columnar_parts, with one field for each column. The linter
-// exhaustruct fails on a literal of it that does not set every field.
-//
-//exhaustruct:enforce
-type ColumnarPartsRow[V any] struct {
-	ShardId        V // shard_id STRING
-	SchemaName     V // schema_name STRING
-	TableName      V // table_name STRING
-	PartitionDate  V // partition_date DATE
-	PartName       V // part_name STRING
-	RowCount       V // row_count UINT64
-	SizeBytes      V // size_bytes UINT64
-	MinTime        V // min_time TIMESTAMP
-	MaxTime        V // max_time TIMESTAMP
-	HasDeletedData V // has_deleted_data BOOL
-}
-
-// Values returns the values of the row, in the order of the columns.
-func (r ColumnarPartsRow[V]) Values() []V {
-	return []V{r.ShardId, r.SchemaName, r.TableName, r.PartitionDate, r.PartName, r.RowCount, r.SizeBytes, r.MinTime, r.MaxTime, r.HasDeletedData}
 }
 
 // StreamsRow is a row of system.streams, with one field for each column. The linter
@@ -803,10 +775,8 @@ var viewTable = [...]viewEntry{
 		{name: "node_id", typeName: "STRING", typ: sqltypes.String, description: "The ID of the node"},
 		{name: "raft_address", typeName: "STRING", typ: sqltypes.String, description: "The address for the communication between the nodes"},
 		{name: "client_address", typeName: "STRING", typ: sqltypes.String, description: "The address for clients"},
-		{name: "role", typeName: "STRING", typ: sqltypes.String, description: "`'LEADER'` or `'FOLLOWER'`"},
+		{name: "version", typeName: "STRING", typ: sqltypes.String, description: "The version of the binary running on the node"},
 		{name: "healthy", typeName: "BOOL", typ: sqltypes.Bool, description: "Whether the node gave a recent response"},
-		{name: "last_contact_at", typeName: "Nullable(TIMESTAMP)", typ: sqltypes.Timestamp, nullable: true, description: "The last time at which a response from the leader was confirmed"},
-		{name: "log_lag_entries", typeName: "UINT64", typ: sqltypes.Uint64, description: "The lag behind the log of the leader, in entries"},
 		{name: "disk_free_bytes", typeName: "UINT64", typ: sqltypes.Uint64, description: "The free space of the data directory of the node, in bytes"},
 	}},
 	{name: "shards", access: AccessOperator, columns: []Column{
@@ -871,18 +841,6 @@ var viewTable = [...]viewEntry{
 		{name: "constraint_type", typeName: "STRING", typ: sqltypes.String, description: "`'PRIMARY_KEY'`, `'UNIQUE'`, or `'CHECK'`"},
 		{name: "definition", typeName: "STRING", typ: sqltypes.String, description: "The columns of the constraint in order, or the condition of `CHECK`"},
 		{name: "key_encoding_version", typeName: "Nullable(UINT64)", typ: sqltypes.Uint64, nullable: true, description: "The version of the encoding of the keys. For a primary key, the version of the rows of the table. For a unique constraint, the version of its entries. `NULL` for a `CHECK` constraint"},
-	}},
-	{name: "columnar_parts", access: AccessAuthenticated, columns: []Column{
-		{name: "shard_id", typeName: "STRING", typ: sqltypes.String, description: "The ID of the shard"},
-		{name: "schema_name", typeName: "STRING", typ: sqltypes.String, description: "The namespace"},
-		{name: "table_name", typeName: "STRING", typ: sqltypes.String, description: "The name of the Append-Only table"},
-		{name: "partition_date", typeName: "DATE", typ: sqltypes.Date, description: "The day of the time partition, in UTC"},
-		{name: "part_name", typeName: "STRING", typ: sqltypes.String, description: "The name of the `.cpart` file (its SHA-256)"},
-		{name: "row_count", typeName: "UINT64", typ: sqltypes.Uint64, description: "The number of the rows in the part"},
-		{name: "size_bytes", typeName: "UINT64", typ: sqltypes.Uint64, description: "The size of the file of the part, in bytes"},
-		{name: "min_time", typeName: "TIMESTAMP", typ: sqltypes.Timestamp, description: "The smallest `TIME INDEX` value in the part"},
-		{name: "max_time", typeName: "TIMESTAMP", typ: sqltypes.Timestamp, description: "The largest `TIME INDEX` value in the part"},
-		{name: "has_deleted_data", typeName: "BOOL", typ: sqltypes.Bool, description: "Whether the part holds data that `PURGE TENANT` or `DROP COLUMN` left for a rewrite"},
 	}},
 	{name: "streams", access: AccessAuthenticated, columns: []Column{
 		{name: "schema_name", typeName: "STRING", typ: sqltypes.String, description: "The namespace"},
