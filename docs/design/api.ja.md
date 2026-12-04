@@ -7,9 +7,9 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
 1. **1 つのトランザクションモデルに対する 2 つの RPC（[トランザクション](transactions.ja.md)）：**
    一括トランザクションは `ExecuteTx`（単一 RPC）で、対話型トランザクションは `Transaction`（gRPC 双方向ストリーム）で提供する。`ExecuteTx` は 1 回の RPC にテナント ID、条件ガード付き SQL 文、構造化 `AppendBatch`、構造化 `Emit`、決着（`Settlement`）、冪等キーをまとめて送れるため、HTTP/JSON からもそのまま利用できる。公式 SDK は、対話型トランザクションを関数として受け取り、競合時に自動でやり直す API（例：`db.Transaction(ctx, func(tx) error)`）を主な入り口とする。
 2. **SQL 文と構造化フィールドの併用：**
-   `EMIT`、`ACK` / `NAK` / `TERM`、および Append-Only テーブルへの追記（`AppendBatch`）は、SQL 文としてだけでなく、`ExecuteTx` の Protobuf 構造化フィールドとしても渡せる。
+   `EMIT`、`CANCEL`、`ACK` / `NAK` / `TERM`、および Append-Only テーブルへの追記（`AppendBatch`）は、SQL 文としてだけでなく、`ExecuteTx` の Protobuf 構造化フィールドとしても渡せる。
    * **原則の例外（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）：** SQL では `EMIT ... FROM`、`INSERT ... SELECT`、`RETURNING`、対話型トランザクション、CLI で自然に書け、構造化フィールドでは実行時まで数が決まらない `headers`、バイナリペイロード、大量行のバッチ追記を SQL 文字列の組み立てやエスケープなしに型安全かつ高スループットに扱えるためである。
-   * 構造化 `EmitMutation` は、`EMIT` 文の `FROM` 句以外の句に対応する（時刻指定は `visible_at` に加え、サーバー時刻起点の相対時間 `visible_after` も選べる）。
+   * 構造化 `EmitMutation` は、`EMIT` 文の `FROM` 句と `RETURNING` 句以外の句に対応する（`visible_at` は `VISIBLE AT` に、`visible_after` は `VISIBLE AFTER` に対応する）。
    * 構造化 `AppendBatch` は、Append-Only テーブルへの複数行の一括追記に対応する（通常テーブルを指定した場合はエラー `INVALID_REQUEST`）。省略された列には `DEFAULT`（およびテナント付きトランザクションの `TENANT BY` 列にはトランザクションのテナント ID、生成列は自動計算）を適用し、権限・型・`NOT NULL`・`CHECK` 制約・テナント一致・大きさの上限は SQL の `INSERT` と同じ規則で検証する。
      * `columns` に重複した列名や生成列を指定した場合、または各 `Row` の値の数が `columns` の数と一致しない場合はエラー（`INVALID_REQUEST`）とする。
      * `rows` が空の場合も、テーブルの存在・権限・`columns` の妥当性を検証したうえで `count = 0` を返す。
@@ -58,7 +58,7 @@ service DatabaseService {
   // Consumer subscription. Delivery is a pull with credits, and it has backpressure.
   rpc Consume(stream ConsumeRequest) returns (stream ConsumeResponse);
 
-  // Settlement outside a transaction. It sends one or more Ack, Nak, Term, or Extend actions.
+  // Settlement outside a transaction. It sends one or more Ack, Nak, Term, Cancel, or Extend actions.
   rpc Settle(SettleRequest) returns (SettleResponse);
 
   // Statement for operational control. It is not a transaction. It sends exactly one statement.
@@ -177,7 +177,7 @@ message ExecuteTxRequest {
   // Structured EMIT. It commits atomically with the SQL updates.
   repeated EmitMutation emits = 4;
 
-  // Transactional ACK, NAK, and TERM. They commit with the database updates.
+  // Transactional ACK, NAK, TERM, and CANCEL. They commit with the database updates.
   // If a receipt is not valid, the whole transaction aborts.
   repeated Settlement settlements = 5;
 
@@ -250,6 +250,7 @@ message EmitResult {
   google.protobuf.Timestamp emitted_at = 3;
   google.protobuf.Timestamp visible_at = 4;
   bool ignored = 5;              // The event was not emitted because of ON_CONFLICT_IGNORE. The other fields are empty.
+  string receipt = 6;            // Set when visibility was specified; valid while the event is not visible yet.
 }
 
 message EmitMutation {
@@ -284,6 +285,8 @@ message Term {
   string reason = 1;                   // Optional.
 }
 
+message Cancel {}
+
 message Extend {}
 
 message Settlement {
@@ -292,6 +295,7 @@ message Settlement {
     Ack ack = 2;
     Nak nak = 3;
     Term term = 4;
+    Cancel cancel = 5;
   }
 }
 
@@ -301,7 +305,8 @@ message SettleAction {
     Ack ack = 2;
     Nak nak = 3;
     Term term = 4;
-    Extend extend = 5;           // Extends the processing deadline (ack_wait).
+    Extend extend = 5;           // Extends the deadline of a delivery (ack_wait) or of a VISIBLE AFTER event.
+    Cancel cancel = 6;           // Cancels a scheduled event before it becomes visible.
   }
 }
 

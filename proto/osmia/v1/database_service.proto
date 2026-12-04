@@ -28,7 +28,7 @@ service DatabaseService {
   // Consumer subscription. Delivery is a pull with credits, and it has backpressure.
   rpc Consume(stream ConsumeRequest) returns (stream ConsumeResponse);
 
-  // Settlement outside a transaction. It sends one or more Ack, Nak, Term, or Extend actions.
+  // Settlement outside a transaction. It sends one or more Ack, Nak, Term, Cancel, or Extend actions.
   rpc Settle(SettleRequest) returns (SettleResponse);
 
   // Statement for operational control. It is not a transaction. It sends exactly one statement.
@@ -147,7 +147,7 @@ message ExecuteTxRequest {
   // Structured EMIT. It commits atomically with the SQL updates.
   repeated EmitMutation emits = 4;
 
-  // Transactional ACK, NAK, and TERM. They commit with the database updates.
+  // Transactional ACK, NAK, TERM, and CANCEL. They commit with the database updates.
   // If a receipt is not valid, the whole transaction aborts.
   repeated Settlement settlements = 5;
 
@@ -220,6 +220,7 @@ message EmitResult {
   google.protobuf.Timestamp emitted_at = 3;
   google.protobuf.Timestamp visible_at = 4;
   bool ignored = 5;              // The event was not emitted because of ON_CONFLICT_IGNORE. The other fields are empty.
+  string receipt = 6;            // Set when visibility was specified; valid while the event is not visible yet.
 }
 
 message EmitMutation {
@@ -254,6 +255,8 @@ message Term {
   string reason = 1;                   // Optional.
 }
 
+message Cancel {}
+
 message Extend {}
 
 message Settlement {
@@ -262,6 +265,7 @@ message Settlement {
     Ack ack = 2;
     Nak nak = 3;
     Term term = 4;
+    Cancel cancel = 5;
   }
 }
 
@@ -271,7 +275,8 @@ message SettleAction {
     Ack ack = 2;
     Nak nak = 3;
     Term term = 4;
-    Extend extend = 5;           // Extends the processing deadline (ack_wait).
+    Extend extend = 5;           // Extends the deadline of a delivery (ack_wait) or of a VISIBLE AFTER event.
+    Cancel cancel = 6;           // Cancels a scheduled event before it becomes visible.
   }
 }
 

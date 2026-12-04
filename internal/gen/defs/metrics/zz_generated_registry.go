@@ -1431,7 +1431,7 @@ type OsmiaSettleFailuresTotalMetric struct {
 // RegisterOsmiaSettleFailuresTotal registers the counter osmia_settle_failures_total in r.
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaSettleFailuresTotal() (*OsmiaSettleFailuresTotalMetric, error) {
-	v := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "osmia_settle_failures_total", Help: "The number of operations that failed in `Settle`. `action` is `ACK`, `NAK`, `TERM`, or `EXTEND`. When the whole RPC is refused, `osmia_rpc_requests_total` counts it"}, []string{"action", "reason"})
+	v := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "osmia_settle_failures_total", Help: "The number of operations that failed in `Settle`. `action` is `ACK`, `NAK`, `TERM`, `CANCEL`, or `EXTEND`. When the whole RPC is refused, `osmia_rpc_requests_total` counts it"}, []string{"action", "reason"})
 	if err := r.reg.Register(v); err != nil {
 		return nil, err
 	}
@@ -1454,7 +1454,7 @@ func (m *OsmiaSettleFailuresTotalMetric) Add(action, reason string, n float64) {
 // When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaSettleFailuresTotalFunc(f func(add func(action, reason string, n float64)) error) error {
-	return r.reg.Register(labeledFuncCollector{desc: prometheus.NewDesc("osmia_settle_failures_total", "The number of operations that failed in `Settle`. `action` is `ACK`, `NAK`, `TERM`, or `EXTEND`. When the whole RPC is refused, `osmia_rpc_requests_total` counts it", []string{"action", "reason"}, nil), typ: prometheus.CounterValue, f: func(add func(float64, ...string)) error {
+	return r.reg.Register(labeledFuncCollector{desc: prometheus.NewDesc("osmia_settle_failures_total", "The number of operations that failed in `Settle`. `action` is `ACK`, `NAK`, `TERM`, `CANCEL`, or `EXTEND`. When the whole RPC is refused, `osmia_rpc_requests_total` counts it", []string{"action", "reason"}, nil), typ: prometheus.CounterValue, f: func(add func(float64, ...string)) error {
 		return f(func(action, reason string, n float64) { add(n, action, reason) })
 	}})
 }

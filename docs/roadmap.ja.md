@@ -899,7 +899,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 * Stream の定義（[`CREATE STREAM`](design/streams.ja.md#create-stream)）。`cron` は、[Milestone 22](#milestone-22cron-による合図とconsumer-の一時停止) で作る。
 * イベントの構造（[イベントの構造](design/streams.ja.md#イベントの構造)）。
-* `EMIT` 文と、構造化 `Emit`（[`EMIT`](design/streams.ja.md#emit)、[設計方針](design/api.ja.md#設計方針)）。`VISIBLE AT` は、[Milestone 19](#milestone-19時刻指定のイベント) で作る。
+* `EMIT` 文と、構造化 `Emit`（[`EMIT`](design/streams.ja.md#emit)、[設計方針](design/api.ja.md#設計方針)）。`VISIBLE AT` と `VISIBLE AFTER` は、[Milestone 19](#milestone-19時刻指定のイベント) で作る。
 * `FROM <stream>` での読み取り（[Stream を読む](design/streams.ja.md#stream-を読む)）。
 * `TRUNCATE STREAM`、Stream の削除、`PURGE TENANT` のイベントへの拡張（[`TRUNCATE` と `PURGE`](design/tenants.ja.md#truncate-と-purge)、[削除](design/schema-changes.ja.md#削除)）。
 * テナントの規則のうち、これらの文に関わるもの（[テナント ID を指定していないトランザクションの文](design/tenants.ja.md#テナント-id-を指定していないトランザクションの文)）。
@@ -918,8 +918,8 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 **作るもの**
 
-* `VISIBLE AT`、`NAMED`、`ON CONFLICT`（[時刻指定のイベント](design/streams.ja.md#時刻指定のイベント)）。
-* `CANCEL`（[`CANCEL`](design/streams.ja.md#cancel)）。
+* `VISIBLE AT`、`VISIBLE AFTER`、`NAMED`、`ON CONFLICT`、および未可視イベントの `receipt`（[時刻指定のイベント](design/streams.ja.md#時刻指定のイベント)）。
+* `CANCEL` 文（[`CANCEL`](design/streams.ja.md#cancel)）。構造化 `Settlement` と `Settle` での `CANCEL` および `EXTEND` は、[Milestone 20](#milestone-20consumer-の配信と決着) で作る。
 * `scheduled_events()`（[Stream を読む](design/streams.ja.md#stream-を読む)）。
 
 **完了の条件**
@@ -933,9 +933,9 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 * Consumer の定義と、フィルタ（[`CREATE CONSUMER`](design/consumers.ja.md#create-consumer)）。
 * イベントの状態と、`receipt`（[イベントの状態](design/consumers.ja.md#イベントの状態)）。
-* `Consume` と `Settle`（[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)）。
+* `Consume` と `Settle`（[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)）。未可視イベントの `CANCEL` と `EXTEND` を含む。
 * 配信と順序（[配信と順序](design/consumers.ja.md#配信と順序)）。テナントの間の公平な配信、`max_inflight_per_tenant`、順序キーによる直列配信、再配信の待ち時間を含む。
-* `ACK`、`NAK`、`TERM` の文と、構造化 `Settlement`（[`ACK` / `NAK` / `TERM`](design/consumers.ja.md#ack--nak--term)）。
+* `ACK`、`NAK`、`TERM` の文と、構造化 `Settlement`（`CANCEL` を含む）（[`ACK` / `NAK` / `TERM`](design/consumers.ja.md#ack--nak--term)、[`CANCEL`](design/streams.ja.md#cancel)）。
 * DLQ と、`dead_letters()`（[DLQ](design/consumers.ja.md#dlq)）。
 * `Consume` と `Settle` の、テナントと権限の規則（[トランザクションの外の RPC](design/tenants.ja.md#トランザクションの外の-rpc)）。
 * Consumer の削除と、Consumer が残っている Stream の削除（[削除](design/schema-changes.ja.md#削除)）。

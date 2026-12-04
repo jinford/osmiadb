@@ -98,9 +98,7 @@ statements {
 statements {
   name: "CANCEL"
   class: "stream_dml"
-  result {
-    count: "The number of the events that it canceled (0 or 1)"
-  }
+  result {}
 }
 statements {
   name: "ACK"

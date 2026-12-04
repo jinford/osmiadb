@@ -104,7 +104,7 @@ EMIT INTO <stream>
   [ORDERING KEY <式>]
   [HEADERS ('<名前>' = <式>, ...)]
   PAYLOAD <式>
-  [VISIBLE AT <式> [NAMED <式> [ON CONFLICT {IGNORE | REJECT}]]]
+  [{ VISIBLE AT <式> | VISIBLE AFTER <式> } [NAMED <式> [ON CONFLICT {IGNORE | REJECT}]]]
   [FROM ... [WHERE ...] [ORDER BY ...]]
   [RETURNING <列>, ...];
 ```
@@ -116,17 +116,18 @@ EMIT INTO <stream>
 | `ORDERING KEY` | 任意 | 順序キー |
 | `HEADERS` | 任意 | ヘッダ。名前は文字列リテラルで書き、値は `STRING` の式で書く |
 | `PAYLOAD` | 必須 | イベントの本体。`BYTES` の式。`STRING` や `JSON` を渡す場合は `CAST(... AS BYTES)` で明示的に変換する |
-| `VISIBLE AT` | 任意 | イベントが見えるようになる時刻 |
-| `NAMED` | 任意 | イベントの名前。`VISIBLE AT` と一緒にだけ書ける |
+| `VISIBLE AT` | 任意 | イベントが見えるようになる時刻（`TIMESTAMP` の式） |
+| `VISIBLE AFTER` | 任意 | コミット時刻からイベントが見えるようになるまでの期間（`INTERVAL` の式） |
+| `NAMED` | 任意 | イベントの名前。`VISIBLE AT` または `VISIBLE AFTER` と一緒にだけ書ける |
 | `ON CONFLICT` | 任意 | 同じ名前の未可視イベントがすでにある場合の挙動。`NAMED` があるときだけ書ける。`REJECT` はエラー（`NAMED_EVENT_EXISTS`）とし、`IGNORE` はそのイベントを出さない。既定値は `REJECT` |
 | `FROM` | 任意 | 指定すると、結果の行ごとに 1 件のイベントを出す |
 | `RETURNING` | 任意 | 出したイベントの列を返す（下記） |
 
 * 句の値はすべて式であり、パラメータも関数も使える。
-* 必須句（`TYPE`、`PAYLOAD`）および `HEADERS` の値、`VISIBLE AT`、`NAMED` に `NULL` が渡った場合はエラー（`INVALID_VALUE`）とする。任意句の `TENANT` と `ORDERING KEY` に `NULL` が渡った場合は、指定なしとして扱う。
+* 必須句（`TYPE`、`PAYLOAD`）および `HEADERS` の値、`VISIBLE AT`、`VISIBLE AFTER`、`NAMED` に `NULL` が渡った場合はエラー（`INVALID_VALUE`）とする。任意句の `TENANT` と `ORDERING KEY` に `NULL` が渡った場合は、指定なしとして扱う。
 * `EMIT` は、出したイベントの件数を返す（[文の結果](sql.ja.md#文の結果)）。
-* `RETURNING` には、[Stream を読む](#stream-を読む)の表にある列を書ける。出したイベントごとに 1 行を返す。`ON CONFLICT IGNORE` で出さなかったイベントの行は返さない。
-* `seq`、`emitted_at`、`visible_at` は、コミットのときに決まる。一括トランザクションでは、`RETURNING` はコミットのときの値を返す。対話型トランザクションでは、この 3 つの列を `RETURNING` に書けない。値はコミットの応答で返す（[対話型トランザクションの結果](transactions.ja.md#対話型トランザクションの結果)）。
+* `RETURNING` には、[Stream を読む](#stream-を読む)の表にある列と `receipt`（`Nullable(STRING)`）を書ける。出したイベントごとに 1 行を返す。`ON CONFLICT IGNORE` で出さなかったイベントの行は返さない。`receipt` は、`VISIBLE AT` または `VISIBLE AFTER` を指定したときに発行した文字列を返し、どちらも指定しないときは `NULL` を返す。
+* `seq`、`emitted_at`、`visible_at` は、コミットのときに決まる。一括トランザクションでは、`RETURNING` はコミットのときの値を返す。対話型トランザクションでは、この 3 つの列を `RETURNING` に書けない。値はコミットの応答で返す（[対話型トランザクションの結果](transactions.ja.md#対話型トランザクションの結果)）。`event_id` と `receipt` は、対話型トランザクションの途中でも `RETURNING` に書ける。
 * `FROM` で複数のイベントを出す場合の順序は `ORDER BY` で決める。`ORDER BY` がなければ順序は不定とする。
 
 ```sql
@@ -144,35 +145,46 @@ EMIT INTO domain_events
 EMIT INTO payment_timers
   TYPE 'order.expire'
   PAYLOAD ?
-  VISIBLE AT NOW() + INTERVAL '30 minutes'
+  VISIBLE AFTER INTERVAL '30 minutes'
     NAMED 'order:123:expire'
-    ON CONFLICT IGNORE;
+    ON CONFLICT IGNORE
+  RETURNING receipt;
 ```
 
 * 保証するのは「マイクロ秒に切り捨てた指定時刻より前には見えない」ことである。指定時刻ちょうどに見えることは保証しない。
-* `VISIBLE AT` に過去の時刻や `NOW()` を指定した場合は、コミットと同時に見える。
+* `VISIBLE AFTER` を指定した場合、指定時刻はコミット時刻にその期間を足した時刻となる。計算した結果が `TIMESTAMP` の値域を超える場合は、エラー（`VALUE_OUT_OF_RANGE`）とする。
+* `VISIBLE AT` に過去の時刻や `NOW()` を指定した場合、および `VISIBLE AFTER` に 0 以下の期間を指定した場合は、コミットと同時に見える。
 * `NAMED` の名前は、Stream ごと、かつテナント ID ごとに一意とする。衝突を判定する対象は、まだ見えていないイベントだけである。
 * 「見えるようになった順」は、`visible_at` の早い順であり、`visible_at` が同じ場合は `seq` の小さい順である。同じテナントのイベントは、この順で待ち行列に並ぶ。時刻指定のイベントは、`EMIT` した順ではなく、この順で並ぶ。
+
+#### 未可視イベントの `receipt` と `EXTEND`
+
+* `VISIBLE AT` または `VISIBLE AFTER` を指定した `EMIT`（および `visibility` を指定した構造化 `EmitMutation`）は、出したイベントごとに一意な `receipt` を発行する。中身に意味はなく、利用者は解釈しない。
+* 未可視イベントの `receipt` は、そのイベントがコミットされ、まだ見えていない間だけ有効である。次のどれかが起きると、無効になる。
+  * イベントが見えるようになった（コミットと同時に見えた場合を含む）。
+  * `CANCEL` された。
+  * イベントが削除された。
+  * Stream が削除された。
+* `VISIBLE AFTER` で出したまだ見えていないイベントの `receipt` は、`Settle` RPC の `EXTEND` で期限を延ばせる（[API](api.ja.md#grpc-サービス定義)）。`EXTEND` は、`visible_at` を、受け付けた時点からその `VISIBLE AFTER` の期間だけ後に延ばす。計算した結果が `TIMESTAMP` の値域を超える場合は、`VALUE_OUT_OF_RANGE` で失敗する。延長の回数に上限はない。`receipt` は変わらない。
+* `VISIBLE AT` で出したイベントは期間を持たないため、その `receipt` に対する `EXTEND` は `RECEIPT_INVALID` で失敗する。無効になった `receipt` に対する `CANCEL` と `EXTEND` も、`RECEIPT_INVALID` で失敗する。
+* 要る権限とテナントの規則は、[権限](security.ja.md#権限)および[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)にある。
 
 ## `CANCEL`
 
 ```sql
-CANCEL FROM <stream> [FOR TENANT <式>] NAMED <式>;
+CANCEL <receipt>;
 ```
 
 ```sql
-CANCEL FROM payment_timers NAMED 'order:123:expire';
-CANCEL FROM payment_timers FOR TENANT 'tenant_42' NAMED 'order:123:expire';
+CANCEL ?;
 ```
 
-* `CANCEL` は、名前を指定して、まだ見えていないイベントを取り消す DML である。
-* 取り消せるのは、`VISIBLE AT` と `NAMED` を指定して `EMIT` し、まだ見えていないイベントだけである。
-* `FOR TENANT` の値が `NULL` の場合は、エラー（`INVALID_VALUE`）とする。句を省略した場合と同じには扱わない。
-* `FOR TENANT` 句を省略したときの対象、別の値を書いたときのエラー、要る権限は、[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)にある。
-* 取り消した件数を返す（[文の結果](sql.ja.md#文の結果)）。件数を条件にアボートしたい場合は [`assert`](sql.ja.md#assert) を使う。
-* 取り消せるのは、イベントの `visible_at` が、`CANCEL` したトランザクションのコミット時刻より後の場合である。`visible_at` がコミット時刻以前の場合は、イベントはすでに見えており、取り消せない。
-* 時刻の変更は、同じトランザクションで `CANCEL` と `EMIT` を行うことで表す。
-* `CANCEL` したイベントが、コミットまでに見えるようになった場合は、競合として扱う（[競合の条件](transactions.ja.md#競合の条件)）。一括トランザクションは、サーバーがやり直す。対話型トランザクションは、`TX_CONFLICT` を返す。やり直すと、`CANCEL` は 0 件を返す。
+* `CANCEL` は、`receipt` を指定して、まだ見えていないイベントを取り消す。構造化フィールド（`Settlement`）およびトランザクションの外の `Settle` RPC でも同じ操作を行える（[API](api.ja.md#設計方針)）。
+* `<receipt>` は `STRING` の式で書く。`<receipt>` に `NULL` が渡った場合はエラー（`INVALID_VALUE`）とする。
+* トランザクションの中の `CANCEL` は、コミットしたときにだけ効く。トランザクションがアボートした場合、イベントは取り消されない。
+* コミットのときに、その `receipt` がまだ見えていないイベントの有効な `receipt` であることを確かめる（[未可視イベントの `receipt` と `EXTEND`](#未可視イベントの-receipt-と-extend)）。無効な場合（コミットまでに見えるようになった場合や、Consumer の配信の `receipt` を渡した場合を含む）は、トランザクション全体をアボートする（`RECEIPT_INVALID`）。
+* 1 つのトランザクションに同じ `receipt` を 2 回書いた場合は、エラー（`INVALID_REQUEST`）とする（[`ACK` / `NAK` / `TERM`](consumers.ja.md#ack--nak--term)）。
+* 要る権限とテナントの規則は、[権限](security.ja.md#権限)および[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)にある。
 
 ## cron による合図
 
@@ -279,7 +291,7 @@ ORDER BY e.seq;
 | `event_id` | `UUID` | イベントの ID（[識別子](#識別子)） |
 | `seq` | `UINT64` | Stream の中の番号（[識別子](#識別子)） |
 | `emitted_at` | `TIMESTAMP` | `EMIT` したトランザクションのコミット時刻（[トランザクションの時刻](transactions.ja.md#トランザクションの時刻)）。合図では、合図を出した時刻（[合図の中身](#合図の中身)） |
-| `visible_at` | `TIMESTAMP` | 見えるようになる時刻。`VISIBLE AT` の時刻とコミット時刻の、遅いほう。`VISIBLE AT` がなければコミット時刻 |
+| `visible_at` | `TIMESTAMP` | 見えるようになる時刻。`VISIBLE AT` の時刻（`VISIBLE AFTER` ではコミット時刻にその期間を足した時刻）とコミット時刻の、遅いほう。どちらもなければコミット時刻 |
 | `type` | `STRING` | [`TYPE`](#type) |
 | `tenant` | `Nullable(STRING)` | テナントなしのイベントなら `NULL` |
 | `ordering_key` | `Nullable(STRING)` | 順序キー。付けていなければ `NULL` |

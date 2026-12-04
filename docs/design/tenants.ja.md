@@ -90,8 +90,9 @@ CREATE TABLE invoices (
 * **`EMIT`:** イベントに、必ずトランザクションのテナント ID が付く。
 * **`FOR TENANT` 句を持つ文：** 句を省略すると、トランザクションのテナント ID が使われる。
 * **`PURGE TENANT <式>`:** リクエストの `tenant` に指定したテナント ID と一致する値を指定する（異なる値を書いた場合は `TENANT_MISMATCH`）。誤って別テナントを消す事故を防ぐため、文でも対象を明示する。
+* **`CANCEL`:** 同じテナント ID の、まだ見えていないイベントだけを取り消せる。
 * **`ACK` / `NAK` / `TERM`:** 同じテナント ID のイベントだけを、決着できる。テナントに縛られた JWT では、決着できない（[トランザクションの外の RPC](#トランザクションの外の-rpc)）。
-* 列、`TENANT` 句、`FOR TENANT` 句に別の値を書いた場合、`FOR NO TENANT` 句を書いた場合、別のテナントのイベントやテナントなしのイベントの `receipt` を含めた場合は、エラー（`TENANT_MISMATCH`）とする。決着では、トランザクション全体をアボートする。
+* 列、`TENANT` 句、`FOR TENANT` 句に別の値を書いた場合、`FOR NO TENANT` 句を書いた場合、別のテナントのイベントやテナントなしのイベントの `receipt` を含めた場合は、エラー（`TENANT_MISMATCH`）とする。決着と `CANCEL` では、トランザクション全体をアボートする。
 * `TENANT_MISMATCH` は、リクエストの中の値が、トランザクションのテナント ID と食い違う場合のエラーである。誰が送っても、通らない。
 
 ### テナント ID を指定していないトランザクションの文
@@ -103,9 +104,9 @@ CREATE TABLE invoices (
 | `FROM <stream>`、`dead_letters()`、`scheduled_events()`（`tenant IS NULL` の条件なし） | `Query` | すべてのイベント（全シャード横断） | 対象にテナント ID を持つイベントが 1 件でもあれば要る。なければ要らない |
 | 上の文に `tenant IS NULL` の条件を書いたもの | `Query` | テナントなしのイベント（Shard 0） | 要らない |
 | 上の文に特定の `tenant` の値の条件を書いたもの | `Query` | そのテナントのイベント | 要る（イベントの有無によらない） |
-| 句のない `FROM <stream>`、`dead_letters()`、`scheduled_events()`、`REDRIVE`、`DELETE FROM dead_letters()`、`SEEK`、`TRUNCATE STREAM`、`EMIT`、`CANCEL` | トランザクション（Shard 0） | テナントなしのイベントだけ（Shard 0） | 要らない |
+| 句のない `FROM <stream>`、`dead_letters()`、`scheduled_events()`、`REDRIVE`、`DELETE FROM dead_letters()`、`SEEK`、`TRUNCATE STREAM`、`EMIT` | トランザクション（Shard 0） | テナントなしのイベントだけ（Shard 0） | 要らない |
 | 上の書き込み文に `FOR TENANT` / `TENANT` 句を書いたもの、または `PURGE TENANT` | テナント未指定トランザクション | 実行できない（`INVALID_REQUEST`）。リクエストの `tenant` を指定して送る | — |
-| `ACK` / `NAK` / `TERM` | テナント未指定トランザクション | テナントなしのイベントだけ。テナント ID を持つイベントの `receipt` はエラー（`TENANT_MISMATCH`） | 要らない |
+| `ACK` / `NAK` / `TERM` / `CANCEL` | テナント未指定トランザクション | テナントなしのイベントだけ。テナント ID を持つイベントの `receipt` はエラー（`TENANT_MISMATCH`） | 要らない |
 
 * 「対象に、テナント ID を持つイベントがあるか」は、その `Query` が読む Stream、DLQ、または、まだ見えていないイベントの全体で判定する。判定に使う条件は、`tenant` の条件だけである。`type` や `seq` などの条件は、使わない。条件に一致するかどうかで判定すると、読めないイベントの中身や位置が、エラーの有無から分かるためである。
 * テナントを使わないアプリは、横断の権限なしで、Shard 0 に対するすべての文を書ける。テナント ID を持つイベントが、ないためである。
@@ -118,13 +119,13 @@ CREATE TABLE invoices (
 | RPC | `ANY TENANT` を持つ | `ANY TENANT` を持たない | JWT がテナントに縛られている |
 | --- | --- | --- | --- |
 | `Consume` | その Consumer のイベントを、すべて受け取る | 未処理のイベントが、すべてテナントなしであれば、受け取る。テナント ID を持つイベントが 1 件でもあれば、断る | 断る |
-| `Settle` | どのイベントも決着できる | テナントなしのイベントだけを決着できる。テナント ID を持つイベントの `receipt` があれば、断る | 断る |
+| `Settle` | どのイベントも決着・取り消し・延長できる | テナントなしのイベントだけを決着・取り消し・延長できる。テナント ID を持つイベントの `receipt` があれば、断る | 断る |
 | `Control` | テナント ID では判断しない | テナント ID では判断しない | 自分のジョブとクエリを操作できる。`ALTER CLUSTER`、`PAUSE CONSUMER`、`RESUME CONSUMER` は実行できない |
 
 * 断る場合は、`PERMISSION_DENIED` を返す。
 * `Consume` は、配信するイベントを、認証情報によって絞らない。受け取れないイベントがある間は、購読を断る。購読の途中でそうなった場合は、ストリームを切る。権限の付け忘れに、エラーで気づけるようにするためである。「未処理」の意味は、[イベントの状態](consumers.ja.md#イベントの状態)にある。
-* `Settle` は、操作を適用する前に、すべての操作について権限を確かめる。1 つでも足りなければ、RPC の全体を断り、何も適用しない。無効な `receipt` は、権限の判定に含めない。
-* テナントに縛られた JWT では、購読できない。トランザクションの中の `ACK`、`NAK`、`TERM` も、エラー（`PERMISSION_DENIED`）とする。ワーカーは、アプリのプロセスだからである（[Stream と Consumer](objects.ja.md#stream-と-consumer)）。テナントに渡したトークンでは、自分のテナントのイベントを、`FROM <stream>` で読める。特定のテナントに専用の処理を割り当てるには、別の Stream と Consumer を使う（[配信と順序](consumers.ja.md#配信と順序)）。
+* `Settle` は、操作を適用する前に、すべての操作について権限を確かめる（[権限](security.ja.md#権限)）。1 つでも足りなければ、RPC の全体を断り、何も適用しない。その操作に有効でない `receipt` は、権限の判定に含めない。
+* テナントに縛られた JWT では、購読できず、`Settle` も実行できない。トランザクションの中の `ACK`、`NAK`、`TERM` も、エラー（`PERMISSION_DENIED`）とする（トランザクションの中の `CANCEL` は、自分のテナントのイベントに対して実行できる）。ワーカーは、アプリのプロセスだからである（[Stream と Consumer](objects.ja.md#stream-と-consumer)）。テナントに渡したトークンでは、自分のテナントのイベントを、`FROM <stream>` で読める。特定のテナントに専用の処理を割り当てるには、別の Stream と Consumer を使う（[配信と順序](consumers.ja.md#配信と順序)）。
 * `Control` の文の権限は、文が名指しする対象で判断する（[システムビューの閲覧範囲](security.ja.md#システムビューの閲覧範囲)）。見えない対象を名指しした場合は、その対象がない場合と同じエラー（`OBJECT_NOT_FOUND`）とする。
 
 ### 対話型トランザクションでの指定
@@ -204,7 +205,7 @@ PURGE TENANT 'tenant_42';
   * テナントごとの監視指標と、Consumer の配信状態
   * そのテナントの冪等キー
   * そのテナント ID で登録したジョブ。強制終了して、記録を消す（[ジョブ](jobs.ja.md)）
-* 削除したイベントは、Seek や Replay でも、再投入でも現れない。処理中のイベントの `receipt` は無効になり、ACK は拒否される（`RECEIPT_INVALID`）。
+* 削除したイベントは、Seek や Replay でも、再投入でも現れない。処理中のイベントおよびまだ見えていないイベントの `receipt` は無効になり、決着と `CANCEL` は拒否される（`RECEIPT_INVALID`）。
 * `TRUNCATE` と `PURGE TENANT` は、読んだ範囲を持たず、コミットの時点のデータを消す（[競合の条件](transactions.ja.md#競合の条件)）。消す量は、トランザクションの書き込みの上限に数えない（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
 * どちらも、他の操作と同じトランザクションで確定できる。
 * テナント ID を指定したトランザクションの中で、別の値を指定した場合はエラー（`TENANT_MISMATCH`）とする。

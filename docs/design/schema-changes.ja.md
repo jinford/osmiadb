@@ -204,7 +204,7 @@ DROP { SCHEMA | TABLE | STREAM | CONSUMER } [IF EXISTS] <名前> [CASCADE];
 | 文 | 既定の振る舞い | `CASCADE` を付けたとき |
 | --- | --- | --- |
 | `DROP TABLE` | テーブルと、そのテーブルの索引を削除する | 既定と同じ。未完了のジョブがある場合だけ異なる（下記） |
-| `DROP STREAM` | その Stream に Consumer が残っていればエラーとする。Consumer がなければ削除する | その Stream の Consumer と、その DLQ も削除する（Consumer が別の名前空間にあっても削除する） |
+| `DROP STREAM` | その Stream に Consumer が残っていればエラーとする。Consumer がなければ削除し、まだ見えていないイベントの `receipt` は無効になる | その Stream の Consumer と、その DLQ も削除する（Consumer が別の名前空間にあっても削除する） |
 | `DROP CONSUMER` | Consumer と、その DLQ を削除する。処理中のイベントの `receipt` は無効になる | 既定と同じ |
 | `DROP SCHEMA` | 中にテーブル、Stream、Consumer が残っていればエラーとする。空であれば削除する | 中のテーブル、Stream、Consumer のすべてを削除する |
 

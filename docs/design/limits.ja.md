@@ -152,13 +152,12 @@ Stream と Consumer の設定項目と、時間を指定する句が取れる値
 | `retry_delay_min` | 1 ミリ秒以上、`retry_delay_max` 以下 | 0 を許すと、失敗し続けるイベントを、待たずに配信し続ける |
 | `retry_delay_max` | `retry_delay_min` 以上、24 時間以下 | 再配信待ちのイベントは、`max_inflight_per_tenant` の枠と、順序キーを占め続ける。「翌日にやり直す」までを収める。それより先に延ばす処理は、時刻指定のイベントで書く |
 | `NAK` の `DELAY` | 0 以上、24 時間以下 | 0 は、すぐに再配信することを表す。上限は、`retry_delay_max` と同じ理由による |
-| `VISIBLE AT` | 制限なし | 過去の時刻は、コミットと同時に見える。未来の時刻は、`TIMESTAMP` で表せればよい |
+| `VISIBLE AT`、`VISIBLE AFTER` | 制限なし | 過去の時刻と 0 以下の期間は、コミットと同時に見える。未来の時刻は、`TIMESTAMP` で表せればよい（範囲を超える `VISIBLE AFTER` は `VALUE_OUT_OF_RANGE`） |
 | `cron` | 5 つの欄の cron 式、または `NULL` | 書ける式は、[cron 式](streams.ja.md#cron-式)にある。最も短い間隔は、1 分である |
 | `cron_time_zone` | IANA Time Zone Database の名前 | `TIMESTAMP` のタイムゾーン引数と同じである |
 | Append-Only テーブルの `TTL` 期間 | `1 day` 以上、または `NULL` | UTC 日単位の時間パーティションでファイル一括削除するため、パーティション粒度に合わせて最小 `1 day` とし、上限は設けない |
 
 * `retry_delay_min` と `retry_delay_max` の大小は、`CREATE` または `ALTER` を適用した後の値で確かめる。
-* 構造化 `Emit` の `visible_after` が負の場合は、過去の時刻を指定した場合と同じに扱う。
 * 設定項目の意味は、[`CREATE STREAM`](streams.ja.md#create-stream)と[`CREATE CONSUMER`](consumers.ja.md#create-consumer)にある。
 
 ## 型の上限

@@ -231,11 +231,10 @@ EXPLAIN SELECT e.name,
 | `UPDATE` | The number of the rows that `WHERE` matched. The rows whose values did not change also count | The rows of `RETURNING` |
 | `DELETE` | The number of the rows that it removed | The rows of `RETURNING` |
 | `EMIT` | The number of the events that it emitted. The events that `ON CONFLICT IGNORE` did not emit do not count | The rows of `RETURNING` |
-| `CANCEL` | The number of the events that it canceled (0 or 1) | None |
 | `REDRIVE CONSUMER` | The number of the events that it moved back from the DLQ | None |
 | `DELETE FROM dead_letters()` | The number of the events that it removed | The rows of `RETURNING` |
 | `CREATE TOKEN` | None (returns `0`) | One row with the column `token` (`STRING`) |
-| `TRUNCATE TABLE`, `ACK`, `NAK`, `TERM`, `SEEK CONSUMER`, `TRUNCATE STREAM`, `PURGE TENANT`, `CREATE SCHEMA`, `DROP SCHEMA`, `CREATE TABLE`, `CREATE APPEND ONLY TABLE`, `ALTER TABLE`, `DROP TABLE`, `CREATE INDEX`, `ALTER INDEX`, `DROP INDEX`, `CREATE STREAM`, `ALTER STREAM`, `DROP STREAM`, `CREATE CONSUMER`, `ALTER CONSUMER`, `DROP CONSUMER`, `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `DROP TOKEN`, `CREATE TOKEN ISSUER`, `ALTER TOKEN ISSUER`, `DROP TOKEN ISSUER`, `PAUSE JOB`, `RESUME JOB`, `KILL JOB`, `PAUSE CONSUMER`, `RESUME CONSUMER`, `KILL QUERY`, `ALTER CLUSTER`, `BEGIN`, `COMMIT`, `ROLLBACK` | None (returns `0`) | None |
+| `TRUNCATE TABLE`, `CANCEL`, `ACK`, `NAK`, `TERM`, `SEEK CONSUMER`, `TRUNCATE STREAM`, `PURGE TENANT`, `CREATE SCHEMA`, `DROP SCHEMA`, `CREATE TABLE`, `CREATE APPEND ONLY TABLE`, `ALTER TABLE`, `DROP TABLE`, `CREATE INDEX`, `ALTER INDEX`, `DROP INDEX`, `CREATE STREAM`, `ALTER STREAM`, `DROP STREAM`, `CREATE CONSUMER`, `ALTER CONSUMER`, `DROP CONSUMER`, `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `DROP TOKEN`, `CREATE TOKEN ISSUER`, `ALTER TOKEN ISSUER`, `DROP TOKEN ISSUER`, `PAUSE JOB`, `RESUME JOB`, `KILL JOB`, `PAUSE CONSUMER`, `RESUME CONSUMER`, `KILL QUERY`, `ALTER CLUSTER`, `BEGIN`, `COMMIT`, `ROLLBACK` | None (returns `0`) | None |
 <!-- defgen end: defs/statements.txtpb#results -->
 
 * `INSERT` の `DO NOTHING` と `DO UPDATE` は、[upsert](#upsert)にある。
