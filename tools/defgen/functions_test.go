@@ -8,36 +8,7 @@ import (
 const (
 	functionsPath       = "defs/functions.txtpb"
 	functionsSchemaFile = "proto/osmia/defs/v1/functions.proto"
-	expressionsDoc      = "docs/design/expressions.ja.md"
 )
-
-func TestRendersTheFunctions(t *testing.T) {
-	t.Parallel()
-	doc := readFile(t, "../../"+expressionsDoc)
-	for _, row := range []string{
-		// A parameter that a call can leave out.
-		"| `substring(s, start [, len])` | `STRING`, `INT64` [, `INT64`] | `STRING` |",
-		// Signatures with one result.
-		"| `abs(x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | Same type as the argument |",
-		// A form of a type that a rule of the result uses.
-		"| `round(x, s)` | `DECIMAL(p, s0)`, an integer literal | `DECIMAL(38, s)` |",
-		// Parameters that repeat.
-		"| `json_object(k1, v1, ...)` | `STRING`, every type but a `Map` whose keys are not `STRING`, ... | `JSON` |",
-		// No parameter.
-		"| `uuidv7()` | None | `UUID` |",
-		// Aggregate functions: *, DISTINCT, a result for each signature, and
-		// the result over no rows.
-		"| `count(*)` | — | `INT64` | `0` | Counts every row |\n",
-		"| `sum([DISTINCT] x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | `INT64` / `UINT64` / `DECIMAL(38, s)` / `FLOAT64` | `NULL` |",
-		"| `min(x)` | Every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |\n",
-		// A table function.
-		"| `unnest(arr)` | Turns the elements of an `Array(T)` into rows, in their order |\n",
-	} {
-		if !strings.Contains(doc, row) {
-			t.Errorf("%s has no row that contains %q", expressionsDoc, row)
-		}
-	}
-}
 
 // The Go code of the functions has a method of an interface for each
 // signature of each function of a kind, and calls it for the signature.
@@ -63,9 +34,6 @@ func TestGeneratesAKernelForEachSignature(t *testing.T) {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q", line)
 		}
-	}
-	if row := "| `byte_length(x)` | `STRING` / `BYTES` / `UUID` | `INT64` |"; !strings.Contains(string(want[expressionsDoc]), row) {
-		t.Errorf("%s has no row that contains %q", expressionsDoc, row)
 	}
 }
 
@@ -270,11 +238,6 @@ func TestRejectsABrokenListOfFunctions(t *testing.T) {
 			want: "defs/functions.txtpb: the kind FUNCTION_KIND_WINDOW is not one that defgen knows",
 		},
 		{
-			name: "a group with the name of another table",
-			edit: edit(functionsSchemaFile, "  FUNCTION_GROUP_LAST_INSERT = 7;\n", "  FUNCTION_GROUP_LAST_INSERT = 7;\n  // Aggregates.\n  FUNCTION_GROUP_AGGREGATE = 8;\n"),
-			want: "defs/functions.txtpb: the group FUNCTION_GROUP_AGGREGATE has the name of the table defs/functions.txtpb#aggregate",
-		},
-		{
 			name: "arguments of another message",
 			edit: edit(functionsSchemaFile, "  repeated ArgType args = 1;", "  repeated Param args = 1;"),
 			want: "defs/functions.txtpb: the field osmia.defs.v1.Signature.args must be a osmia.defs.v1.ArgType",
@@ -283,14 +246,6 @@ func TestRejectsABrokenListOfFunctions(t *testing.T) {
 			name: "a function with another field",
 			edit: edit(functionsSchemaFile, "  repeated Form forms = 5;\n", "  repeated Form forms = 5;\n  string note = 6;\n"),
 			want: "defs/functions.txtpb: the message osmia.defs.v1.Function must have exactly these fields, in this order",
-		},
-		{
-			name: "a range that names no table",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, expressionsDoc, "defgen begin: defs/functions.txtpb#numeric", "defgen begin: defs/functions.txtpb#numbers")
-				replace(t, dir, expressionsDoc, "defgen end: defs/functions.txtpb#numeric", "defgen end: defs/functions.txtpb#numbers")
-			},
-			want: "the source defs/functions.txtpb#numbers must name a table of the list after \"#\", one of string, numeric, time, json, array, id, last_insert, aggregate, table",
 		},
 	})
 }

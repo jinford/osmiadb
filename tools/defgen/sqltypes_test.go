@@ -5,11 +5,7 @@ import (
 	"testing"
 )
 
-const (
-	sqlTypesSchemaFile = "proto/osmia/defs/v1/sqltypes.proto"
-	typesDoc           = "docs/design/types.ja.md"
-	apiDoc             = "docs/design/api.ja.md"
-)
+const sqlTypesSchemaFile = "proto/osmia/defs/v1/sqltypes.proto"
 
 // edit returns an edit of a tree that replaces old with new in the file
 // name. old is the first match in the file.
@@ -38,34 +34,6 @@ func wantRefusals(t *testing.T, tests []refusal) {
 	}
 }
 
-func TestRendersTheTypes(t *testing.T) {
-	t.Parallel()
-	for doc, rows := range map[string][]string{
-		typesDoc: {
-			"| `BOOL` | A truth value (`TRUE` / `FALSE`) | ○ | ○ (`FALSE < TRUE`) | ○ | ○ | ○ | `TRUE` |\n",
-			"| `INT64` | A signed 64-bit integer (`-2⁶³` to `2⁶³ - 1`) | ○ | ○ | ○ | ○ | ○ | `42`, `-1` |\n",
-			"| `TIMESTAMP` / `TIMESTAMP('<tz>')` |",
-			"| `Array(T)` | A sequence of values of one type (`T` is not `Array`, `JSON`, or `Nullable`) | ○ | × | × | ○ (multi-valued) | × | `ARRAY['a', 'b']` |\n",
-			"| `REF(<table>)` |",
-		},
-		apiDoc: {
-			"| `DECIMAL(p, s)` | `string` |\n",
-			"| `UUID` | `string` (the standard form in lowercase) |\n",
-			"| `TIMESTAMP` | `google.protobuf.Timestamp` |\n",
-			"| `Array(T)` | `ArrayValue` (`repeated Value`) |\n",
-			// A type with no field of its own shows its note alone.
-			"| `REF(<table>)` | The field of the type of the primary key of the table |\n",
-		},
-	} {
-		got := readFile(t, "../../"+doc)
-		for _, row := range rows {
-			if !strings.Contains(got, row) {
-				t.Errorf("%s has no row that contains %q", doc, row)
-			}
-		}
-	}
-}
-
 func TestGeneratesTheCapabilitiesOfTheTypes(t *testing.T) {
 	t.Parallel()
 	dir := sourceTree(t)
@@ -82,10 +50,6 @@ func TestGeneratesTheCapabilitiesOfTheTypes(t *testing.T) {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q", line)
 		}
-	}
-	doc := string(want[typesDoc])
-	if row := "| `JSON` | A valid JSON document | ○ (by the content) | ○ | × | × | ○ |"; !strings.Contains(doc, row) {
-		t.Errorf("%s has no row that contains %q", typesDoc, row)
 	}
 }
 
@@ -171,14 +135,6 @@ func TestRejectsABrokenListOfTypes(t *testing.T) {
 			name: "a retired name",
 			edit: edit(sqlTypesPath, "\ntypes {", "\nretired: \"BOOL\"\ntypes {"),
 			want: `defs/sqltypes.txtpb: item 1 of types: the name "BOOL" is retired`,
-		},
-		{
-			name: "a range that names no table",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, typesDoc, "defgen begin: defs/sqltypes.txtpb#types", "defgen begin: defs/sqltypes.txtpb#kinds")
-				replace(t, dir, typesDoc, "defgen end: defs/sqltypes.txtpb#types", "defgen end: defs/sqltypes.txtpb#kinds")
-			},
-			want: "the source defs/sqltypes.txtpb#kinds must name a table of the list after \"#\": defs/sqltypes.txtpb#types or defs/sqltypes.txtpb#protobuf",
 		},
 		{
 			name: "a rule with no comment",

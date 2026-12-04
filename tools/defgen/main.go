@@ -1,5 +1,5 @@
-// Command defgen generates code and the generated ranges of the documents
-// from the definition files. It runs from the root of the repository.
+// Command defgen generates code from the definition files. It runs from the
+// root of the repository.
 //
 // Usage:
 //
@@ -19,12 +19,6 @@
 //     that build and read the keys, in internal/format/keyspace.
 //   - For the list of errors defs/reasons.txtpb, also a Go package in
 //     api/go/reasons for the official Go SDK.
-//   - Each generated range in the Markdown files under docs. A range starts
-//     with the line "<!-- defgen begin: <source> -->" and ends with the line
-//     "<!-- defgen end: <source> -->". <source> is the path of the source file
-//     from the root of the repository. For a list with more than one table,
-//     the source also names the table after "#", as in
-//     "defs/reasons.txtpb#errors" and "defs/events.txtpb#audit".
 //
 // defgen checks every source before it writes anything. When a source breaks
 // a rule, defgen writes nothing.
@@ -134,19 +128,15 @@ func generate(root fs.FS) (_ outputs, err error) {
 	return want, nil
 }
 
-// listOutputs reads and checks every list and every document of root. It
-// returns the outputs that they give: each document that has a generated
-// range, and the Go code of each list. When root has a list, listOutputs
-// calls schemas for the compiled Protobuf files of the buf workspace.
+// listOutputs reads and checks every list of root, and returns the Go code of
+// each list. When root has a list, listOutputs calls schemas for the compiled
+// Protobuf files of the buf workspace.
 func listOutputs(root fs.FS, schemas func() (*protoregistry.Files, error)) (outputs, error) {
 	lists, err := readLists(root, schemas)
 	if err != nil {
 		return nil, err
 	}
 	want := outputs{}
-	if err := renderDocs(root, lists, want); err != nil {
-		return nil, err
-	}
 	for _, l := range lists {
 		files, err := l.goFiles()
 		if err != nil {

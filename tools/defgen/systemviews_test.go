@@ -5,41 +5,10 @@ import (
 	"testing"
 )
 
-const (
-	systemViewsPath = "defs/systemviews.txtpb"
-	systemViewsDoc  = "docs/design/system-views.ja.md"
-	securityDoc     = "docs/design/security.ja.md"
-)
+const systemViewsPath = "defs/systemviews.txtpb"
 
-func TestRendersTheSystemViews(t *testing.T) {
-	t.Parallel()
-	for doc, rows := range map[string][]string{
-		systemViewsDoc: {
-			// A column shows Nullable and the elements of an Array in its type.
-			"| `backup_lag` | `Nullable(INTERVAL)` | The delay since the last send of the backup completed. `NULL` when no backup is set |\n",
-			"| `columns` | `Array(STRING)` | The columns of the index, in order (a descending column has `DESC`) |\n",
-		},
-		sqlDoc: {
-			"| `key_type` | `Nullable(STRING)` | The kind of the key that it reads with:",
-			"| `range_columns` | `Array(STRING)` | The columns that narrow the range that it reads, in order.",
-		},
-		// A rule of access lists its views, in the order of the list.
-		securityDoc: {
-			"| Per tenant | `system.table_tenants`, `system.stream_tenants`, `system.consumer_tenants`, `system.inflight` | Read by the rules of a table that declares `TENANT BY tenant`.",
-			"| Shards, statement statistics, settings, authentication and privileges | `system.shards`, `system.settings`, `system.statement_stats`, `system.tokens`,",
-		},
-	} {
-		content := readFile(t, "../../"+doc)
-		for _, row := range rows {
-			if !strings.Contains(content, row) {
-				t.Errorf("%s has no row that contains %q", doc, row)
-			}
-		}
-	}
-}
-
-// A view that the list adds gives a method of the interface of the handlers,
-// a row type, and rows of the tables.
+// A view that the list adds gives a method of the interface of the handlers
+// and a row type.
 func TestGeneratesAHandlerAndARowForEachView(t *testing.T) {
 	t.Parallel()
 	dir := sourceTree(t)
@@ -52,7 +21,6 @@ func TestGeneratesAHandlerAndARowForEachView(t *testing.T) {
 }
 views {
   name: "statement_stats"`)
-	replace(t, dir, systemViewsDoc, "## 文の統計\n", "<!-- defgen begin: defs/systemviews.txtpb#sessions -->\n| 列 | 型 | 内容 |\n| --- | --- | --- |\n<!-- defgen end: defs/systemviews.txtpb#sessions -->\n\n## 文の統計\n")
 	want, err := listOutputsOf(t, dir)
 	if err != nil {
 		t.Fatalf("defgen refused the sources: %v", err)
@@ -70,14 +38,6 @@ views {
 	} {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q", line)
-		}
-	}
-	for doc, rows := range map[string][]string{
-		systemViewsDoc: {"| `role_names` | `Array(STRING)` | The roles of the credential |\n| `ended_at` | `Nullable(TIMESTAMP)` | The time at which it ended |\n<!-- defgen end: defs/systemviews.txtpb#sessions -->\n"},
-		securityDoc:    {"| Jobs and running queries | `system.jobs`, `system.queries`, `system.sessions` |"},
-	} {
-		if !strings.Contains(string(want[doc]), rows[0]) {
-			t.Errorf("%s has no row that contains %q", doc, rows[0])
 		}
 	}
 }
@@ -132,11 +92,6 @@ func TestRejectsABrokenListOfSystemViews(t *testing.T) {
 			name: "a view whose name is not unique",
 			edit: edit(systemViewsPath, `name: "roles"`, `name: "tokens"`),
 			want: `defs/systemviews.txtpb: view 21: the name "tokens" is not unique`,
-		},
-		{
-			name: "a view with the name of the table of the rules",
-			edit: edit(systemViewsPath, `name: "roles"`, `name: "access"`),
-			want: `defs/systemviews.txtpb: view 21: the name "access" is the name of the table of the rules of access`,
 		},
 		{
 			name: "a view of an access that is not in the list",
@@ -245,24 +200,6 @@ func TestRejectsABrokenListOfSystemViews(t *testing.T) {
 			name: "a statement that is not unique",
 			edit: edit(systemViewsPath, explain, explain+"  columns { name: \"x\" type: \"STRING\" description: \"X\" }\n}\n"+explain),
 			want: `defs/systemviews.txtpb: statement 2: the name "EXPLAIN" is not unique`,
-		},
-		{
-			name: "a statement whose table is the table of a view",
-			edit: edit(systemViewsPath, `name: "roles"`, `name: "explain"`),
-			want: "defs/systemviews.txtpb: statement 1: the table explain of EXPLAIN is also the table of a view or of the rules of access",
-		},
-		{
-			name: "a view with no range in the documents",
-			edit: edit(systemViewsPath, "views {\n"+roles, "views {\n  name: \"extra\"\n  access: \"operator\"\n  columns { name: \"x\" type: \"STRING\" description: \"X\" }\n}\nviews {\n"+roles),
-			want: "no document under docs has a range for defs/systemviews.txtpb#extra",
-		},
-		{
-			name: "a table that the list does not have",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, systemViewsDoc, "<!-- defgen begin: defs/systemviews.txtpb#roles -->", "<!-- defgen begin: defs/systemviews.txtpb#role -->")
-				replace(t, dir, systemViewsDoc, "<!-- defgen end: defs/systemviews.txtpb#roles -->", "<!-- defgen end: defs/systemviews.txtpb#role -->")
-			},
-			want: "the source defs/systemviews.txtpb#role must name a table of the list after \"#\"",
 		},
 	})
 }

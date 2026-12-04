@@ -8,22 +8,6 @@ import (
 
 const keysPath = "defs/keys.txtpb"
 
-func TestRendersTheListOfKeys(t *testing.T) {
-	t.Parallel()
-	const doc = "docs/design/architecture.ja.md"
-	got := readFile(t, "../../"+doc)
-	for _, row := range []string{
-		"| `table_row` | `01` | table ID, tenant ID, primary key | The row | One row of a table | data |\n",
-		"| The definition of one namespace, table, Stream, or Consumer | catalog |\n",
-		"| `index_entry` | `02` | table ID, index ID, tenant ID, indexed values, primary key | Empty |",
-		"| `id_counter` | `0a` | None | ",
-	} {
-		if !strings.Contains(got, row) {
-			t.Errorf("%s has no row %q", doc, row)
-		}
-	}
-}
-
 func TestGeneratesTheTagAndTheEndOfEachKind(t *testing.T) {
 	t.Parallel()
 	dir := sourceTree(t)

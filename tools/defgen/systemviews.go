@@ -17,12 +17,6 @@ import (
 // names its statements, so its reader reads it too.
 const statementsPath = "defs/statements.txtpb"
 
-// accessTable is the table of the list of the system views that shows the
-// rules of who can read the views. Each view and each statement of the list
-// also has a table, which the name of the view, or the name of the statement
-// in lower case with "_" for each space, names.
-const accessTable = "access"
-
 // The rule of the access tenant: a view of that access is read by the rules
 // of a table that declares TENANT BY tenant, so it has the column tenant.
 const (
@@ -66,8 +60,8 @@ type viewDef struct {
 
 // rowsDef is the rows of a statement whose rows have fixed columns.
 type rowsDef struct {
-	name, ident, table string
-	columns            []*columnDef
+	name, ident string
+	columns     []*columnDef
 }
 
 // columnDef is one column of a view or of the rows of a statement.
@@ -240,8 +234,6 @@ func (l *systemViewList) readView(m protoreflect.Message, s systemViewSchema, ty
 		return nil, fmt.Errorf("the name %q must be lower case letters and digits, with one \"_\" between the words", v.name)
 	case slices.ContainsFunc(l.views, func(o *viewDef) bool { return o.name == v.name }):
 		return nil, fmt.Errorf("the name %q is not unique", v.name)
-	case v.name == accessTable:
-		return nil, fmt.Errorf("the name %q is the name of the table of the rules of access", v.name)
 	}
 	v.ident = goName(v.name)
 	access := m.Get(s.view[1]).String()
@@ -276,10 +268,6 @@ func (l *systemViewList) readRows(m protoreflect.Message, s systemViewSchema, ty
 		return nil, fmt.Errorf("the name %q is not unique", r.name)
 	}
 	r.ident = statementIdent(r.name)
-	r.table = strings.ToLower(strings.ReplaceAll(r.name, " ", "_"))
-	if r.table == accessTable || slices.ContainsFunc(l.views, func(v *viewDef) bool { return v.name == r.table }) {
-		return nil, fmt.Errorf("the table %s of %s is also the table of a view or of the rules of access", r.table, r.name)
-	}
 	cols, err := readColumns(m.Get(s.rows[1]).List(), s.column, types)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", r.name, err)
@@ -392,54 +380,6 @@ func (l *systemViewList) checkIdents() error {
 		}
 	}
 	return nil
-}
-
-// tables returns the names of the tables of the list. Each must have a range
-// in the documents.
-func (l *systemViewList) tables() []string {
-	out := []string{accessTable}
-	for _, v := range l.views {
-		out = append(out, v.name)
-	}
-	for _, r := range l.statements {
-		out = append(out, r.table)
-	}
-	return out
-}
-
-// rows returns the lines of one table range of the list: the rules of who
-// can read the views, or the columns of a view or of the rows of a
-// statement.
-func (l *systemViewList) rows(table string, body []string) ([]string, error) {
-	src := l.path + "#" + table
-	if table == accessTable {
-		var cells [][]string
-		for _, a := range l.accesses {
-			var names []string
-			for _, v := range l.views {
-				if v.access == a {
-					names = append(names, "system."+v.name)
-				}
-			}
-			cells = append(cells, []string{a.title, codeSpans(names), a.description})
-		}
-		return tableRows(src, 3, body, cells)
-	}
-	var cols []*columnDef
-	if i := slices.IndexFunc(l.views, func(v *viewDef) bool { return v.name == table }); i >= 0 {
-		cols = l.views[i].columns
-	}
-	if i := slices.IndexFunc(l.statements, func(r *rowsDef) bool { return r.table == table }); i >= 0 {
-		cols = l.statements[i].columns
-	}
-	if cols == nil {
-		return nil, fmt.Errorf("the source %s must name a table of the list after \"#\": %s, the name of a view without \"system.\", or the name of a statement in lower case", src, accessTable)
-	}
-	cells := make([][]string, len(cols))
-	for i, c := range cols {
-		cells[i] = []string{codeSpan(c.name), codeSpan(c.typeName()), c.description}
-	}
-	return tableRows(src, 3, body, cells)
 }
 
 // goFiles returns the Go package of the list.

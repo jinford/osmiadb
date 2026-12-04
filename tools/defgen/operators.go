@@ -14,30 +14,15 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
-// The tables of the list of the operators. A source names one of them after
-// "#". The table of the operators shows the groups of operators that have no
-// table of their own; groupTables names the groups that have one.
-const (
-	operatorsTable  = "operators"
-	precedenceTable = "precedence"
-	decimalTable    = "decimal"
-	timesTable      = "time"
-)
-
 // groupTables maps the name of a group of operators, without the prefix of
 // the enum, to the table that shows its operators, or to "" when only the
-// table of the precedence shows them. Every other group is a row of the table
-// of the operators.
+// precedence list includes them.
 var groupTables = map[string]string{"string": "string", "json": "json", "access": ""}
 
-// The values of the enums of the list that the tables depend on, without the
-// prefix of the enum.
+// The values of the Fixity enum without the prefix.
 const (
-	fixityPrefix  = "prefix"
-	fixityInfix   = "infix"
-	formTableOps  = "operators"
-	formTableTime = "times"
-	decimalType   = "DECIMAL"
+	fixityPrefix = "prefix"
+	fixityInfix  = "infix"
 )
 
 // operatorIdents are the identifiers that the Go code of the list of the
@@ -402,171 +387,6 @@ func (l *operatorList) checkGroups() error {
 		methods[f.method] = f.text()
 	}
 	return nil
-}
-
-// display returns how a table writes the operator: its spellings in code
-// spans, the other spellings in parentheses. A prefix operator with the
-// spelling of an infix operator is "unary".
-func (l *operatorList) display(o *operatorDef) string {
-	s := codeSpan(o.syntax[0])
-	for _, other := range o.syntax[1:] {
-		s += " (" + codeSpan(other) + ")"
-	}
-	if o.fixity.short == fixityPrefix && slices.ContainsFunc(l.operators, func(x *operatorDef) bool {
-		return x.fixity.short == fixityInfix && x.syntax[0] == o.syntax[0]
-	}) {
-		s = "unary " + s
-	}
-	return s
-}
-
-// typesText returns the types that the operands of the operator take: the
-// names of the types of the first operands of its forms that the table of the
-// operators lists, or the text of its rule.
-func (o *operatorDef) typesText() string {
-	if o.operandRule != nil {
-		return o.operandRule.text
-	}
-	var names []string
-	for _, f := range o.forms {
-		if span := codeSpan(f.operands[0].name); f.table.short == formTableOps && !slices.Contains(names, span) {
-			names = append(names, span)
-		}
-	}
-	return strings.Join(names, ", ")
-}
-
-// rows returns the lines of one table range of the list of the operators.
-func (l *operatorList) rows(table string, body []string) ([]string, error) {
-	src := l.path + "#" + table
-	var cells [][]string
-	switch table {
-	case operatorsTable:
-		for _, g := range l.groups {
-			if _, own := groupTables[g.short]; !own {
-				cells = append(cells, l.groupRow(g))
-			}
-		}
-		return tableRows(src, 3, body, cells)
-	case "string":
-		for _, o := range l.operators {
-			if o.group.short == "string" {
-				cells = append(cells, []string{l.display(o), capital(o.typesText()), o.description})
-			}
-		}
-		return tableRows(src, 3, body, cells)
-	case "json":
-		for _, o := range l.operators {
-			if o.group.short == "json" {
-				cells = append(cells, []string{codeSpan(o.usage), capital(o.result.text()), o.description})
-			}
-		}
-		return tableRows(src, 3, body, cells)
-	case precedenceTable:
-		for _, v := range l.levels {
-			ops := make([]string, len(v.operators))
-			for i, o := range v.operators {
-				ops[i] = l.display(o)
-			}
-			cells = append(cells, []string{capital(strings.Join(ops, ", ")), v.assoc.text})
-		}
-		return tableRows(src, 2, body, cells)
-	case decimalTable:
-		// The forms of a binary operator whose operands are both DECIMAL.
-		for _, run := range l.formRuns(func(f *opFormDef) bool {
-			return f.table.short == formTableOps && len(f.operands) == 2 && !slices.ContainsFunc(f.operands, func(t *sqlType) bool { return t.name != decimalType })
-		}) {
-			ops := make([]string, len(run))
-			for i, f := range run {
-				ops[i] = l.display(f.op)
-			}
-			cells = append(cells, []string{strings.Join(ops, ", "), withRule(capital(run[0].result.text()), run[0].description)})
-		}
-		return tableRows(src, 2, body, cells)
-	case timesTable:
-		for _, run := range l.formRuns(func(f *opFormDef) bool { return f.table.short == formTableTime }) {
-			uses := make([]string, len(run))
-			for i, f := range run {
-				uses[i] = codeSpan(f.text())
-			}
-			cells = append(cells, []string{strings.Join(uses, ", "), capital(run[0].result.text()), run[0].description})
-		}
-		return tableRows(src, 3, body, cells)
-	}
-	return nil, fmt.Errorf("the source %s must name a table of the list after \"#\", one of %s, string, json, %s, %s, %s", src, operatorsTable, precedenceTable, decimalTable, timesTable)
-}
-
-// formRuns returns the forms that keep returns true for, in the order of the
-// list, in runs: each run is the forms next to each other that have the same
-// result and the same description, so that one row of a table shows them.
-func (l *operatorList) formRuns(keep func(f *opFormDef) bool) [][]*opFormDef {
-	var runs [][]*opFormDef
-	for _, f := range l.forms {
-		if !keep(f) {
-			continue
-		}
-		if n := len(runs); n > 0 {
-			last := runs[n-1][0]
-			if last.result.text() == f.result.text() && last.description == f.description {
-				runs[n-1] = append(runs[n-1], f)
-				continue
-			}
-		}
-		runs = append(runs, []*opFormDef{f})
-	}
-	return runs
-}
-
-// withRule returns the text s, and the rule after it as another sentence.
-func withRule(s, rule string) string {
-	if rule == "" {
-		return s
-	}
-	return s + ". " + rule
-}
-
-// groupRow returns the cells of the row of the group g in the table of the
-// operators: the name of the group, its operators, and the types of their
-// operands with the rules that they add. When the operators take different
-// types, the cell gives the types of each run of operators that take the same
-// ones.
-func (l *operatorList) groupRow(g *enumText) []string {
-	var ops []*operatorDef
-	for _, o := range l.operators {
-		if o.group == g {
-			ops = append(ops, o)
-		}
-	}
-	displays := make([]string, len(ops))
-	var runs [][]int // the indexes of the operators of each run
-	for i, o := range ops {
-		displays[i] = l.display(o)
-		if n := len(runs); n > 0 && ops[runs[n-1][0]].typesText() == o.typesText() {
-			runs[n-1] = append(runs[n-1], i)
-			continue
-		}
-		runs = append(runs, []int{i})
-	}
-	cell := ops[0].typesText()
-	if len(runs) > 1 {
-		parts := make([]string, len(runs))
-		for i, run := range runs {
-			names := make([]string, len(run))
-			for j, k := range run {
-				names[j] = displays[k]
-			}
-			parts[i] = strings.Join(names, ", ") + ": " + ops[run[0]].typesText()
-		}
-		cell = strings.Join(parts, "; ")
-	}
-	var notes []string
-	for _, o := range ops {
-		if o.description != "" && !slices.Contains(notes, o.description) {
-			notes = append(notes, o.description)
-			cell = withRule(cell, o.description)
-		}
-	}
-	return []string{g.text, capital(strings.Join(displays, ", ")), capital(cell)}
 }
 
 // goFiles returns the Go package of the list.

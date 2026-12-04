@@ -22,13 +22,6 @@ const (
 	kindTable     = "table"
 )
 
-// The tables of the list of the functions other than the tables of the
-// groups of the scalar functions. A source names a table after "#".
-const (
-	aggregateTable = "aggregate"
-	tableFuncTable = "table"
-)
-
 // functionIdents are the identifiers that the Go code of the list of the
 // functions declares for itself, other than the constants of its enums. No
 // function can give one of them.
@@ -126,11 +119,6 @@ func readFunctions(root fs.FS, p string, files *protoregistry.Files) (source, er
 		k.ident = "Kind" + goName(k.short)
 		if k.short != kindScalar && k.short != kindAggregate && k.short != kindTable {
 			return nil, fmt.Errorf("%s: the kind %s is not one that defgen knows: %s, %s, or %s", p, k.name, kindScalar, kindAggregate, kindTable)
-		}
-	}
-	for _, g := range l.groups {
-		if g.short == aggregateTable || g.short == tableFuncTable {
-			return nil, fmt.Errorf("%s: the group %s has the name of the table %s#%s", p, g.name, p, g.short)
 		}
 	}
 	msg, err := unmarshal(p, md, data)
@@ -361,7 +349,7 @@ func (f *functionDef) checkSignatures() error {
 			n++
 			parts := []string{strconv.Itoa(len(sig.args)), strconv.FormatBool(form.star)}
 			for _, a := range sig.args {
-				parts = append(parts, a.text())
+				parts = append(parts, a.key())
 			}
 			key := strings.Join(parts, "\x00")
 			if other, ok := seen[key]; ok {
@@ -431,125 +419,6 @@ func (l *functionList) checkIdents() error {
 		idents[f.ident] = "the function " + f.name
 	}
 	return nil
-}
-
-// rows returns the lines of one table range of the list of the functions:
-// the scalar functions of a group, the aggregate functions, or the table
-// functions. Each form is a row.
-func (l *functionList) rows(table string, body []string) ([]string, error) {
-	src := l.path + "#" + table
-	var cells [][]string
-	switch {
-	case table == aggregateTable:
-		for _, f := range l.functions {
-			for _, form := range f.forms {
-				if f.kind.short == kindAggregate {
-					cells = append(cells, []string{f.call(form), capital(form.argsText()), capital(form.resultText()), form.empty.text, form.description})
-				}
-			}
-		}
-		return tableRows(src, 5, body, cells)
-	case table == tableFuncTable:
-		for _, f := range l.functions {
-			for _, form := range f.forms {
-				if f.kind.short == kindTable {
-					cells = append(cells, []string{f.call(form), form.description})
-				}
-			}
-		}
-		return tableRows(src, 2, body, cells)
-	case slices.ContainsFunc(l.groups, func(g *enumText) bool { return g.short == table }):
-		for _, f := range l.functions {
-			for _, form := range f.forms {
-				if f.group != nil && f.group.short == table {
-					cells = append(cells, []string{f.call(form), capital(form.argsText()), capital(form.resultText()), form.description})
-				}
-			}
-		}
-		return tableRows(src, 4, body, cells)
-	}
-	names := []string{}
-	for _, g := range l.groups {
-		names = append(names, g.short)
-	}
-	names = append(names, aggregateTable, tableFuncTable)
-	return nil, fmt.Errorf("the source %s must name a table of the list after \"#\", one of %s", src, strings.Join(names, ", "))
-}
-
-// call returns the cell of a call of the function in the form, such as
-// `substring(s, start [, len])`.
-func (f *functionDef) call(form *formDef) string {
-	names := make([]string, len(form.params))
-	for i, p := range form.params {
-		names[i] = p.name
-	}
-	args := form.join(names)
-	if form.star {
-		args = "*"
-	}
-	if form.distinct {
-		args = "[DISTINCT] " + args
-	}
-	return codeSpan(f.name + "(" + args + ")")
-}
-
-// join joins one text for each parameter of the form, as a call writes the
-// arguments: the text of an optional parameter in brackets, and "..." after
-// the parameters that repeat.
-func (form *formDef) join(texts []string) string {
-	var b strings.Builder
-	variadic := false
-	for i, t := range texts {
-		switch {
-		case form.params[i].optional && i == 0:
-			b.WriteString("[" + t + "]")
-		case form.params[i].optional:
-			b.WriteString(" [, " + t + "]")
-		case i > 0:
-			b.WriteString(", " + t)
-		default:
-			b.WriteString(t)
-		}
-		variadic = variadic || form.params[i].variadic
-	}
-	if variadic {
-		b.WriteString(", ...")
-	}
-	return b.String()
-}
-
-// argsText returns the cell of the types of the arguments: the types of each
-// signature, separated by " / ".
-func (form *formDef) argsText() string {
-	switch {
-	case form.star:
-		return "—"
-	case len(form.params) == 0:
-		return "None"
-	}
-	sigs := make([]string, len(form.signatures))
-	for i, sig := range form.signatures {
-		texts := make([]string, len(sig.args))
-		for j, a := range sig.args {
-			texts[j] = a.text()
-		}
-		sigs[i] = form.join(texts)
-	}
-	return strings.Join(sigs, " / ")
-}
-
-// resultText returns the cell of the type of the result: the type when every
-// signature has the same one, or the type of each signature, separated by
-// " / ".
-func (form *formDef) resultText() string {
-	texts := make([]string, len(form.signatures))
-	for i, sig := range form.signatures {
-		texts[i] = sig.result.text()
-	}
-	if slices.Equal(slices.Compact(slices.Clone(texts)), texts[:1]) {
-		return texts[0]
-	}
-	return strings.Join(texts, " / ")
 }
 
 // text returns the signature of the form of the function f as a comment

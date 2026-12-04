@@ -5,35 +5,8 @@ import (
 	"testing"
 )
 
-const sqlDoc = "docs/design/sql.ja.md"
-
-func TestRendersTheStatements(t *testing.T) {
-	t.Parallel()
-	doc := readFile(t, "../../"+sqlDoc)
-	for _, row := range []string{
-		// A class lists its statements, in the order of the list.
-		"| Query | `SELECT`, `EXPLAIN` | ○ |\n| Table DML | `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE TABLE` | ○ |\n",
-		"| Transaction control | `BEGIN`, `COMMIT`, `ROLLBACK` | × |\n",
-		// A class has a cell for each RPC, and one for the tenant ID.
-		"| Query | ○ | ○ | × | ○ |\n",
-		"| DDL | × | ○ | × | × |\n",
-		"| Operational control | × | × | ○ | × |\n",
-		// The statements with the same count and rows share a row.
-		"| `SELECT`, `EXPLAIN` | The number of the rows that it returns | The rows of the result |\n",
-		"| `CREATE TOKEN` | None (returns `0`) | One row with the column `token` (`STRING`) |\n",
-		// The statements that return neither a count nor rows are the last
-		// row.
-		"| `TRUNCATE TABLE`, `CANCEL`, `ACK`, `NAK`, `TERM`, `SEEK CONSUMER`,",
-		"`BEGIN`, `COMMIT`, `ROLLBACK` | None (returns `0`) | None |\n<!-- defgen end: defs/statements.txtpb#results -->\n",
-	} {
-		if !strings.Contains(doc, row) {
-			t.Errorf("%s has no row that contains %q", sqlDoc, row)
-		}
-	}
-}
-
 // A statement that the list adds gives a method of the interface of the
-// handlers, and rows of the tables.
+// handlers.
 func TestGeneratesAHandlerForEachStatement(t *testing.T) {
 	t.Parallel()
 	dir := sourceTree(t)
@@ -54,15 +27,6 @@ func TestGeneratesAHandlerForEachStatement(t *testing.T) {
 	} {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q", line)
-		}
-	}
-	doc := string(want[sqlDoc])
-	for _, row := range []string{
-		"`KILL QUERY`, `ALTER CLUSTER`, `KILL SESSION` | × |\n",
-		"`ALTER CLUSTER`, `KILL SESSION`, `BEGIN`, `COMMIT`, `ROLLBACK` | None (returns `0`) | None |\n",
-	} {
-		if !strings.Contains(doc, row) {
-			t.Errorf("%s has no row that contains %q", sqlDoc, row)
 		}
 	}
 }
@@ -144,14 +108,6 @@ func TestRejectsABrokenListOfStatements(t *testing.T) {
 			name: "two statements that give one Go identifier",
 			edit: edit(statementsPath, `name: "PAUSE JOB"`, `name: "DELETE FROM DEAD LETTERS"`),
 			want: "defs/statements.txtpb: the statement DELETE FROM DEAD LETTERS gives the Go identifier DeleteFromDeadLetters, which the statement DELETE FROM dead_letters() also gives",
-		},
-		{
-			name: "a table that the list does not have",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, sqlDoc, "<!-- defgen begin: defs/statements.txtpb#rpcs -->", "<!-- defgen begin: defs/statements.txtpb#sending -->")
-				replace(t, dir, sqlDoc, "<!-- defgen end: defs/statements.txtpb#rpcs -->", "<!-- defgen end: defs/statements.txtpb#sending -->")
-			},
-			want: "the source defs/statements.txtpb#sending must name a table of the list after \"#\", one of classes, rpcs, results",
 		},
 	})
 }

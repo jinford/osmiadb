@@ -15,32 +15,10 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
-// eventList is the list of log events. Its main table has one row for each
-// event, and the table with the name of an event has one row for each field
-// of the event.
+// eventList is the list of log events.
 type eventList struct {
-	path  string
-	main  table
-	parts map[string]table
-	code  []byte // the Go code of the package, before gofmt
-}
-
-// table is a table of a list, without its header row.
-type table struct {
-	columns int        // the number of columns
-	rows    [][]string // the Markdown cells of each row
-}
-
-func (l *eventList) rows(name string, body []string) ([]string, error) {
-	t, src := l.main, l.path
-	if name != "" {
-		var ok bool
-		if t, ok = l.parts[name]; !ok {
-			return nil, fmt.Errorf("the list %s has no table %q", l.path, name)
-		}
-		src += "#" + name
-	}
-	return tableRows(src, t.columns, body, t.rows)
+	path string
+	code []byte // the Go code of the package, before gofmt
 }
 
 func (l *eventList) goFiles() (outputs, error) {
@@ -70,7 +48,7 @@ type eventField struct {
 
 // fieldType is a JSON type that the value of a field can have.
 type fieldType struct {
-	cell   string // the text of the type in a table
+	cell   string // the name of the type in Go comments
 	goType string // the Go type of the parameter
 	value  string // the Go expression of the slog.Value, with %s for the parameter
 }
@@ -85,7 +63,7 @@ var fieldTypes = map[string]fieldType{
 
 // eventLevel is a level that an event can have.
 type eventLevel struct {
-	cell string // the text of the cell of the table
+	cell string // the name of the level in Go comments
 	code string // the Go expression of the level
 }
 
@@ -195,18 +173,7 @@ func readEvents(root fs.FS, p string, files *protoregistry.Files) (source, error
 		return nil, err
 	}
 
-	l := &eventList{path: p, main: table{columns: len(eventFields)}, parts: map[string]table{}, code: eventsCode(p, events)}
-	for _, e := range events {
-		l.main.rows = append(l.main.rows, []string{codeSpan(e.name), codeSpan(eventLevels[e.level].cell), codeSpan(e.message), e.description, fieldsCell(e.fields)})
-		// The table of the fields of an event: the name, the type, and the
-		// note of each field.
-		part := table{columns: 3}
-		for _, f := range e.fields {
-			part.rows = append(part.rows, []string{codeSpan(f.name), fieldTypes[f.typ].cell, f.note})
-		}
-		l.parts[e.name] = part
-	}
-	return l, nil
+	return &eventList{path: p, code: eventsCode(p, events)}, nil
 }
 
 // enumName returns the name of the value of the enum field f of m, or "" when
@@ -309,22 +276,6 @@ func checkText(p string, i int, field, text string) error {
 		return fmt.Errorf("%s: item %d: the field %s has a Markdown link, but the text of a definition file must not link to the specification", p, i+1, field)
 	}
 	return nil
-}
-
-// fieldsCell returns the cell of the table that names the fields of an event.
-func fieldsCell(fields []eventField) string {
-	if len(fields) == 0 {
-		return "—"
-	}
-	cells := make([]string, len(fields))
-	for i, f := range fields {
-		cells[i] = codeSpan(f.name) + " (" + fieldTypes[f.typ].cell
-		if f.note != "" {
-			cells[i] += "; " + f.note
-		}
-		cells[i] += ")"
-	}
-	return strings.Join(cells, ", ")
 }
 
 // paramName returns the name of the Go parameter for a field. The name of a

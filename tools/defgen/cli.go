@@ -13,32 +13,20 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
-// The tables of the list of the CLI. A source names one of them after "#".
-const (
-	cliRemoteCommandsTable = "remote_commands"
-	cliLocalCommandsTable  = "local_commands"
-	cliFileCommandsTable   = "file_commands"
-	cliBinaryCommandsTable = "binary_commands"
-	cliRemoteOptionsTable  = "remote_options"
-	cliLocalOptionsTable   = "local_options"
-	cliExitCodesTable      = "exit_codes"
-)
-
 // cliCommandKind is a kind of a command of the CLI.
 type cliCommandKind struct {
 	value string // the name of the value of the enum, such as "KIND_REMOTE"
 	ident string // the Go constant, such as "CommandKindRemote"
 	cell  string // the name in the String method of the Go type
-	table string // the table of the commands of the kind
 	scope string // the scope of the options that the commands take, or ""
 }
 
 // cliCommandKinds holds the kinds of the commands, in the order of the enum.
 var cliCommandKinds = []cliCommandKind{
-	{"KIND_REMOTE", "CommandKindRemote", "remote", cliRemoteCommandsTable, "SCOPE_REMOTE"},
-	{"KIND_LOCAL", "CommandKindLocal", "local", cliLocalCommandsTable, "SCOPE_LOCAL"},
-	{"KIND_FILES", "CommandKindFiles", "files", cliFileCommandsTable, ""},
-	{"KIND_BINARY", "CommandKindBinary", "binary", cliBinaryCommandsTable, ""},
+	{"KIND_REMOTE", "CommandKindRemote", "remote", "SCOPE_REMOTE"},
+	{"KIND_LOCAL", "CommandKindLocal", "local", "SCOPE_LOCAL"},
+	{"KIND_FILES", "CommandKindFiles", "files", ""},
+	{"KIND_BINARY", "CommandKindBinary", "binary", ""},
 }
 
 // cliOptionScope is a scope of a common option of the CLI.
@@ -46,13 +34,12 @@ type cliOptionScope struct {
 	value string
 	ident string
 	cell  string
-	table string
 }
 
 // cliOptionScopes holds the scopes of the options, in the order of the enum.
 var cliOptionScopes = []cliOptionScope{
-	{"SCOPE_REMOTE", "OptionScopeRemote", "remote", cliRemoteOptionsTable},
-	{"SCOPE_LOCAL", "OptionScopeLocal", "local", cliLocalOptionsTable},
+	{"SCOPE_REMOTE", "OptionScopeRemote", "remote"},
+	{"SCOPE_LOCAL", "OptionScopeLocal", "local"},
 }
 
 // cliOptionKind is a kind of the value of a common option of the CLI.
@@ -411,58 +398,6 @@ func cliCommandIdent(name string) string {
 // "OptionDataDir".
 func cliOptionIdent(name string) string {
 	return "Option" + goName(strings.TrimPrefix(name, "--"))
-}
-
-// usage returns the command line of a command, such as
-// "osmia jobs wait <id>".
-func (c cliCommand) usage() string {
-	return strings.Join(append([]string{"osmia", c.name}, c.arguments...), " ")
-}
-
-func (l *cliList) rows(table string, body []string) ([]string, error) {
-	src := l.path + "#" + table
-	var cells [][]string
-	switch table {
-	case cliRemoteCommandsTable, cliFileCommandsTable, cliBinaryCommandsTable:
-		for _, c := range l.commands {
-			if cliKindOf(c.kind).table == table {
-				cells = append(cells, []string{codeSpan(c.usage()), c.description})
-			}
-		}
-		return tableRows(src, 2, body, cells)
-	case cliLocalCommandsTable:
-		for _, c := range l.commands {
-			if cliKindOf(c.kind).table == table {
-				cells = append(cells, []string{codeSpan(c.usage()), c.serverState, c.description})
-			}
-		}
-		return tableRows(src, 3, body, cells)
-	case cliRemoteOptionsTable, cliLocalOptionsTable:
-		for _, o := range l.options {
-			if cliScopeOf(o.scope).table != table {
-				continue
-			}
-			def := "none"
-			switch {
-			case o.def != "":
-				def = codeSpan(o.def)
-			case o.defText != "":
-				def = o.defText
-			}
-			cells = append(cells, []string{codeSpan(o.name), codeSpan(o.env), def, o.description})
-		}
-		return tableRows(src, 4, body, cells)
-	case cliExitCodesTable:
-		for _, c := range l.exitCodes {
-			cells = append(cells, []string{codeSpan(strconv.FormatUint(c.code, 10)), c.meaning})
-		}
-		return tableRows(src, 2, body, cells)
-	}
-	tables := []string{cliRemoteCommandsTable, cliLocalCommandsTable, cliFileCommandsTable, cliBinaryCommandsTable, cliRemoteOptionsTable, cliLocalOptionsTable, cliExitCodesTable}
-	for i, t := range tables {
-		tables[i] = l.path + "#" + t
-	}
-	return nil, fmt.Errorf("the source %s must name a table of the list after \"#\": one of %s", src, strings.Join(tables, ", "))
 }
 
 // goFiles returns the Go package of the list. Each command, option, and exit

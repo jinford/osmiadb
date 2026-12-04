@@ -191,29 +191,15 @@ func (l *sqlTypeList) readResult(m protoreflect.Message) (resultRef, error) {
 	return r, nil
 }
 
-// text returns the cell of a table for the type of an argument.
-func (a argRef) text() string {
+// key returns a string that identifies the type or rule of an argument.
+func (a argRef) key() string {
 	switch {
 	case a.rule != nil:
-		return a.rule.text
+		return "rule:" + a.rule.text
 	case a.form != "":
-		return codeSpan(a.form)
+		return a.form
 	}
-	return codeSpan(a.typ.forms[0])
-}
-
-// text returns the cell of a table for the type of a result.
-func (r resultRef) text() string {
-	if r.rule != nil {
-		if r.nullable {
-			return r.rule.text + " (`Nullable`)"
-		}
-		return r.rule.text
-	}
-	if r.nullable {
-		return codeSpan("Nullable(" + r.typ.forms[0] + ")")
-	}
-	return codeSpan(r.typ.forms[0])
+	return a.typ.forms[0]
 }
 
 // goValue returns the Go expression, in a package other than sqltypes, for
@@ -289,14 +275,4 @@ func (r Result) Rule() (ResultRule, bool) { return r.rule, r.rule != 0 }
 // Nullable reports whether the type of the result is Nullable.
 func (r Result) Nullable() bool { return r.nullable }
 `)
-}
-
-// capital returns the text of a cell with its first letter in upper case. A
-// rule gives a text that can begin a cell or come after other text, so the
-// text of a rule begins with a lower case letter.
-func capital(s string) string {
-	if s != "" && 'a' <= s[0] && s[0] <= 'z' {
-		return string(s[0]-'a'+'A') + s[1:]
-	}
-	return s
 }

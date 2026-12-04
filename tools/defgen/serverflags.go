@@ -255,24 +255,6 @@ func parseInterval(v string) (time.Duration, error) {
 	return total, nil
 }
 
-func (l *serverFlagList) rows(table string, body []string) ([]string, error) {
-	if table != "" {
-		return nil, fmt.Errorf("the source %s#%s names a table, but the list %s has one table; remove \"#%s\"", l.path, table, l.path, table)
-	}
-	cells := make([][]string, len(l.flags))
-	for i, f := range l.flags {
-		def := "none"
-		switch {
-		case f.sameAs != "":
-			def = "the same as " + codeSpan(f.sameAs)
-		case f.def != "":
-			def = codeSpan(f.def)
-		}
-		cells[i] = []string{codeSpan(f.name), flagKinds[f.kind].cell, def, f.description}
-	}
-	return tableRows(l.path, 4, body, cells)
-}
-
 // flagIdent returns the Go identifier of a flag.
 func flagIdent(name string) string { return goName(strings.TrimPrefix(name, "--")) }
 

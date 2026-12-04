@@ -10,42 +10,7 @@ const (
 	operatorsSchemaFile = "proto/osmia/defs/v1/operators.proto"
 )
 
-func TestRendersTheOperators(t *testing.T) {
-	t.Parallel()
-	doc := readFile(t, "../../"+expressionsDoc)
-	for _, row := range []string{
-		// The operators of a group take the same types, and one of them adds
-		// a rule.
-		"| Arithmetic | `+`, `-`, `*`, `/`, unary `-` | `+`, `-`, `*`, `/`: `INT64`, `UINT64`, `DECIMAL`, `FLOAT64`; unary `-`: `INT64`, `DECIMAL`, `FLOAT64` |\n",
-		"| Modulo | `%` | `INT64`, `UINT64`. The result has the sign of the left operand. A division by 0 fails with `DIVISION_BY_ZERO` |\n",
-		// Another spelling of an operator.
-		"| Equality | `=`, `!=` (`<>`) | Every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |\n",
-		// The operators of a group take different types.
-		"| Range and set | `[NOT] BETWEEN`, `[NOT] IN` | `[NOT] BETWEEN`: every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF`; `[NOT] IN`: every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |\n",
-		"| `\\|\\|` | `STRING`, `BYTES` | Concatenates two values |\n",
-		"| `doc->'k'` | `Nullable(JSON)` | Means the same as `json_query(doc, '$.k')` |\n",
-		// The levels of the precedence.
-		"| `arr[i]`, `m[k]`, `.field`, `->`, `->>` | Left |\n| Unary `-` | Right |\n| `*`, `/`, `%` | Left |\n",
-		"| `=`, `!=` (`<>`), `<`, `<=`, `>`, `>=` | Does not associate |\n",
-	} {
-		if !strings.Contains(doc, row) {
-			t.Errorf("%s has no row that contains %q", expressionsDoc, row)
-		}
-	}
-	types := readFile(t, "../../"+typesDoc)
-	for _, row := range []string{
-		// Forms next to each other with the same result share a row.
-		"| `+`, `-` | `DECIMAL(38, max(s1, s2))` |\n| `*` | `DECIMAL(38, min(s1 + s2, 38))`. When the exact result does not fit, it fails with `VALUE_OUT_OF_RANGE` |\n",
-		"| `TIMESTAMP + INTERVAL`, `TIMESTAMP - INTERVAL` | `TIMESTAMP` | A result out of the range fails with `VALUE_OUT_OF_RANGE` |\n| `TIMESTAMP - TIMESTAMP` | `INTERVAL` |",
-	} {
-		if !strings.Contains(types, row) {
-			t.Errorf("%s has no rows that contain %q", typesDoc, row)
-		}
-	}
-}
-
-// Each form of an operator gives a method of the interface of the kernels,
-// and a form that the list adds gives a row of the table that shows it.
+// Each form of an operator gives a method of the interface of the kernels.
 func TestGeneratesAKernelForEachForm(t *testing.T) {
 	t.Parallel()
 	dir := sourceTree(t)
@@ -65,9 +30,6 @@ func TestGeneratesAKernelForEachForm(t *testing.T) {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q", line)
 		}
-	}
-	if row := "| `INT64 * INTERVAL` | `INTERVAL` | Multiplies |\n| `INTERVAL * INT64`, `INTERVAL / INT64` |"; !strings.Contains(string(want[typesDoc]), row) {
-		t.Errorf("%s has no rows that contain %q", typesDoc, row)
 	}
 }
 
@@ -91,9 +53,6 @@ func TestGeneratesThePrecedenceOfTheLevels(t *testing.T) {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q", line)
 		}
-	}
-	if row := "| `OR` | Left |\n| `arr[i]`,"; !strings.Contains(string(want[expressionsDoc]), row) {
-		t.Errorf("%s has no rows that contain %q", expressionsDoc, row)
 	}
 }
 
@@ -277,14 +236,6 @@ func TestRejectsABrokenListOfOperators(t *testing.T) {
 			name: "a level with another field",
 			edit: edit(operatorsSchemaFile, "  Associativity associativity = 2;\n", "  Associativity associativity = 2;\n  string note = 3;\n"),
 			want: "defs/operators.txtpb: the message osmia.defs.v1.Level must have exactly these fields, in this order",
-		},
-		{
-			name: "a range that names no table",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, expressionsDoc, "defgen begin: defs/operators.txtpb#precedence", "defgen begin: defs/operators.txtpb#levels")
-				replace(t, dir, expressionsDoc, "defgen end: defs/operators.txtpb#precedence", "defgen end: defs/operators.txtpb#levels")
-			},
-			want: "the source defs/operators.txtpb#levels must name a table of the list after \"#\", one of operators, string, json, precedence, decimal, time",
 		},
 	})
 }
