@@ -71,17 +71,6 @@ func readExitCodes(root fs.FS, p string, files *protoregistry.Files) (source, er
 	return l, nil
 }
 
-func (l *exitCodeList) rows(table string, body []string) ([]string, error) {
-	if table != "" {
-		return nil, fmt.Errorf("the source %s#%s names a table, but the list %s has one table; remove \"#%s\"", l.path, table, l.path, table)
-	}
-	cells := make([][]string, len(l.codes))
-	for i, c := range l.codes {
-		cells[i] = []string{codeSpan(strconv.FormatUint(c.code, 10)), c.meaning}
-	}
-	return tableRows(l.path, 2, body, cells)
-}
-
 // goFiles returns the Go package of the list. Each exit code is a variable
 // of the type Item, which code outside the package can make only as the zero
 // value.

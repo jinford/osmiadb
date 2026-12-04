@@ -4,26 +4,7 @@
 
 ## 型の一覧と能力
 
-<!-- defgen begin: defs/sqltypes.txtpb#types -->
-| 型 | 内容・値域 | `=` | `<` / `>` | PK / UNIQUE | 索引 | `Nullable` | リテラル例 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `BOOL` | A truth value (`TRUE` / `FALSE`) | ○ | ○ (`FALSE < TRUE`) | ○ | ○ | ○ | `TRUE` |
-| `INT64` | A signed 64-bit integer (`-2⁶³` to `2⁶³ - 1`) | ○ | ○ | ○ | ○ | ○ | `42`, `-1` |
-| `UINT64` | An unsigned 64-bit integer (`0` to `2⁶⁴ - 1`) | ○ | ○ | ○ | ○ | ○ | `CAST(42 AS UINT64)` |
-| `DECIMAL(p, s)` | A fixed-point decimal number (`0 <= s <= p`) | ○ | ○ | ○ | ○ | ○ | `12.34` |
-| `FLOAT64` | An IEEE 754 double-precision floating-point number (no `NaN` and no `±Infinity`) | ○ | ○ | ○ | ○ | ○ | `1.5e2` |
-| `STRING` | A valid UTF-8 string | ○ | ○ (byte order) | ○ | ○ | ○ | `'hello'` |
-| `BYTES` | Any sequence of bytes | ○ | ○ (byte order) | ○ | ○ | ○ | `X'deadbeef'` |
-| `UUID` | A 128-bit identifier of RFC 9562 | ○ | ○ (order of 128-bit unsigned integers) | ○ | ○ | ○ | `UUID '0193a4b2-7c1e-7d3f-9a2b-4c5d6e7f8091'` |
-| `TIMESTAMP` / `TIMESTAMP('<tz>')` | An instant (`0001-01-01T00:00:00Z` to `9999-12-31T23:59:59.999999Z`, in microseconds) | ○ | ○ | ○ | ○ | ○ | `TIMESTAMP '2026-01-15T09:00:00+09:00'` |
-| `DATE` | A date of the calendar (`0001-01-01` to `9999-12-31`) | ○ | ○ | ○ | ○ | ○ | `DATE '2026-01-15'` |
-| `INTERVAL` | A period of a fixed length (in microseconds, ±315,576,000,000 seconds, also negative) | ○ | ○ | ○ | ○ | ○ | `INTERVAL '30 minutes'` |
-| `JSON` | A valid JSON document | ○ (by the content) | × | × | × | ○ | `JSON '{"a":1}'` |
-| `Array(T)` | A sequence of values of one type (`T` is not `Array`, `JSON`, or `Nullable`) | ○ | × | × | ○ (multi-valued) | × | `ARRAY['a', 'b']` |
-| `Struct(<name> T, ...)` | A group of named fields | ○ | × | × | × | ○ | `STRUCT(1 AS id, 'x' AS name)` |
-| `Map(K, V)` | A mapping from keys to values, in the order of the keys | ○ | × | × | × | × | `MAP['color' => 'red']` |
-| `REF(<table>)` | A row of the table, named by the value of its primary key of one column. A literal of the type of the key names a row | ○ (with a `REF` of the same table, or with a key of the table) | × | ○ | ○ | ○ | `42` |
-<!-- defgen end: defs/sqltypes.txtpb#types -->
+型の一覧と能力は [`defs/sqltypes.txtpb`](../../defs/sqltypes.txtpb) にある。
 
 * 幅の違う整数型（`INT32` など）は持たない。
 * 列挙型（`Enum`）は持たない。値の集合を閉じるには、`CHECK (col IN (...))` 制約を書く。同じことを書く方法を 2 つにしないためである（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
@@ -176,15 +157,7 @@
 * `DECIMAL(p, s)` は、全体の最大桁数 `p` と小数点以下の桁数 `s`（`0 <= s <= p`）を持つ。列定義でも `CAST` でも `p` と `s` は省略できない。`p` の上限は[型の上限](limits.ja.md#型の上限)にある。
 * 列の小数点以下の桁数を超える値を入れた場合は、エラー（`VALUE_OUT_OF_RANGE`）とする。黙って丸めない。丸める場合は [`round()`](expressions.ja.md#数値) などを明示的に書く。
 * 桁数は、型ではなく値で判定する。小数点以下の末尾の 0 は数えない。たとえば、値が `150.000` であれば `DECIMAL(12, 2)` の列に入る。`111.0111` は入らない。
-* 四則演算の結果の型は次のとおりとする。38 桁を超えた場合はエラー（`VALUE_OUT_OF_RANGE`）とする。
-
-<!-- defgen begin: defs/operators.txtpb#decimal -->
-| 演算 | 結果の型 |
-| --- | --- |
-| `+`, `-` | `DECIMAL(38, max(s1, s2))` |
-| `*` | `DECIMAL(38, min(s1 + s2, 38))`. When the exact result does not fit, it fails with `VALUE_OUT_OF_RANGE` |
-| `/` | `DECIMAL(38, max(s1, s2, 9))`. Rounds the digits that do not fit, half away from 0 |
-<!-- defgen end: defs/operators.txtpb#decimal -->
+* 四則演算の結果の型は [`defs/operators.txtpb`](../../defs/operators.txtpb)（`decimal`）にある。38 桁を超えた場合はエラー（`VALUE_OUT_OF_RANGE`）とする。
 
 * 0 で割った場合は、エラー（`DIVISION_BY_ZERO`）とする。
 * 四捨五入は、ちょうど半分のとき、0 から遠い方へ丸める。`2.5` は `3` に、`-2.5` は `-3` になる。除算、`avg`、`round()` に共通である。
@@ -254,16 +227,7 @@
 
 #### 日時と期間の演算
 
-<!-- defgen begin: defs/operators.txtpb#time -->
-| 演算 | 結果の型 | 規則 |
-| --- | --- | --- |
-| `TIMESTAMP + INTERVAL`, `TIMESTAMP - INTERVAL` | `TIMESTAMP` | A result out of the range fails with `VALUE_OUT_OF_RANGE` |
-| `TIMESTAMP - TIMESTAMP` | `INTERVAL` | Returns the difference between the two instants |
-| `DATE + INTERVAL`, `DATE - INTERVAL` | `DATE` | Takes only an `INTERVAL` of a whole number of days. A part of a day fails with `INVALID_VALUE`. A result out of the range fails with `VALUE_OUT_OF_RANGE` |
-| `DATE - DATE` | `INT64` | Returns the number of days between the two dates |
-| `INTERVAL + INTERVAL`, `INTERVAL - INTERVAL` | `INTERVAL` | A result out of the range fails with `VALUE_OUT_OF_RANGE` |
-| `INTERVAL * INT64`, `INTERVAL / INT64` | `INTERVAL` | The division truncates toward 0 in microseconds. A division by 0 fails with `DIVISION_BY_ZERO`. A result out of the range fails with `VALUE_OUT_OF_RANGE` |
-<!-- defgen end: defs/operators.txtpb#time -->
+演算と結果の型・規則は [`defs/operators.txtpb`](../../defs/operators.txtpb)（`time`）にある。
 
 ### `JSON`
 

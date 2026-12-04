@@ -1,0 +1,70 @@
+---
+name: work-task
+description: >-
+  Implement one OsmiaDB task issue end-to-end following its architectural
+  design, cross-cutting guarantees, falsifiable tests, and milestone gating. Use
+  when implementing a task issue or executing a task slice from a milestone
+  plan.
+argument-hint: "<issue number or task brief>"
+---
+
+# Work a Task
+
+Deliver one end-to-end slice cleanly on top of OsmiaDB's shared primitives.
+
+## 1. Read the brief and fence the scope
+
+* Work in an isolated branch or worktree off `main`, unless `Depends on` requires an unmerged parent branch.
+* Read the `task` issue (`Section`, `Touched paths`, `Design`, `Verification`, `Closing condition`), the specification sections it links to, and the code and package documentation of the touched packages.
+* Treat `Design` as an architectural constraint. Stay within `Touched paths` and do not mix unrelated cleanup into the diff. If you find an unrelated defect that `main` already has, report it separately ([/CONTRIBUTING.md](/CONTRIBUTING.md#problem-issues)) instead of widening the task.
+
+## 2. Stop on design conflicts and attack failed premises
+
+* **No workarounds:** If `Design` does not fit the existing code cleanly, or if passing tests would require a special-case branch, a duplicate code path, synced booleans instead of a clean state shape, an unbounded structure, or an $O(N)$ scan where `Design` expects indexed or ordered access, **stop and report the exact conflict** (to your coordinator when dispatched, otherwise to the user).
+* **Attack the premise after two misses:** When two fixes that share an assumption fail the same test, race check, or static gate, do not write a third fix yet. Write down in one sentence the premise both fixes assumed, and test that premise directly first. If a premise in `Design` is false, stop and report the evidence.
+* **Settle minor code choices yourself:** When neither the specification nor `Design` settles a minor reversible detail, decide it in the code following [/docs/principles.ja.md](/docs/principles.ja.md) ([/AGENTS.md](/AGENTS.md#rules-for-the-specification)). Never block on a human question or open a `spec` issue unless a valid user or operator cannot use the feature without a missing promise, an external limit is missing, or two written promises contradict each other.
+
+## 3. Satisfy every cross-cutting axis
+
+Check each axis that applies to this slice:
+
+* **Single source of truth:** Add or update `defs/*.txtpb` and `proto/` entries first, and regenerate derived code with `go run ./tools/defgen`. Never maintain a second list by hand.
+* **Transactions and OCC:** Support batch transactions (including server retry and serial fallback), interactive transactions, and `Query`. Keep read and write ranges consistent with `EXPLAIN` and conflict rules. Leave no partial state on abort.
+* **Tenants and lifecycle:** Enforce `TENANT BY` and shared-object rules. Handle concurrent `DROP`, `TRUNCATE`, and `PURGE TENANT` so concurrent statements conflict cleanly and leave no orphaned entries.
+* **Bounds and resources:** Bound every growing in-memory or on-disk quantity ([/AGENTS.md](/AGENTS.md#rules-for-limits)). Enforce specification limits at the exact boundary with the right `reason`, preserved `metadata` (wrap errors without dropping metadata), and metrics.
+* **Determinism and recovery:** Put any new persistent state into checkpoints, state summaries, and replay checks. Keep the State Machine deterministic.
+* **Errors and logs:** Follow [/AGENTS.md](/AGENTS.md#rules-for-errors-and-logs). Pass no secrets or data values into error or log builders, and test every new `reason` and `event`.
+
+## 4. Write falsifiable tests, vet numbers, and ratchet the gate
+
+* **Keep promises and code choices separate:**
+  * Check specification promises in `test/conformance` (across active axes: gRPC/HTTP, `--in-memory`/disk, batch/interactive) and `test/harness` ([/docs/roadmap.ja.md](/docs/roadmap.ja.md#適合テスト)). Never assert unspecified error precedence, unspecified ordering, or `message` text there.
+  * Check code-decided details and internal bounds in package tests under `internal/`, following every test rule in [/AGENTS.md](/AGENTS.md#rules-for-code) (`synctest`, `testworkers`, `leakcheck`, and hooks or pipes that force race order).
+* **Use strong oracles:** Prefer reference-model, metamorphic, and generated-input checks over a few hand-written happy-path cases.
+* **Prove sensitivity:** Temporarily disable each new conflict check, invariant check, or bound you added, confirm that a test fails, and restore it. When a check passes too easily, suspect the test setup before trusting the result.
+* **Vet every measurement:** For scale checks ([/docs/roadmap.ja.md](/docs/roadmap.ja.md#規模の検査)) and performance changes, verify on the release build that the work actually ran inside the measured region, error counts are zero, and the result agrees with the resource limiter.
+* **Extend the verification harness:** When the slice adds a new invariant, fault, or scene from [/docs/roadmap.ja.md](/docs/roadmap.ja.md), wire it into `test/harness` (including `TestCompletionRun` where applicable) in the same change so CI keeps checking it.
+
+## 5. Settle documentation, verify, and open a pull request
+
+* **Comments and package docs:** Write no inline comment that merely restates the code. Keep inline comments only for non-obvious invariants or external constraints that the code cannot express. Put enduring explanations of how the current code keeps its promises into package documentation under `internal/`, obeying [/AGENTS.md](/AGENTS.md#rules-for-code).
+* **Run every gate on both builds before opening the PR:**
+  * `go run ./tools/doccheck && go run ./tools/doccheck -sql`
+  * `go run ./tools/archcheck`
+  * `go run ./tools/detcheck ./internal/storage/statemachine/... ./internal/format/logentry/...` (default and `GOFLAGS=-tags=osmiatest`)
+  * `go run ./tools/testcheck ./... ./api/go/... ./sdk/go/...` (default and `GOFLAGS=-tags=osmiatest`)
+  * `go run ./tools/msgcheck ./...` (default and `GOFLAGS=-tags=osmiatest`)
+  * `go test -count=2 -shuffle=on` and `go test -race -count=1 -shuffle=on -tags osmiatest` on affected packages, plus the relevant `test/conformance` and `test/harness` suites.
+* **Open the PR ready for review (`draft: false`), under 40 lines**, using these `##` headings in order (drop empty ones):
+  * `## Why`: start with the goal and `Closes #<issue>`.
+  * `## What changed`: concise summary of the change.
+  * `## Scope`: touched packages or explicit exclusions when helpful.
+  * `## Tradeoffs`: non-obvious code decisions made under the design principles, and rejected alternatives a reviewer would ask about.
+  * `## Verification`: commands run, measured numbers with run counts and limiters if applicable, and the exact test that fails when the new guard is disabled. Put long logs or tables in a PR comment.
+
+## What done looks like
+
+* The closing condition of the `task` issue holds on `main`.
+* The diff stays inside `Touched paths`, adds no special-case workarounds or redundant inline comments, and explains current internals in package documentation.
+* Conformance tests check only promises, package tests check code decisions, measurements verified real work with zero errors, and disabling the new guards makes tests fail.
+* Every static check and test passes on both builds, and the PR body is a crisp under-40-line briefing.

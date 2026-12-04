@@ -68,7 +68,6 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | チェックポイント | 足した状態が、チェックポイントと、状態の要約に入っている。再生の照合が通る |
 | 出力の照合 | すべてのテストが出したエラーとログについて、EL-1、EL-2、EL-4 の照合が通る |
 | 文書の検査 | [文書の検査](#文書の検査)が通る |
-| 正本の移行 | [定義ファイルを正本にする一覧](#定義ファイルを正本にする一覧)がこの Milestone を挙げる一覧を、定義ファイルに移す。定義ファイルから生成した表が、移す前の表と、同じ項目と中身を持つ。説明の文は、移す前の表の文を英語に訳したものである。表の中にあった仕様へのリンクは、生成した範囲の外の本文へ移す |
 
 * 検証ハーネスとチェックポイントの条件は、[Milestone 2](#milestone-2journal-と-state-machine) から当てはめる。
 
@@ -83,46 +82,43 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 
 ## 定義ファイルを正本にする一覧
 
-次の表の一覧は、表の Milestone から、定義ファイルを正本にする。定義ファイルは、一覧のすべての項目を機械で読める形で持つ、ただ 1 つの正本である。設計書とも実装のコードとも別の、言語に依存しない形のファイルである。一覧のすべての項目を扱うコード（サーバー、公式 SDK、道具、テストの生成、設計書）は、定義ファイルから生成するか、定義ファイルで確かめる。設計書の表も、生成したものの 1 つである。定義ファイルの形は、[技術選定](design/architecture.ja.md#定義ファイル)にある。
+次の表の一覧は、定義ファイルを正本にする。定義ファイルは、一覧の項目を機械で読める形で持つ、ただ 1 つの正本である。一覧のすべての項目を扱うコード（サーバー、公式 SDK、道具、テストの生成）は、定義ファイルから生成するか、定義ファイルで確かめる。設計書には表を複製せず、定義ファイルへリンクする。定義ファイルの形は、[技術選定](design/architecture.ja.md#定義ファイル)にある。
 
-* 理由：一覧の利用者は、実装する人も含めて、一覧のすべての項目を、漏れなく、同じやり方で扱う。手で写したコードでは、項目の漏れと食い違いが、不具合として残る。1 つの正本から生成するか、正本で確かめれば、漏れと食い違いは、ビルドのときに失敗する。不具合にはならない。
-* 一覧を移すのは、すべての項目を扱うコードを、その一覧から生成できるか、その一覧で確かめられるときである。移す Milestone は、そのコードを作る Milestone である。多くの一覧では、その一覧の枠組みを作る Milestone である。
-* 項目の一部が表の 1 行に収まらない場合は、その部分を、定義ファイルの名前の付いた規則にするか、設計書の本文に残す。
+* 理由：一覧のすべての項目を扱うコードを手で写すと、項目の漏れと食い違いが、不具合として残る。1 つの正本から生成するか、正本で確かめれば、漏れと食い違いは、ビルドのときに失敗する。設計書に表を複製しないのは、同じ事実を 2 か所に持たないためである。
+* 定義ファイルに項目を足すのは、その項目を実装する Milestone である。まだ作っていない後の Milestone の項目を、前倒しで定義ファイルに入れる必要はない。
+* 項目の一部が定義ファイルのフィールドに収まらない場合は、その規則を設計書の本文に書く。
 
-| 一覧 | 設計書の場所 | 移す Milestone |
+| 一覧 | 定義ファイル | 設計書の場所 |
 | --- | --- | --- |
-| `osmia.v1` の Protobuf の定義 | [gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[テスト用サービス](design/api.ja.md#テスト用サービス) | 0 |
-| `reason`、gRPC コードとの対応、公式 SDK のやり直し、`metadata` の項目 | [エラー](design/api.ja.md#エラー) | 1 |
-| ログの `event` と、そのレベルとフィールド | [`event` の一覧](design/errors-and-logs.ja.md#event-の一覧) | 1 |
-| 監視指標と、その種類とラベル | [監視指標](design/operations.ja.md#監視指標) | 1 |
-| サーバーのフラグと、その既定値 | [起動と設定](design/operations.ja.md#起動と設定) | 1 |
-| サーバーの終了コード | [終了コード](design/errors-and-logs.ja.md#終了コード) | 1 |
-| 認証の失敗の原因 | [認証の失敗](design/security.ja.md#認証の失敗) | 15 |
-| KV Store のキーの種類 | [キーの種類](design/architecture.ja.md#キーの種類) | 3 |
-| テスト専用のビルドの口が受け付ける名前 | [テスト専用のビルド](#テスト専用のビルド) | 2 |
-| CLI のコマンド、共通オプション、終了コード | [CLI](design/cli.ja.md) | 6 |
-| 予約語 | [予約語](design/sql.ja.md#予約語) | 3 |
-| ストレージエンジンの決まった値 | [決まった値](design/storage-engine.ja.md#決まった値) | 4 |
-| システムビューと、その列と閲覧範囲、`EXPLAIN` の結果の列 | [システムビュー](design/system-views.ja.md)、[システムビューの閲覧範囲](design/security.ja.md#システムビューの閲覧範囲)、[`EXPLAIN`](design/sql.ja.md#explain) | 10 |
-| SQL の型と、その能力と Protobuf での表現 | [型の一覧と能力](design/types.ja.md#型の一覧と能力)、[型の Protobuf 表現](design/api.ja.md#型の-protobuf-表現) | 9 |
-| 演算子と、その被演算子の型と優先順位 | [演算子](design/expressions.ja.md#演算子) | 9 |
-| 組み込み関数（スカラー関数、集計関数、テーブル値関数）と、その引数と結果の型 | [スカラー関数](design/expressions.ja.md#スカラー関数)、[集計関数](design/expressions.ja.md#集計関数)、[テーブル値関数](design/expressions.ja.md#テーブル値関数) | 9 |
-| SQL の文の種類と、その区分、送れる RPC、件数と行 | [文の一覧](design/sql.ja.md#文の一覧)、[文の送り方](design/sql.ja.md#文の送り方)、[文の結果](design/sql.ja.md#文の結果) | 9 |
+| `osmia.v1` の Protobuf の定義 | [`proto/osmia/v1/`](../proto/osmia/v1) | [gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[テスト用サービス](design/api.ja.md#テスト用サービス) |
+| `reason`、gRPC コードとの対応、公式 SDK のやり直し、`metadata` の項目 | [`defs/reasons.txtpb`](../defs/reasons.txtpb) | [エラー](design/api.ja.md#エラー) |
+| ログの `event` と、そのレベルとフィールド | [`defs/events.txtpb`](../defs/events.txtpb) | [`event` の一覧](design/errors-and-logs.ja.md#event-の一覧) |
+| 監視指標と、その種類とラベル | [`defs/metrics.txtpb`](../defs/metrics.txtpb) | [監視指標](design/operations.ja.md#監視指標) |
+| サーバーのフラグと、その既定値 | [`defs/serverflags.txtpb`](../defs/serverflags.txtpb) | [起動と設定](design/operations.ja.md#起動と設定) |
+| サーバーの終了コード | [`defs/serverexitcodes.txtpb`](../defs/serverexitcodes.txtpb) | [終了コード](design/errors-and-logs.ja.md#終了コード) |
+| 認証の失敗の原因 | [`defs/authfailures.txtpb`](../defs/authfailures.txtpb) | [認証の失敗](design/security.ja.md#認証の失敗) |
+| KV Store のキーの種類 | [`defs/keys.txtpb`](../defs/keys.txtpb) | [キーの種類](design/architecture.ja.md#キーの種類) |
+| テスト専用のビルドの口が受け付ける名前 | [`defs/testports.txtpb`](../defs/testports.txtpb) | [テスト専用のビルド](#テスト専用のビルド) |
+| CLI のコマンド、共通オプション、終了コード | [`defs/cli.txtpb`](../defs/cli.txtpb) | [CLI](design/cli.ja.md) |
+| 予約語 | [`defs/reservedwords.txtpb`](../defs/reservedwords.txtpb) | [予約語](design/sql.ja.md#予約語) |
+| ストレージエンジンの決まった値 | [`defs/storagefixed.txtpb`](../defs/storagefixed.txtpb) | [決まった値](design/storage-engine.ja.md#決まった値) |
+| システムビューと、その列と閲覧範囲、`EXPLAIN` の結果の列 | [`defs/systemviews.txtpb`](../defs/systemviews.txtpb) | [システムビュー](design/system-views.ja.md)、[システムビューの閲覧範囲](design/security.ja.md#システムビューの閲覧範囲)、[`EXPLAIN`](design/sql.ja.md#explain) |
+| SQL の型と、その能力と Protobuf での表現 | [`defs/sqltypes.txtpb`](../defs/sqltypes.txtpb) | [型の一覧と能力](design/types.ja.md#型の一覧と能力)、[型の Protobuf 表現](design/api.ja.md#型の-protobuf-表現) |
+| 演算子と、その被演算子の型と優先順位 | [`defs/operators.txtpb`](../defs/operators.txtpb) | [演算子](design/expressions.ja.md#演算子) |
+| 組み込み関数（スカラー関数、集計関数、テーブル値関数）と、その引数と結果の型 | [`defs/functions.txtpb`](../defs/functions.txtpb) | [スカラー関数](design/expressions.ja.md#スカラー関数)、[集計関数](design/expressions.ja.md#集計関数)、[テーブル値関数](design/expressions.ja.md#テーブル値関数) |
+| SQL の文の種類と、その区分、送れる RPC、件数と行 | [`defs/statements.txtpb`](../defs/statements.txtpb) | [文の一覧](design/sql.ja.md#文の一覧)、[文の送り方](design/sql.ja.md#文の送り方)、[文の結果](design/sql.ja.md#文の結果) |
 
-* 表にない一覧は、設計書を正本のままにする。その一覧のすべての項目を扱うコードを、一覧から生成することも、一覧で確かめることもしないためである。
-* 移す前は、設計書が正本である。移すときは、まだ作っていない機能の項目も含めて、すべての項目を定義ファイルに移す。
-* 定義ファイルは、設計書の表のすべての列を持つ。説明の文も持つ。
-* 説明の文を書く言語と、生成した範囲に出す言語は、[AGENTS.md](../AGENTS.md)にある。
+* 新しい一覧を足すとき、公式 SDK など Go の外のコードと共有せず、網羅的なコード生成も要らない Go 内部の一覧は、定義ファイルを増やさず Go のパッケージの型付きの一覧と単体テストで保つ。
+* 説明の文を書く言語は、[AGENTS.md](../AGENTS.md)にある。
 * 一覧の全体に当てはまる規則は、設計書の本文に残す。例は、指標の名前の付け方と、1 つの `reason` を常に同じ gRPC コードで返すことである。生成の道具は、定義ファイルがこれらの規則に従うことを確かめる。従わない場合は、生成しない。
-* 設計書の、生成した範囲は、始まりと終わりを印で示す。その範囲は、手で書き換えない。
-* 定義ファイルを変えることは、設計書を変えることである。メンテナーの承認が要る（[AGENTS.md](../AGENTS.md)）。レビューでは、生成し直した表の差分を見る。
+* 定義ファイルを変えることは、仕様を変えることである。メンテナーの承認が要る（[AGENTS.md](../AGENTS.md)）。
 * 実装は、定義ファイルにない項目を出せない構造にする（[誤用できない構造にする](principles.ja.md#誤用できない構造にする)）。
 
 ## 検証の手段
 
 | 手段 | 確かめること | 作り始める Milestone |
 | --- | --- | --- |
-| [文書の検査](#文書の検査) | 設計書のリンクと、生成した表。日本語版と英語版の対応は、Milestone 32 から | 0 |
+| [文書の検査](#文書の検査) | 設計書のリンクと SQL の例、生成したコード。日本語版と英語版の対応は、Milestone 32 から | 0 |
 | [適合テスト](#適合テスト) | 仕様の約束 | 0（実行器）、1（テスト） |
 | [規模の検査](#規模の検査) | 大きさや数によらないと定めた振る舞い | 1 |
 | [境界のテスト](#境界のテスト) | Journal を差し替えられること | 2 |
@@ -141,65 +137,12 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 
 これらは、リリースするバイナリに含めない。公開している RPC にも、足さない。プロセスの強制終了と、ディスク上のデータの書き換えは、外から行えるので、リリースするバイナリに対しても行う。
 
-障害、場面、欠陥の口が受け付ける名前は、次の表のものだけである。
+障害、場面、欠陥の口が受け付ける名前は、[`defs/testports.txtpb`](../defs/testports.txtpb) のものだけである。
 
-* 口は、表にない名前を拒む。外のプロセスからの要求には、エラーを返す。プロセスの中の呼び出しでは、プロセスを止める。
+* 口は、一覧にない名前を拒む。外のプロセスからの要求には、エラーを返す。プロセスの中の呼び出しでは、プロセスを止める。
   * 理由：名前を書き間違えたテストは、何も注入せず、起きない場面を数える。それでも、テストは通ることがある。閉じた一覧にすれば、この誤りは、最初の要求でエラーになる。
-* 表のどの名前も、1 つ以上のテストが使う。テストのコードに現れない名前があると、`internal/testkit/testport` のテストが失敗する。
+* 一覧のどの名前も、1 つ以上のテストが使う。テストのコードに現れない名前があると、`internal/testkit/testport` のテストが失敗する。
   * 理由：使われない名前を、一覧に残さないためである。
-
-<!-- defgen begin: defs/testports.txtpb -->
-| 名前 | 口 | 内容 |
-| --- | --- | --- |
-| `stop_wait` | clock_fault | The wait for the requests in progress after `SIGTERM` passes its limit at once |
-| `stop_line` | clock_fault | The limit of the time for which a stop waits for the write of its log line passes at once |
-| `short_batch_limit` | clock_fault | The limit of the run time of a short batch passes at once, so each batch counts as long |
-| `disk_stall` | clock_fault | The limit of a write or a sync on the disk passes at once |
-| `os_clock` | clock_fault | The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it |
-| `idempotency_removal_turn` | clock_fault | The leader waits between two removals of the expired records of the idempotency keys until the test lets it go on, in place of the time between them |
-| `stall` | disk_fault | Each sync on the disk blocks while the fault is on, as on a disk that stalls |
-| `startup_stall` | disk_fault | The server waits before it opens the storage, as a long replay of the WAL would |
-| `batch_hold` | disk_fault | One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait |
-| `idempotency_key_wait` | disk_fault | A request with an idempotency key that another transaction holds blocks before it waits for that transaction, while the fault is on |
-| `batch_hold_all` | disk_fault | Each batch waits after its reads and before the check of its conflicts, as batches whose reads are slow would |
-| `serve_twice` | defect | The server begins to serve a second time after it began to serve |
-| `internal_error` | defect | Each request fails with an `INTERNAL` error, as a defect in a handler would |
-| `error_at_size_limit` | defect | Each request fails with an error whose message and metadata have exactly the largest size |
-| `error_over_size_limit` | defect | Each request fails with an error whose message and metadata have one byte more than the largest size |
-| `leader_time_goes_back` | defect | The leader time goes back with the clock under the leader |
-| `uuidv7_goes_back` | defect | The UUIDs of uuidv7() take the millisecond of the clock under the leader and a random counter, so they go back with that clock |
-| `commit_without_fsync` | defect | The WAL commits each group after the write of its frame, without the sync of the segment |
-| `ignore_failed_fsync` | defect | The WAL ignores a failed sync of the segment, and commits the group |
-| `wrong_table_value` | defect | The State Machine writes each value of a table change with one more byte at its end |
-| `wrong_stream_event` | defect | The State Machine writes each event with one more byte at its end |
-| `events_without_table_changes` | defect | The State Machine writes only the events of an entry that has an event, and drops its table changes |
-| `commit_without_conflict_check` | defect | The leader checks no conflict on the rows that a transaction read, and commits it also when a transaction that committed after its snapshot wrote a row that it read |
-| `statement_records_first_table_only` | defect | A statement records the reads of the rows of only the first table whose rows it reads, so a write to the rows of a later table of a join, a subquery, WITH, UNION, or INSERT ... SELECT does not conflict with its transaction |
-| `snapshot_misses_last_commit` | defect | A transaction that does not run alone, or a query, can read the view of the state that the leader took for the snapshot before it, and so miss the last commit |
-| `null_in_not_null_column` | defect | A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION` |
-| `entry_kept_on_update` | defect | An `UPDATE` that changes the values of the columns of an index, of a unique constraint, or of the key of a link keeps the entry of the old values of the row, so the index has an entry of no row |
-| `statement_ignores_tenant` | defect | The tables of a statement of a transaction with a tenant ID do not get the tenant ID, so the statement reads, changes, and removes the rows of every tenant of a table with a tenant column |
-| `purge_keeps_later_tables` | defect | `PURGE TENANT` removes the rows of the tenant only from the first table with a tenant column, and keeps its rows in the other tables |
-| `idempotency_record_ignored` | defect | The leader reads no record of an idempotency key, so a request whose key has a valid record runs again, and does not get the first response |
-| `flush_drops_an_item` | defect | The flush of a memtable of the storage engine leaves out the first item that it would write, and still writes the applied record of the memtable |
-| `snapshot_reads_later_batches` | defect | A snapshot of the storage engine reads the batches that a Write added to its memtables after the snapshot |
-| `merge_keeps_older_item` | defect | A merge of the storage engine keeps the item of the oldest source of a key, in place of the item of the newest source |
-| `slice_past_its_file` | defect | Each data file that a step of the storage engine writes gets a slice that reaches one key past the largest key of the file |
-| `files_stay_after_their_state` | defect | The storage engine does not remove a data file or a value file when no state keeps it |
-| `read_skips_checksums` | defect | A read of a block of a data file of the storage engine does not check the checksum of the block |
-| `ref_to_missing_value_file` | defect | Each value reference that a step of the storage engine writes names a value file that the state does not hold |
-| `flush_records_no_deletion_time` | defect | The flush of a memtable of the storage engine records no time of a range deletion on a data file that the range deletion holds in part |
-| `disk_keeps_no_failure` | defect | The storage engine goes on after a failed write, sync, rename, or remove of its disk, as if the operation did not fail |
-| `bound_of_raw_bytes` | defect | The bound of the bytes that a step of the storage engine writes counts only the raw bytes of its input, with no overhead of an item or of a file |
-| `wal_segment_started` | scene | The WAL starts a new segment, because the last segment reached the segment size |
-| `stream_segment_started` | scene | The Stream Store starts a new segment of a stream, because the next event does not fit in the last segment |
-| `memtable_flushed` | scene | The KV Store flushes a memtable that became full, while no flush that the State Machine asked for runs |
-| `checkpoint_written` | scene | The State Machine makes a checkpoint: a flush of the KV Store, which syncs the Stream Store first |
-| `batch_serialized` | scene | The leader runs a batch alone, because the batch conflicted in each of its runs at the same time as the other batches, and its last run was short |
-| `batch_retried` | scene | The leader runs a batch again at the same time as the other batches, because its run before conflicted |
-| `deleted_range_merge_with_older_snapshot` | scene | The storage engine merges or rewrites a data file that a range deletion holds in part, while a snapshot of a state before that range deletion is open |
-| `read_returned_after_failure` | scene | A read of the storage engine that started before the storage engine broke returns after the break |
-<!-- defgen end: defs/testports.txtpb -->
 
 閾値を小さくする口は、名前を受け付けない。口を開くと、すべての閾値が小さくなる。
 
@@ -209,7 +152,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 ### 文書の検査
 
 * リンクの先のファイルと見出しが、ある。
-* 設計書の、生成した範囲が、定義ファイルから生成し直した結果と一致する（[定義ファイルを正本にする一覧](#定義ファイルを正本にする一覧)）。
+* 生成したコードが、定義ファイルから生成し直した結果と一致する（[定義ファイルを正本にする一覧](#定義ファイルを正本にする一覧)）。
 * 設計書の SQL の例が、パーサを通る。パーサが全体を解析する種類の文を、確かめる。`...` で省略した例は、除く。
 * 日本語版と英語版で、見出し、箇条書き、表の行、コードブロックの数と並びが、同じである。英語版を作る [Milestone 32](#milestone-32設計文書の英語版) から確かめる。
 
@@ -425,7 +368,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 * 実装に使う言語、主要な部品（SQL のパーサ、ソート済みの KV、Raft、gRPC と Connect）、最初の公式 SDK の言語の選定。ディスク、時計、ネットワークを、テストから差し替えられることを、選ぶ条件に含める（[テスト専用のビルド](#テスト専用のビルド)）。選んだ結果と理由は、[内部アーキテクチャ](design/architecture.ja.md)の参考の節に書く。
 * リポジトリの骨組みと CI。1 つのバイナリ `osmia` をビルドする（[起動と設定](design/operations.ja.md#起動と設定)）。
 * `osmia.v1` の Protobuf の定義ファイル（[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[テスト用サービス](design/api.ja.md#テスト用サービス)）。
-* 定義ファイルから実装のコードと設計書の表を生成する道具（[定義ファイルを正本にする一覧](#定義ファイルを正本にする一覧)）。
+* 定義ファイルから実装のコードを生成する道具（[定義ファイルを正本にする一覧](#定義ファイルを正本にする一覧)）。
 * [文書の検査](#文書の検査)と[適合テスト](#適合テスト)の実行器。
 
 **完了の条件**
@@ -1161,7 +1104,6 @@ Meta Raft と各 Data Shard の Journal を Multi-Raft に差し替え、複数�
 **作るもの**
 
 * すべての設計文書の英語版。日本語版の隣に置く。訳し方の規則は、[AGENTS.md](../AGENTS.md)にある。
-* 定義ファイルを正本にした一覧の、英語版の生成した範囲。定義ファイルから生成する（[定義ファイルを正本にする一覧](#定義ファイルを正本にする一覧)）。
 
 **完了の条件**
 

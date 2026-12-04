@@ -4,7 +4,7 @@
 
 * `docs/README.md` is the map of all documents. Start there.
 * The documents in `docs/` hold the specification. [`docs/README.md`](docs/README.md#the-specification) says what the specification is, and which parts of the documents are not part of it.
-* Some tables in `docs/` are generated from definition files. For these tables, the definition files are the specification. A definition file is neither a document nor code. The code and the tables are both generated from it. The [roadmap](docs/roadmap.ja.md#定義ファイルを正本にする一覧) names the lists and gives the rules.
+* Some lists live in definition files under `defs/` and `proto/`. For these lists, the definition files are the specification. The documents in `docs/` link to them instead of copying them. A definition file is neither a document nor code. Code is generated from it. The [roadmap](docs/roadmap.ja.md#定義ファイルを正本にする一覧) names the lists and gives the rules.
 
 ## Rules for the specification
 
@@ -13,20 +13,23 @@
 * Write a promise only when a user or an operator needs it to use the DB. Do not write how the code keeps the promise. The package documentation of the code holds that.
 * When a user is likely to depend on a behavior that is not a promise, do one of these. Hide the behavior. Make it a promise. Or write in the specification that it is not a promise.
 * A change to the specification needs approval from a maintainer.
-* The specification does not define every behavior. Decide a behavior that it does not define in the code, and follow the design principles. Do not create an issue for it.
-* Report a gap in the specification only when a user or an operator cannot use a feature without the missing statement. Report a contradiction between two promises. Do not fix either without approval.
+* The specification does not define every behavior. Decide a behavior that it does not define in the code, and follow the design principles. Test that decision in the package tests, not in the conformance tests. Note a non-obvious decision in the pull request description. Do not create an issue for it.
+* Report a gap in the specification only when a user or an operator cannot use a feature without the missing statement. Examples of what is not a gap are which error wins when a request breaks two rules, and how the code keeps an existing guarantee. Report a contradiction between two promises. Do not fix either without approval.
 * When the code does not do what a sentence of a document says, check these points in order.
   1. Read the whole section, and find the promise that the sentence states or serves.
   2. Does a milestone that is not complete build that promise? The [roadmap](docs/roadmap.ja.md) says which milestone builds each section. If so, the sentence describes planned work. Change nothing.
   3. Does the code break that promise? If so, report it. Do not change the code or the specification to make them agree without approval.
   4. If the code keeps the promise, or the sentence serves no promise, the sentence only describes a behavior. The code is right. Remove the sentence in the same pull request, and say so in its description. Do not write the new behavior in its place. Do not create an issue.
 * A conformance test checks the promises of the specification, and nothing else. The [roadmap](docs/roadmap.ja.md#適合テスト) gives its rules.
-* Do not keep a list in both the documents and the code. Move a list to a definition file when code that must handle every item of the list can be generated from it or checked against it. Such code is the server, an SDK, a tool, a test generator, or a document. Then a missing item or an inconsistent item fails at build time, and does not become a bug. Each item of the list has a name. When a part of an item does not fit in a row of a table, make it a named rule in the definition file, or keep it in the body of the document.
+* Do not keep a list in both the documents and the code. Use a definition file only when code outside Go (such as an SDK in another language) or an exhaustive code generator needs it. Keep new Go-only internal lists in Go packages, and check their rules in the package tests. Add items to a definition file in the milestone that implements them, not ahead of time for later milestones. When a part of an item does not fit in the definition file, keep that rule in the body of the document.
 * A change to a definition file is a change to the specification.
 
 ## Issues and milestones
 
 * Follow the rules for GitHub milestones and issues in [CONTRIBUTING.md](CONTRIBUTING.md).
+* To design a milestone and split it into task issues, follow [`plan-milestone`](.agents/skills/plan-milestone/SKILL.md).
+* To coordinate workers across the task issues of a milestone, follow [`run-milestone`](.agents/skills/run-milestone/SKILL.md).
+* To implement a task issue, follow [`work-task`](.agents/skills/work-task/SKILL.md). When the design in a task issue does not fit the code cleanly, stop and report why instead of adding a workaround.
 
 ## Rules for code
 
@@ -52,7 +55,7 @@ The rules below are for tests. They keep the result of a test the same from run 
 ## Language
 
 * Write the documents in `docs/` in the language that `docs/README.md` states.
-* Write the text in a definition file in English. The same text appears in the output of the programs. For the same reason, do not refer to sections, headings, or files of the specification in a definition file. The generated tables in both the Japanese and the English versions of the documents show this English text as it is.
+* Write the text in a definition file in English. The same text appears in the output of the programs. For the same reason, do not refer to sections, headings, or files of the specification in a definition file.
 * Write all other files in English, except Japanese versions. A Japanese version has `.ja` before the file extension, such as `README.ja.md`. Also write commit messages, issues, and pull requests in English.
 * When a file has both an English version and a Japanese version, change both in the same change. Translate sentence by sentence, so that each Japanese sentence matches one English sentence.
 * Use simple English. Write short sentences. Put one statement in each sentence. Use the same term for the same thing every time.
@@ -79,7 +82,7 @@ The behavior of errors and logs is in `docs/design/errors-and-logs.ja.md`. The r
 
 The rules below are for the people and agents who write the code and the specification. The way to choose the value of a limit is in `docs/design/limits.ja.md`.
 
-* Every quantity that grows with the input or the data has a limit in the specification. Such quantities are memory, disk, the WAL, time, depth, and counts.
+* Every quantity that grows with the input or the data has a limit in the specification, unless an internal bound evicts or flushes state without failing a request or needing operator action. Such quantities are memory, disk, the WAL, time, depth, and counts. An internal bound belongs in the code, not in the specification.
 * For each limit, the specification also gives these points.
   1. The owner of the limit: one statement, one transaction, one tenant, or the whole instance.
   2. The behavior at the limit, with the `reason` that reports it.

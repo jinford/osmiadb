@@ -26,32 +26,16 @@
 
 ### 予約語
 
-次の語は予約語であり、引用符で囲まなければ名前に使えない。
+予約語の一覧は [`defs/reservedwords.txtpb`](../../defs/reservedwords.txtpb) にある。予約語は、引用符で囲まなければ名前に使えない。
 
-<!-- defgen begin: defs/reservedwords.txtpb -->
-`ALL`、`AND`、`ARRAY`、`AS`、`ASC`、`CASE`、`CAST`、`CHECK`、`CONSTRAINT`、`CREATE`、`CROSS`、`DEFAULT`、`DESC`、`DISTINCT`、`DO`、`ELSE`、`END`、`FALSE`、`FOR`、`FROM`、`GRANT`、`GROUP`、`HAVING`、`IN`、`INNER`、`INTO`、`IS`、`JOIN`、`LEFT`、`LIKE`、`LIMIT`、`MAP`、`NOT`、`NULL`、`OFFSET`、`ON`、`OR`、`ORDER`、`PRIMARY`、`RETURNING`、`SELECT`、`TABLE`、`THEN`、`TO`、`TRUE`、`UNION`、`UNIQUE`、`WHEN`、`WHERE`、`WITH`
-<!-- defgen end: defs/reservedwords.txtpb -->
-
-* 上にない語は、キーワードであっても名前に使える。`EMIT` や `TYPE` のような OsmiaDB 独自の文のキーワードは、書かれた位置で見分ける。
+* 一覧にない語は、キーワードであっても名前に使える。`EMIT` や `TYPE` のような OsmiaDB 独自の文のキーワードは、書かれた位置で見分ける。
 * 引用符で囲んだ名前は、キーワードとして扱わない。
 * 予約語を増やすことは、互換性を壊す変更として扱う（[互換性](operations.ja.md#互換性)）。
 * `CROSS`、`INNER`、`JOIN`、`LEFT` は、文法のどこにも現れない（[SQL のスコープ](#sql-のスコープ)）。それでも予約語に残す。外した後で `JOIN` を足すと、予約語を増やすことになるためである。
 
 ## 文の一覧
 
-OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consumer・テナント・認証・運用を操作する独自の SQL 文を持つ。文は、区分に分かれる。区分は、文を送れる RPC（[文の送り方](#文の送り方)）と、`EXPLAIN` を付けられるかどうかを決める。
-
-<!-- defgen begin: defs/statements.txtpb#classes -->
-| 区分 | 文 | `EXPLAIN` |
-| --- | --- | --- |
-| Query | `SELECT`, `EXPLAIN` | ○ |
-| Table DML | `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE TABLE` | ○ |
-| Stream and consumer operations (DML) | `EMIT`, `CANCEL`, `ACK`, `NAK`, `TERM`, `REDRIVE CONSUMER`, `DELETE FROM dead_letters()`, `SEEK CONSUMER`, `TRUNCATE STREAM`, `PURGE TENANT` | ○ |
-| DDL | `CREATE SCHEMA`, `DROP SCHEMA`, `CREATE TABLE`, `CREATE APPEND ONLY TABLE`, `ALTER TABLE`, `DROP TABLE`, `CREATE INDEX`, `ALTER INDEX`, `DROP INDEX`, `CREATE STREAM`, `ALTER STREAM`, `DROP STREAM`, `CREATE CONSUMER`, `ALTER CONSUMER`, `DROP CONSUMER` | × |
-| Authentication and privileges | `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `CREATE TOKEN`, `DROP TOKEN`, `CREATE TOKEN ISSUER`, `ALTER TOKEN ISSUER`, `DROP TOKEN ISSUER` | × |
-| Operational control | `PAUSE JOB`, `RESUME JOB`, `KILL JOB`, `PAUSE CONSUMER`, `RESUME CONSUMER`, `KILL QUERY`, `ALTER CLUSTER` | × |
-| Transaction control | `BEGIN`, `COMMIT`, `ROLLBACK` | × |
-<!-- defgen end: defs/statements.txtpb#classes -->
+OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consumer・テナント・認証・運用を操作する独自の SQL 文を持つ。文は、区分に分かれる。区分は、文を送れる RPC（[文の送り方](#文の送り方)）と、`EXPLAIN` を付けられるかどうかを決める。文と区分の一覧は [`defs/statements.txtpb`](../../defs/statements.txtpb) にある。
 
 * クエリ：`SELECT` は、テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビューを読む。仕様の正本は、[SQL のスコープ](#sql-のスコープ)、[`EXPLAIN`](#explain)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md)である。
 * テーブル DML：`INSERT` は、`ON CONFLICT` を含む。`INSERT ... SELECT`、`UPDATE`、`DELETE` は、`IN BACKGROUND` を含む。`TRUNCATE TABLE` は、`FOR TENANT` を含む。仕様の正本は、[`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge)である。
@@ -63,19 +47,7 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 
 ### 文の送り方
 
-文の区分ごとに、送れる RPC と、テナント ID を指定したリクエストで送れるかどうかが決まっている（[gRPC サービス定義](api.ja.md#grpc-サービス定義)）。
-
-<!-- defgen begin: defs/statements.txtpb#rpcs -->
-| 区分 | `Query` | `ExecuteTx`、`Transaction` | `Control` | テナント ID を指定したリクエスト |
-| --- | --- | --- | --- | --- |
-| Query | ○ | ○ | × | ○ |
-| Table DML | × | ○ | × | ○ |
-| Stream and consumer operations (DML) | × | ○ | × | ○ |
-| DDL | × | ○ | × | × |
-| Authentication and privileges | × | ○ | × | × |
-| Operational control | × | × | ○ | × |
-| Transaction control | × | × | × | × |
-<!-- defgen end: defs/statements.txtpb#rpcs -->
+文の区分ごとに、送れる RPC と、テナント ID を指定したリクエストで送れるかどうかが決まっている（[gRPC サービス定義](api.ja.md#grpc-サービス定義)）。対応は [`defs/statements.txtpb`](../../defs/statements.txtpb)（`classes`）にある。
 
 * 送れない組み合わせは、エラー（`INVALID_REQUEST`）とする。
 * DDL と認証・権限の文をテナント ID を指定したトランザクションに書けない理由は、[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)にある。
@@ -173,7 +145,7 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 
 `EXPLAIN` は、文がテーブルと Stream をどう読むかを返す。使うキーと、競合の判定に入る、読む範囲が分かる（[競合の条件](transactions.ja.md#競合の条件)）。
 
-* [文の一覧](#文の一覧)の表で、`EXPLAIN` の列が ○ の区分の文に付けられる。それ以外の区分の文には、付けられない。
+* [`defs/statements.txtpb`](../../defs/statements.txtpb) で `explain: true` の区分の文に付けられる。それ以外の区分の文には、付けられない。
 * 文は、実行しない。そのため、どの文に付けても、クエリとして扱う。`Query` でも送れる（[文の送り方](#文の送り方)）。
 * パラメータは、元の文と同じように渡す。必要な権限は、元の文と同じである。
 * 文が読むテーブルと Stream ごとに、1 行を返す。行は、対象が文に現れる順に並ぶ。サブクエリと `WITH` が読む対象も、含める。
@@ -182,19 +154,7 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 * パス（[リンクをたどる](expressions.ja.md#リンクをたどる)）は、異なるパスごとに 1 行を返す。パスの行は、パスが始まる読み取りの行のすぐ後に置く。1 つの読み取りから始まるパスは、文に初めて現れる順に並ぶ。
 * リンクの検査の読み取り（[リンクの検査](tables.ja.md#リンクの検査)）も、走査しなくても、行にする。検査の行は、他のすべての行の後に置く。検査の読み取りも、競合の判定に入るためである。
 * 行にする読み取りがない文では、0 行を返す。
-
-<!-- defgen begin: defs/systemviews.txtpb#explain -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `object_type` | `STRING` | `'TABLE'` or `'STREAM'` |
-| `schema_name` | `STRING` | The namespace of the object |
-| `object_name` | `STRING` | The name of the object |
-| `key_type` | `Nullable(STRING)` | The kind of the key that it reads with: `'PRIMARY KEY'`, `'UNIQUE'` (a unique constraint), `'INDEX'` (an index), `'REF'` (the key of a `REF` column), or `'TIME INDEX'` (the `TIME INDEX` of an Append-Only table). `NULL` for a Stream |
-| `key_name` | `Nullable(STRING)` | The name of the unique constraint, the index, or the `REF` column whose key it reads with. `NULL` when it reads with the primary key or the `TIME INDEX`, and for a Stream |
-| `range_columns` | `Array(STRING)` | The columns that narrow the range that it reads, in order. An empty array means that no condition narrows the range |
-| `filter_indexes` | `Array(STRING)` | The indexes of an Append-Only table that it uses to skip row groups by equality, in byte order of their names. They do not narrow the range of a conflict. An empty array for a standard table and a Stream |
-| `path` | `Nullable(STRING)` | Which read of the statement the row shows. For a table or a Stream that the statement names, its alias, or its name when it has no alias. For a path, the path, such as `e.manager.manager`. `NULL` for a read of a check of a `REF` |
-<!-- defgen end: defs/systemviews.txtpb#explain -->
+* 結果の列の一覧は [`defs/systemviews.txtpb`](../../defs/systemviews.txtpb)（`EXPLAIN`）にある。
 
 * テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`key_type` と `key_name` が示すキーである。
 * Append-Only テーブルでは、`range_columns` には時間範囲のプルーニングおよび競合判定に使う `TIME INDEX` 列を含める。`filter_indexes` は、Row Group の等価スキップに使う索引（[Append-Only テーブル](tables.ja.md#宣言と制約の規則)）である。
@@ -222,20 +182,7 @@ EXPLAIN SELECT e.name,
 
 * 各文は、件数を 1 つ返す。行を返す文は、行も返す。
 * トランザクションでは、件数を `StepResult` の `count` で返し、行を `rows` で返す（[API](api.ja.md#grpc-サービス定義)）。`Query` RPC は、行だけを返す。`Control` RPC は、どちらも返さない。
-
-<!-- defgen begin: defs/statements.txtpb#results -->
-| 文 | 件数 | 行 |
-| --- | --- | --- |
-| `SELECT`, `EXPLAIN` | The number of the rows that it returns | The rows of the result |
-| `INSERT` | The number of the rows that it inserted and that it updated. The rows that `DO NOTHING` ignored do not count | The rows of `RETURNING` |
-| `UPDATE` | The number of the rows that `WHERE` matched. The rows whose values did not change also count | The rows of `RETURNING` |
-| `DELETE` | The number of the rows that it removed | The rows of `RETURNING` |
-| `EMIT` | The number of the events that it emitted. The events that `ON CONFLICT IGNORE` did not emit do not count | The rows of `RETURNING` |
-| `REDRIVE CONSUMER` | The number of the events that it moved back from the DLQ | None |
-| `DELETE FROM dead_letters()` | The number of the events that it removed | The rows of `RETURNING` |
-| `CREATE TOKEN` | None (returns `0`) | One row with the column `token` (`STRING`) |
-| `TRUNCATE TABLE`, `CANCEL`, `ACK`, `NAK`, `TERM`, `SEEK CONSUMER`, `TRUNCATE STREAM`, `PURGE TENANT`, `CREATE SCHEMA`, `DROP SCHEMA`, `CREATE TABLE`, `CREATE APPEND ONLY TABLE`, `ALTER TABLE`, `DROP TABLE`, `CREATE INDEX`, `ALTER INDEX`, `DROP INDEX`, `CREATE STREAM`, `ALTER STREAM`, `DROP STREAM`, `CREATE CONSUMER`, `ALTER CONSUMER`, `DROP CONSUMER`, `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `DROP TOKEN`, `CREATE TOKEN ISSUER`, `ALTER TOKEN ISSUER`, `DROP TOKEN ISSUER`, `PAUSE JOB`, `RESUME JOB`, `KILL JOB`, `PAUSE CONSUMER`, `RESUME CONSUMER`, `KILL QUERY`, `ALTER CLUSTER`, `BEGIN`, `COMMIT`, `ROLLBACK` | None (returns `0`) | None |
-<!-- defgen end: defs/statements.txtpb#results -->
+* 文ごとの件数と行の定義は [`defs/statements.txtpb`](../../defs/statements.txtpb) にある。
 
 * `INSERT` の `DO NOTHING` と `DO UPDATE` は、[upsert](#upsert)にある。
 * `CREATE TOKEN` が返す行は、[DB が発行するトークン](security.ja.md#db-が発行するトークン)にある。

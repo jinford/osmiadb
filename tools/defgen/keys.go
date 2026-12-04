@@ -51,10 +51,6 @@ const (
 	encOpaque      = "opaque"
 )
 
-// keysDocColumns is the number of the columns of the table of the kinds in
-// the documents. The table does not show the encodings.
-const keysDocColumns = 6
-
 // readKeys reads the list of the kinds of keys. listRules checks the tags
 // while readList reads the list.
 func readKeys(root fs.FS, p string, files *protoregistry.Files) (source, error) {
@@ -165,33 +161,6 @@ func tagEnd(tag []byte) []byte {
 		}
 	}
 	return nil
-}
-
-func (k *keyList) rows(table string, body []string) ([]string, error) {
-	if table != "" {
-		return nil, fmt.Errorf("the source %s#%s names a table, but the list %s has one table; remove \"#%s\"", k.path, table, k.path, table)
-	}
-	cells := make([][]string, len(k.items))
-	for i, item := range k.items {
-		cells[i] = []string{
-			codeSpan(item[0].str),
-			codeSpan(k.value(item, "tag").str),
-			partsCell(k.value(item, "parts").strs),
-			k.value(item, "value").str,
-			k.value(item, "description").str,
-			shortName(k.value(item, "class").enum),
-		}
-	}
-	return tableRows(k.path, keysDocColumns, body, cells)
-}
-
-// partsCell returns the cell of the parts of a kind. A kind with no part has
-// one key, which is the tag alone.
-func partsCell(parts []string) string {
-	if len(parts) == 0 {
-		return "None"
-	}
-	return strings.Join(parts, ", ")
 }
 
 // goFiles returns the Go package of the list. Each kind is a variable of the

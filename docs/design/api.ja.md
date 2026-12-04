@@ -26,345 +26,7 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
 
 ## gRPC サービス定義
 
-<!-- defgen begin: proto/osmia/v1/database_service.proto -->
-```protobuf
-syntax = "proto3";
-package osmia.v1;
-
-import "google/protobuf/duration.proto";
-import "google/protobuf/struct.proto";
-import "google/protobuf/timestamp.proto";
-import "google/type/date.proto";
-
-// The headers of the requests and the responses, in the gRPC metadata or in
-// HTTP:
-//   x-osmia-catalog-version      response  The catalog_version that a DDL
-//                                          transaction made final.
-//   x-osmia-min-catalog-version  request   The Data Shard runs the request
-//                                          with a catalog of this version or
-//                                          newer, so that an INSERT in
-//                                          another transaction right after a
-//                                          DDL is linearizable.
-service DatabaseService {
-  // Read-only query. It reads a snapshot.
-  rpc Query(QueryRequest) returns (stream QueryResponse);   // The result comes back in parts.
-
-  // Batch transaction. It commits SQL, EMIT, and transactional ACK atomically.
-  rpc ExecuteTx(ExecuteTxRequest) returns (ExecuteTxResponse);
-
-  // Interactive transaction. It reads a snapshot and checks for conflicts at commit.
-  rpc Transaction(stream TransactionRequest) returns (stream TransactionResponse);
-
-  // Consumer subscription. Delivery is a pull with credits, and it has backpressure.
-  rpc Consume(stream ConsumeRequest) returns (stream ConsumeResponse);
-
-  // Settlement outside a transaction. It sends one or more Ack, Nak, Term, Cancel, or Extend actions.
-  rpc Settle(SettleRequest) returns (SettleResponse);
-
-  // Statement for operational control. It is not a transaction. It sends exactly one statement.
-  rpc Control(ControlRequest) returns (ControlResponse);
-
-  // The version of the server, and the level of the features that clients can use.
-  rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
-
-}
-
-message GetServerInfoRequest {}
-
-message GetServerInfoResponse {
-  string version = 1;            // For example, "26.2".
-  uint32 feature_level = 2;      // The level of the finalized features. In compatibility mode, it stays at the old level.
-}
-
-message Value {
-  oneof kind {
-    google.protobuf.NullValue null = 1;  // It has no type, so it can go to any Nullable column.
-    bool bool_value = 2;
-    int64 int64_value = 3;
-    uint64 uint64_value = 4;
-    double float64_value = 5;
-    string decimal_value = 6;
-    string string_value = 7;
-    bytes bytes_value = 8;
-    string uuid_value = 9;               // The standard form, in lowercase with hyphens.
-    google.protobuf.Timestamp timestamp_value = 10;
-    google.type.Date date_value = 11;
-    google.protobuf.Duration interval_value = 12;
-    string json_value = 13;
-    ArrayValue array_value = 14;
-    StructValue struct_value = 15;
-    MapValue map_value = 16;
-  }
-}
-
-message ArrayValue {
-  repeated Value values = 1;
-}
-
-// The values of the fields, in the order of the fields. The names of the
-// fields are in the type of the column.
-message StructValue {
-  repeated Value fields = 1;
-}
-
-// The entries of a map. The server returns them in the order of the keys.
-message MapValue {
-  repeated MapEntry entries = 1;
-}
-
-message MapEntry {
-  Value key = 1;
-  Value value = 2;
-}
-
-// A parameter is a pair of a type and a value. If the type does not match the column or the
-// expression, the request fails with TYPE_MISMATCH. There is no implicit type conversion.
-
-message QueryRequest {
-  string sql = 1;
-  repeated Value params = 2;
-  string tenant = 3;          // If omitted, the read does not specify a tenant ID.
-  string tag = 4;             // Optional. A name that identifies the operation.
-}
-
-message QueryResponse {
-  repeated Column columns = 1; // Only the first response frame has it.
-  repeated Row rows = 2;
-}
-
-message TransactionRequest {
-  oneof action {
-    BeginTx begin = 1;         // Send it once, at the start of the stream.
-    SqlStep execute = 2;       // An SQL statement. It can be EMIT, ACK, CANCEL, or another statement.
-    CommitTx commit = 3;
-    RollbackTx rollback = 4;
-  }
-}
-
-message BeginTx {
-  string tenant = 1;           // If omitted, the transaction does not specify a tenant ID.
-  string idempotency_key = 2;  // If the key is recorded, the stream ends with committed (with replayed set) instead of begun.
-  google.protobuf.Duration idempotency_ttl = 3;   // If omitted, 1 hour. The maximum is 7 days.
-  string tag = 4;              // Optional. A name that identifies the operation.
-}
-
-message CommitTx {}
-
-message RollbackTx {}
-
-message TransactionResponse {
-  oneof result {
-    BeginTxResult begun = 1;
-    StepResult step = 2;
-    CommitTxResult committed = 3;
-  }
-}
-
-message BeginTxResult {}
-
-message CommitTxResult {
-  repeated EmitResult emits = 1; // The events that this transaction emitted, in the order they were emitted.
-  bool replayed = 2;             // The server returned the first response because of idempotency_key.
-}
-
-message ExecuteTxRequest {
-  string idempotency_key = 1;
-  google.protobuf.Duration idempotency_ttl = 2;   // If omitted, 1 hour. The maximum is 7 days.
-
-  // SQL steps that run in order. Each step can have a conditional guard.
-  repeated SqlStep statements = 3;
-
-  // Structured EMIT. It commits atomically with the SQL updates.
-  repeated EmitMutation emits = 4;
-
-  // Transactional ACK, NAK, TERM, and CANCEL. They commit with the database updates.
-  // If a receipt is not valid, the whole transaction aborts.
-  repeated Settlement settlements = 5;
-
-  // The tenant ID. If omitted, the transaction does not specify a tenant ID.
-  string tenant = 6;
-
-  // Optional. A name that identifies the operation.
-  string tag = 7;
-
-  // Structured appends to Append-Only tables. They commit atomically with the SQL updates.
-  repeated AppendBatch appends = 8;
-}
-
-message SqlStep {
-  string sql = 1;
-  repeated Value params = 2;
-  // If the count of the statement does not meet the condition, the whole transaction aborts.
-  Assertion assert = 3;
-}
-
-// A condition on the count of a statement.
-message Assertion {
-  oneof condition {
-    uint64 count_eq = 1;         // Exactly n.
-    uint64 count_min = 2;        // n or more.
-    uint64 count_max = 3;        // n or less.
-  }
-}
-
-message ExecuteTxResponse {
-  repeated StepResult results = 1;   // One for each element of statements, in the same order.
-  repeated EmitResult emits = 2;     // One for each element of emits, in the same order. An element that was not emitted has ignored set.
-  bool replayed = 3;                 // The server returned the first response because of idempotency_key.
-  repeated AppendResult appends = 4; // One for each element of appends, in the same order.
-}
-
-message StepResult {
-  uint64 count = 1;              // The count of the statement.
-  ResultSet rows = 2;            // The rows that the statement returned. Empty if there are none.
-}
-
-message ResultSet {
-  repeated Column columns = 1;   // The names and types of the columns.
-  repeated Row rows = 2;
-}
-
-message Column {
-  string name = 1;
-  string type = 2;               // The name of the SQL type. For example, "INT64" or "Nullable(STRING)".
-}
-
-message Row {
-  repeated Value values = 1;
-}
-
-// Rows to append to an Append-Only table.
-message AppendBatch {
-  string table = 1;            // Append-Only table name, with or without namespace.
-  repeated string columns = 2; // Column names in the order of values in each row.
-  repeated Row rows = 3;       // Rows to append. Each row has the same number of values as columns.
-}
-
-message AppendResult {
-  uint64 count = 1;            // Number of rows appended.
-}
-
-message EmitResult {
-  string event_id = 1;
-  uint64 seq = 2;
-  google.protobuf.Timestamp emitted_at = 3;
-  google.protobuf.Timestamp visible_at = 4;
-  bool ignored = 5;              // The event was not emitted because of ON_CONFLICT_IGNORE. The other fields are empty.
-  string receipt = 6;            // Set when visibility was specified; valid while the event is not visible yet.
-}
-
-message EmitMutation {
-  enum OnConflict {
-    ON_CONFLICT_REJECT = 0;      // The default.
-    ON_CONFLICT_IGNORE = 1;
-  }
-
-  string stream = 1;
-  string type = 2;
-  string tenant = 3;             // For example, "tenant_42".
-  map<string, string> headers = 4;
-  bytes payload = 5;             // Opaque bytes. The database does not parse them.
-
-  oneof visibility {             // Optional. The time when the event becomes visible.
-    google.protobuf.Timestamp visible_at = 6;
-    google.protobuf.Duration visible_after = 7;
-  }
-  string name = 8;               // Allowed only when visibility is set.
-  OnConflict on_conflict = 9;    // It has an effect only when name is set.
-  string ordering_key = 10;      // Optional. The ordering key.
-}
-
-message Ack {}
-
-message Nak {
-  google.protobuf.Duration delay = 1;  // If omitted, an exponential backoff that starts from retry_delay_min.
-  string reason = 2;                   // Optional.
-}
-
-message Term {
-  string reason = 1;                   // Optional.
-}
-
-message Cancel {}
-
-message Extend {}
-
-message Settlement {
-  string receipt = 1;
-  oneof action {
-    Ack ack = 2;
-    Nak nak = 3;
-    Term term = 4;
-    Cancel cancel = 5;
-  }
-}
-
-message SettleAction {
-  string receipt = 1;
-  oneof action {
-    Ack ack = 2;
-    Nak nak = 3;
-    Term term = 4;
-    Extend extend = 5;           // Extends the deadline of a delivery (ack_wait) or of a VISIBLE AFTER event.
-    Cancel cancel = 6;           // Cancels a scheduled event before it becomes visible.
-  }
-}
-
-message SettleRequest {
-  repeated SettleAction actions = 1;
-}
-
-message SettleResponse {
-  repeated SettleResult results = 1;   // One for each element of actions, in the same order.
-}
-
-message SettleResult {
-  string receipt = 1;
-  string error_reason = 2;             // Empty on success. On failure, a reason such as RECEIPT_INVALID.
-}
-
-message ControlRequest {
-  string sql = 1;
-  repeated Value params = 2;
-}
-
-message ControlResponse {}
-
-message ConsumeRequest {
-  oneof action {
-    SubscribeInit init = 1;      // Send it once, at the start of the stream.
-    PullCredit credit = 2;       // The number of additional messages that the client can receive (backpressure).
-  }
-}
-
-message SubscribeInit {
-  string consumer = 1;           // The name of the Consumer, with a namespace or in the default namespace.
-}
-
-message PullCredit {
-  uint32 count = 1;
-}
-
-message ConsumeResponse {
-  DeliveredMessage message = 1;
-}
-
-message DeliveredMessage {
-  string receipt = 1;            // An opaque string that identifies one delivery.
-  string event_id = 2;
-  uint64 seq = 3;
-  google.protobuf.Timestamp emitted_at = 4;
-  string type = 5;
-  string tenant = 6;
-  uint64 deliver_count = 7;
-  map<string, string> headers = 8;
-  bytes payload = 9;
-  string ordering_key = 10;      // The ordering key. Empty if the event has none.
-  uint64 redrive_count = 11;     // The number of times the event was redriven.
-  google.protobuf.Duration ack_wait = 12;  // The time until the processing deadline of this delivery.
-}
-```
-<!-- defgen end: proto/osmia/v1/database_service.proto -->
+サービスの定義は [`proto/osmia/v1/database_service.proto`](../../proto/osmia/v1/database_service.proto) にある。
 
 ## `Query` の結果
 
@@ -390,55 +52,13 @@ message DeliveredMessage {
 
 `--in-memory` で起動したインスタンスでのみ有効になるテスト専用サービスを提供する（[開発とテスト](operations.ja.md#開発とテスト)）。通常起動のサーバーでは拒否する（`INVALID_STATE`）。
 
-<!-- defgen begin: proto/osmia/v1/test_service.proto -->
-```protobuf
-syntax = "proto3";
-package osmia.v1;
-
-import "google/protobuf/duration.proto";
-import "google/protobuf/timestamp.proto";
-
-service TestService {
-  // Advances the virtual clock by the given duration.
-  rpc AdvanceClock(AdvanceClockRequest) returns (AdvanceClockResponse);
-}
-
-message AdvanceClockRequest {
-  google.protobuf.Duration delta = 1; // A positive duration.
-}
-
-message AdvanceClockResponse {
-  google.protobuf.Timestamp now = 1;  // The virtual time after the clock advanced.
-}
-```
-<!-- defgen end: proto/osmia/v1/test_service.proto -->
+サービスの定義は [`proto/osmia/v1/test_service.proto`](../../proto/osmia/v1/test_service.proto) にある。
 
 * `delta` が 0 以下の場合、ない場合、`google.protobuf.Duration` として正しくない場合、仮想時計を timestamp の範囲の外まで進める場合は、エラー（`INVALID_VALUE`）とする。
 
 ## 型の Protobuf 表現
 
-SQL の型と `Value` のフィールドの対応は次のとおりとする。各型の意味と制約は[型](types.ja.md)にある。
-
-<!-- defgen begin: defs/sqltypes.txtpb#protobuf -->
-| SQL の型 | Protobuf での表現 |
-| --- | --- |
-| `BOOL` | `bool` |
-| `INT64` | `int64` |
-| `UINT64` | `uint64` |
-| `DECIMAL(p, s)` | `string` |
-| `FLOAT64` | `double` |
-| `STRING` | `string` |
-| `BYTES` | `bytes` |
-| `UUID` | `string` (the standard form in lowercase) |
-| `TIMESTAMP` | `google.protobuf.Timestamp` |
-| `DATE` | `google.type.Date` |
-| `INTERVAL` | `google.protobuf.Duration` |
-| `JSON` | `string` |
-| `Array(T)` | `ArrayValue` (`repeated Value`) |
-| `Struct(<name> T, ...)` | `StructValue` (`repeated Value`, in the order of the fields) |
-| `Map(K, V)` | `MapValue` (`repeated MapEntry`. A `MapEntry` has the `Value`s `key` and `value`) |
-| `REF(<table>)` | The field of the type of the primary key of the table |
-<!-- defgen end: defs/sqltypes.txtpb#protobuf -->
+SQL の型と `Value` のフィールドの対応は [`defs/sqltypes.txtpb`](../../defs/sqltypes.txtpb) にある。各型の意味と制約は[型](types.ja.md)にある。
 
 * `UUID` の標準形式は、[`UUID`](types.ja.md#uuid) にある。
 * `StructValue` は、フィールドの名前を持たない。フィールドの名前と型は、結果の `Column.type` の型の名前で送る。例：`Struct(id INT64, name Nullable(STRING))`。型の名前は、SQL で型を書く形と同じである。値ごとに名前を送らないのは、型に一度書けば足りるためである。
@@ -451,60 +71,18 @@ HTTP/JSON の補助口では、Protobuf の標準の JSON 変換規則に従う�
 
 gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて返す（Google AIP-193 の方式）。
 
-* サーバーが返すエラーは、下の表にある `reason` のどれかを持つ。`reason` が「—」の行は、gRPC コードだけで見分ける。その行のエラーには、`google.rpc.ErrorInfo` を添えない。
-* 1 つの `reason` は、常に同じ gRPC コードで返す。対応はこの表だけに書く。他の仕様書は、エラーを `reason` で示す。
+* サーバーが返すエラーは、[`defs/reasons.txtpb`](../../defs/reasons.txtpb) にある `reason`（`reasons`）または `reason` を持たない gRPC コード（`without_reason`）のどれかである。`reason` を持たないエラーには、`google.rpc.ErrorInfo` を添えない。
+* 1 つの `reason` は、常に同じ gRPC コードで返す。対応と公式 SDK のやり直しの分類は [`defs/reasons.txtpb`](../../defs/reasons.txtpb) だけに書く。他の仕様書は、エラーを `reason` で示す。
 * `reason` は、呼び出し側の対処が変わる単位で分ける。プログラムを直すしかない誤り（書き方、型、定義）は少数の `reason` にまとめ、細目は `message` と `metadata` で伝える。
 * `reason` と `metadata` の項目は、利用者がプログラムで分岐に使える。追加はするが、意味の変更、削除、分割はしない（[互換性](operations.ja.md#互換性)）。`message` は人が読むための文であり、変わることがある。
 * `message` の規則と、エラーの大きさの上限は、[エラーの規則](errors-and-logs.ja.md#エラーの規則)にある。
 * 各仕様書が「できない」「使えない」「書けない」と定めたことを、文やリクエストに書いた場合は、`INVALID_REQUEST` を返す。別の `reason` を返す場合は、その場所に書く。
 * 各仕様書が「持たない」と定めた構文、型、関数を文に書いた場合は、`SQL_SYNTAX` を返す。文法にないためである。仕様書にない型の名前と、関数の名前を書いた場合も、同じである。別の `reason` を返す場合は、その場所に書く。
 
-<!-- defgen begin: defs/reasons.txtpb#errors -->
-| `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し |
-| --- | --- | --- | --- |
-| `TX_CONFLICT` | `ABORTED` | An interactive transaction had a conflict. Or, a batch transaction that runs for a long time kept having conflicts | Retries automatically |
-| `LEADER_UNAVAILABLE` | `UNAVAILABLE` | The server is starting or stopping, or there is no leader | Retries automatically |
-| `ISSUER_KEYS_UNAVAILABLE` | `UNAVAILABLE` | A JWT came from an issuer whose public keys (JWKS) the server has never fetched. A new token does not help | Retries automatically |
-| `COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | It is not known whether the transaction was committed | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
-| `QUERY_KILLED` | `CANCELLED` | `KILL QUERY` stopped the query | Does not retry |
-| `ASSERTION_FAILED` | `FAILED_PRECONDITION` | The count of a statement did not meet the condition of `assert` | Does not retry |
-| `RECEIPT_INVALID` | `FAILED_PRECONDITION` | The `receipt` is not valid | Does not retry |
-| `IDEMPOTENCY_KEY_REUSED` | `FAILED_PRECONDITION` | A request with different content came with an idempotency key that is already recorded | Does not retry |
-| `CHECK_VIOLATION` | `FAILED_PRECONDITION` | A `CHECK` constraint was violated | Does not retry |
-| `NOT_NULL_VIOLATION` | `FAILED_PRECONDITION` | A statement tried to put `NULL` in a column that does not allow `NULL` | Does not retry |
-| `REFERENCE_VIOLATION` | `FAILED_PRECONDITION` | A value of a `REF` column names a row that does not exist | Does not retry |
-| `DEPENDENTS_EXIST` | `FAILED_PRECONDITION` | Something that depends on the object still exists | Does not retry |
-| `JOB_IN_PROGRESS` | `FAILED_PRECONDITION` | The slots for jobs are full | Does not retry |
-| `INVALID_STATE` | `FAILED_PRECONDITION` | The operation cannot run in the current state. Examples: the use of a feature before finalize, an operation that leaves no credential with `admin`, the removal of nodes that leaves less than a majority, an operation on a job that the state of the job does not allow | Does not retry |
-| `UNIQUE_VIOLATION` | `ALREADY_EXISTS` | A primary key or a unique constraint was violated | Does not retry |
-| `NAMED_EVENT_EXISTS` | `ALREADY_EXISTS` | An event with the same name that is not visible yet already exists | Does not retry |
-| `OBJECT_ALREADY_EXISTS` | `ALREADY_EXISTS` | An object with the same name already exists | Does not retry |
-| `OBJECT_NOT_FOUND` | `NOT_FOUND` | The object that the request names does not exist | Does not retry |
-| `SQL_SYNTAX` | `INVALID_ARGUMENT` | The SQL does not follow the grammar | Does not retry |
-| `TYPE_MISMATCH` | `INVALID_ARGUMENT` | The types do not match | Does not retry |
-| `TENANT_MISMATCH` | `INVALID_ARGUMENT` | A value in the request differs from the tenant ID of the transaction | Does not retry |
-| `INVALID_REQUEST` | `INVALID_ARGUMENT` | The form of a statement or a request breaks a rule. Examples: the definition of a table with no primary key, an unknown setting, a write statement in `Query` | Does not retry |
-| `INVALID_VALUE` | `INVALID_ARGUMENT` | A value does not match the format of its type, the rules for names, or a limit of a format. Examples: a wrong format of a `UUID`, JSON that is not valid, a date that does not exist, a name that is too long | Does not retry |
-| `VALUE_OUT_OF_RANGE` | `OUT_OF_RANGE` | The result of an operation or a conversion does not fit in the range or the digits of the type | Does not retry |
-| `DIVISION_BY_ZERO` | `OUT_OF_RANGE` | A value was divided by 0 | Does not retry |
-| `STREAM_FULL` | `RESOURCE_EXHAUSTED` | The stream reached its `max_size` | Does not retry |
-| `TENANT_QUOTA_EXCEEDED` | `RESOURCE_EXHAUSTED` | The tenant reached the `max_size_per_tenant` of the stream | Does not retry |
-| `DISK_FULL` | `RESOURCE_EXHAUSTED` | The disk does not have enough free space | Does not retry |
-| `TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | The writes of the transaction, or the record of the ranges that it read, exceeded the limit | Does not retry |
-| `SNAPSHOT_EXPIRED` | `RESOURCE_EXHAUSTED` | The snapshot was held longer than the time that the server can hold a snapshot | Does not retry |
-| `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | A row, a request, a response, an event, the working memory of a statement, a value that an expression computes, a definition, or the catalog exceeded its size limit | Does not retry |
-| `SERVER_BUSY` | `RESOURCE_EXHAUSTED` | The server already has the largest number of transactions and `Query` calls in progress. The request did not run | Retries automatically |
-| — | `DEADLINE_EXCEEDED` | The deadline of the client passed. The result is not known | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
-| — | `CANCELLED` | The client canceled the request. If the server had already handed the commit to the Journal, the result is not known | Does not retry |
-| — | `PERMISSION_DENIED` | The caller does not have the privilege | Does not retry |
-| — | `UNAUTHENTICATED` | The authentication failed | Retries with a new token when the application gives a callback that gets a token |
-| — | `UNIMPLEMENTED` | The request uses a feature that this version does not build | Does not retry |
-| — | `INTERNAL` | A defect in the DB | Does not retry |
-<!-- defgen end: defs/reasons.txtpb#errors -->
 
 * `CANCELLED` の結果が分からない場合があるのは、Journal がエントリを受け取った後は、リクエストを止めてもエントリの確定は止まらないためである（[責務と、その境界](architecture.ja.md#責務とその境界)）。
 
-表の行の詳しい規則は、次の節にある。
+各エラーの詳しい規則は、次の節にある。
 
 * `TX_CONFLICT`：[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)
 * `QUERY_KILLED`：[`KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)
@@ -524,31 +102,9 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 * `UNAUTHENTICATED` のやり直し：[接続・認証・機能レベル](sdk.ja.md#接続認証機能レベル)
 * `UNIMPLEMENTED`：[途中の版の規則](../roadmap.ja.md#途中の版の規則)
 
-表にない gRPC コードと `reason` の組を、公式 SDK がやり直すかどうかは、[自動やり直しと冪等性](sdk.ja.md#自動やり直しと冪等性)にある。
+一覧にない gRPC コードと `reason` の組を、公式 SDK がやり直すかどうかは、[自動やり直しと冪等性](sdk.ja.md#自動やり直しと冪等性)にある。
 
-`metadata` の項目は次のとおりである。値はすべて文字列で、番号は 10 進数で書く。当てはまらない項目は付けない。
-
-<!-- defgen begin: defs/reasons.txtpb#metadata_fields -->
-| 項目 | 内容 | 付く `reason` |
-| --- | --- | --- |
-| `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters. `TX_CONFLICT` of `ExecuteTx`, for the statement of the read that conflicted |
-| `appendIndex` | The number of the structured `AppendBatch` that failed. It is the position in `appends` of `ExecuteTx`, counted from 0 | Errors in a structured `AppendBatch` |
-| `rowIndex` | The number of the row that failed in the batch. It is the position in `rows` of the `AppendBatch`, counted from 0 | Errors in the check or the write of one row, such as `TYPE_MISMATCH`, `NOT_NULL_VIOLATION`, `CHECK_VIOLATION`, `TENANT_MISMATCH`, `INVALID_VALUE`, and `SIZE_LIMIT_EXCEEDED` |
-| `emitIndex` | The number of the structured `Emit` that failed. It is the position in `emits`, counted from 0 | Errors in a structured `Emit` |
-| `settlementIndex` | The number of the settlement that failed. It is the position in `settlements`, counted from 0 | Errors in a settlement |
-| `objectType` | The kind of the object. One of `schema`, `table`, `column`, `index`, `constraint`, `stream`, `consumer`, `role`, `token`, `token_issuer`, `job`, `query`, `node` | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST`, `TX_CONFLICT` |
-| `objectName` | The name of the object, with its namespace. The name of a column, an index, or a constraint is `<table>.<name>`, without the namespace | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST`, `TX_CONFLICT` |
-| `table` | The name of the table, with its namespace | `UNIQUE_VIOLATION`, `CHECK_VIOLATION`, `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
-| `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
-| `column` | The name of the column | `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
-| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `computed_value`, `definition`, `catalog`, `writes`, `read_record`, `transactions_in_progress` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE`, `SERVER_BUSY` |
-| `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
-| `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
-| `keyType` | The kind of the key that the read that conflicted used, as the column `key_type` of `EXPLAIN` shows it. One of `PRIMARY KEY`, `UNIQUE`, `INDEX`, `REF`, `TIME INDEX` | `TX_CONFLICT` |
-| `keyName` | The name of the unique constraint, the index, or the `REF` column whose key the read that conflicted used, as the column `key_name` of `EXPLAIN` shows it | `TX_CONFLICT` |
-| `rangeColumns` | The columns that narrow the range of the read that conflicted, in order, separated by `,`, as the column `range_columns` of `EXPLAIN` shows them. It is empty when no condition narrows the range | `TX_CONFLICT` |
-| `path` | Which read of the statement conflicted, as the column `path` of `EXPLAIN` shows it | `TX_CONFLICT` |
-<!-- defgen end: defs/reasons.txtpb#metadata_fields -->
+`metadata` の項目の一覧は [`defs/reasons.txtpb`](../../defs/reasons.txtpb)（`metadata_fields`）にある。値はすべて文字列で、番号は 10 進数で書く。当てはまらない項目は付けない。
 
 * 列、索引、制約の `objectName` に名前空間を付けないのは、どれもテーブルの中で一意な名前であり、文の中で列を `<テーブル>.<列>` の形で指すのと同じ形にするためである。
 * 対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。

@@ -32,31 +32,8 @@
 * コマンドラインの書き方の誤りでは、起動しない。終了コードは `3` である（[終了コード](errors-and-logs.ja.md#終了コード)）。
 * 値は、すべての出所のものを確かめる。優先順位の高い出所が上書きした値も、確かめる。有効でない値が 1 つでもあれば、起動しない（例：`--in-memory` と、`OSMIA_IN_MEMORY=yes`）。
 * `--listen` のホストは、IP アドレスで書く。`localhost` のような名前は、エラーとする。
-* Stream や Consumer などの設定はすべて DDL で行う。サーバーの設定項目は次のものに限る。
-
-<!-- defgen begin: defs/serverflags.txtpb -->
-| フラグ | 種類 | 既定値 | 内容 |
-| --- | --- | --- | --- |
-| `--config` | path | none | The path of the TOML configuration file |
-| `--data-dir` | path | `./osmia-data` | The data directory |
-| `--listen` | address | `127.0.0.1:7600` | The address on which the server listens for connections from clients |
-| `--tls-cert` | path | none | The TLS certificate |
-| `--tls-key` | path | none | The TLS key |
-| `--insecure` | bool | `false` | Listen without TLS on an address other than `localhost` (the communication between the nodes of a high availability configuration is also plain text) |
-| `--auth` | bool | `false` | Enable authentication also when the server listens on `localhost` |
-| `--admin-token` | string | none | The value of the token of the first `admin` |
-| `--log-level` | log level | `info` | The minimum level of the logs (`debug`, `info`, `warn`, `error`). The server writes audit events regardless of this setting |
-| `--backup-url` | URL | none | The URL of the destination of the backups |
-| `--backup-retention` | interval | `14 days` | The period for which the backups are kept |
-| `--node-id` | string | none | The unique ID that identifies the node in a high availability configuration |
-| `--raft-listen` | address | none | The address on which the node listens for the communication between nodes in a high availability configuration (example: `10.0.0.11:7601`) |
-| `--raft-advertise` | address | the same as `--raft-listen` | The address that the node announces to the other nodes in a high availability configuration |
-| `--raft-peers` | peers | none | The members for the first formation of the cluster (`<node-id>=<address>`, separated by commas) |
-| `--raft-ca` | path | none | The CA certificate that verifies the node-to-node mTLS in a high availability configuration |
-| `--in-memory` | bool | `false` | Run only in memory (do not persist the data) |
-<!-- defgen end: defs/serverflags.txtpb -->
-
-* 表のフラグに関わる規則は、次の節にもある。`--auth` は[既定の状態](security.ja.md#既定の状態)、`--admin-token` は[最初の管理者](security.ja.md#最初の管理者)、`--log-level` と監査イベントは[監査](errors-and-logs.ja.md#監査)にある。
+* Stream や Consumer などの設定はすべて DDL で行う。サーバーの設定項目は [`defs/serverflags.txtpb`](../../defs/serverflags.txtpb) のものに限る。
+* フラグに関わる規則は、次の節にもある。`--auth` は[既定の状態](security.ja.md#既定の状態)、`--admin-token` は[最初の管理者](security.ja.md#最初の管理者)、`--log-level` と監査イベントは[監査](errors-and-logs.ja.md#監査)にある。
 * `--backup-retention` の値は、`14 days` のように、`INTERVAL` のリテラルと同じ書式で書く（[`INTERVAL`](types.ja.md#interval)）。1 秒以上でなければならない。上限は設けない。範囲の外の値と、書式に合わない値では、起動しない。
 * `SIGTERM` を受けたら、新しいリクエストを断ってから、終了する。
   * 新しいリクエストを断った後、実行中のトランザクションを最大 25 秒待つ（一般的なコンテナ環境の停止猶予 30 秒に対して 5 秒の余裕を残す）。
@@ -140,100 +117,8 @@
 * システムビューで `NULL` になる値（上限なし、該当するイベントなし）は、その系列を出さない。
 * カウンタは、そのノードが数え始めてからの数である。再起動やリーダーの交代で、0 に戻る。
 * ヒストグラムの区切りの値は、約束しない。
-* 高可用性構成では、各ノードが自分の指標を返す。「返すノード」が `leader` の指標は、クラスタ全体・カタログに関わるものは Meta Raft のリーダーだけが返し、シャードごとの処理・データに関わるものは各シャードのリーダーを務めるノードがそのシャード分を返す。すべてのレプリカが返すと合計が重複するためである。
-
-<!-- defgen begin: defs/metrics.txtpb -->
-| 指標 | 種類 | ラベル | 内容 | 返すノード |
-| --- | --- | --- | --- | --- |
-| `osmia_build_info` | gauge | `version`, `commit`, `go_version` | Always 1. The labels describe the build of the binary | all |
-| `osmia_log_write_failures_total` | counter | — | The number of log lines that the server could not write | all |
-| `osmia_disk_free_bytes` | gauge | — | The free space of the data directory | all |
-| `osmia_disk_write_stop_bytes` | gauge | — | The threshold at which the server refuses writes | all |
-| `osmia_disk_space_low` | gauge | — | 1 if the free space is expected to reach the threshold within 72 hours, otherwise 0 | all |
-| `osmia_backup_pending_wal_bytes` | gauge | — | The amount of WAL that the backup has not sent | leader |
-| `osmia_backup_lag_seconds` | gauge | — | The delay since the last send completed | leader |
-| `osmia_cluster_node_healthy` | gauge | `node_id` | 1 if the node gave a recent response, otherwise 0 | leader |
-| `osmia_shards` | gauge | `role` | The number of the shards that this node holds. `role` is `leader`, `follower`, or `learner` | all |
-| `osmia_shard_epoch` | gauge | `shard_id` | The current `epoch` of the `ShardMap` of the shard | all |
-| `osmia_shard_split_in_progress` | gauge | — | The number of the splits of shards in progress | meta_leader |
-| `osmia_catalog_version` | gauge | `role` | The version of the catalog. `role` is `meta` or `local` | all |
-| `osmia_catalog_sync_lag_versions` | gauge | `shard_id` | The lag of the sync of the local catalog from the Meta Raft, in versions | all |
-| `osmia_commitlog_fsync_duration_seconds` | histogram | — | The time that one `fsync` of the CommitLog that the node shares took | all |
-| `osmia_commitlog_group_size` | histogram | — | The number of the entries of shards that one `fsync` groups | all |
-| `osmia_rpc_requests_total` | counter | `method`, `grpc_code`, `reason` | The number of RPCs that ended. `reason` is the empty string when there is no reason | all |
-| `osmia_rpc_request_duration_seconds` | histogram | `method` | The time that an RPC took. `Transaction` and `Consume` are not included | all |
-| `osmia_tx_commits_total` | counter | `kind` | The number of committed transactions | leader |
-| `osmia_tx_conflicts_total` | counter | `kind` | The number of detected conflicts. Conflicts of batches that the server retried are also counted | leader |
-| `osmia_tx_commit_duration_seconds` | histogram | — | The time from the request to commit until the commit is final | leader |
-| `osmia_tx_history_bytes` | gauge | — | The size of the history of the committed writes that the leader keeps to check conflicts, counted as its limit counts it | leader |
-| `osmia_tx_history_limit_conflicts_total` | counter | `kind` | The number of conflicts because the history of the committed writes dropped an entry at its limit. `osmia_tx_conflicts_total` also counts them | leader |
-| `osmia_queries_active` | gauge | `kind` | The number of running `Query` calls and transactions | leader |
-| `osmia_snapshot_oldest_age_seconds` | gauge | — | The age of the oldest live snapshot of a transaction or a `Query`, in the time of the leader. 0 when no snapshot is live | leader |
-| `osmia_catalog_versions` | gauge | — | The number of catalog versions whose decoded catalog the leader keeps: the newest one, and each one that a live snapshot of a transaction or a `Query` holds | leader |
-| `osmia_catalog_bytes` | gauge | — | The encoded size in bytes of the newest catalog version: the sum of the encoded sizes of its definitions. The limit of the size of the catalog is on this number | leader |
-| `osmia_idempotency_records` | gauge | — | The number of records of idempotency keys (approximate). A record counts after its expiry time until the DB removes it | leader |
-| `osmia_idempotency_record_bytes` | gauge | — | The size of the records of idempotency keys (approximate): the bytes of their keys and values. A record counts after its expiry time until the DB removes it | leader |
-| `osmia_jobs_active` | gauge | `state` | The number of jobs that are not complete (`RUNNING`, `PAUSED`, and `FAILED` of DML jobs) | leader |
-| `osmia_table_rows` | gauge | `schema_name`, `table_name` | The number of rows (approximate) | leader |
-| `osmia_table_size_bytes` | gauge | `schema_name`, `table_name` | The size of the table and its indexes | leader |
-| `osmia_stream_events` | gauge | `schema_name`, `stream_name` | The number of events that the stream keeps | leader |
-| `osmia_stream_size_bytes` | gauge | `schema_name`, `stream_name` | The size that the stream keeps | leader |
-| `osmia_stream_max_size_bytes` | gauge | `schema_name`, `stream_name` | The value of the `max_size` setting | leader |
-| `osmia_stream_unmatched_events` | gauge | `schema_name`, `stream_name` | The number of events that match no Consumer | leader |
-| `osmia_stream_oldest_unmatched_age_seconds` | gauge | `schema_name`, `stream_name` | The age of the oldest of those events | leader |
-| `osmia_stream_emitted_events_total` | counter | `schema_name`, `stream_name` | The number of `EMIT` events that commits made final. Signals are also counted | leader |
-| `osmia_stream_cron_overdue_seconds` | gauge | `schema_name`, `stream_name` | The time since the scheduled time, when a signal waits because it cannot be emitted. 0 when no signal waits | leader |
-| `osmia_stream_cron_skipped_total` | counter | `schema_name`, `stream_name` | The number of scheduled signals that were not emitted | leader |
-| `osmia_consumer_workers` | gauge | `schema_name`, `consumer_name` | The number of connected `Consume` streams | leader |
-| `osmia_consumer_lag_events` | gauge | `schema_name`, `consumer_name` | The number of unprocessed events | leader |
-| `osmia_consumer_inflight_events` | gauge | `schema_name`, `consumer_name` | The number of events in processing | leader |
-| `osmia_consumer_oldest_pending_age_seconds` | gauge | `schema_name`, `consumer_name` | How long the oldest unprocessed event has waited | leader |
-| `osmia_consumer_blocked_ordering_keys` | gauge | `schema_name`, `consumer_name` | The number of ordering keys that are stopped while they wait for a settlement | leader |
-| `osmia_consumer_delivered_events_total` | counter | `schema_name`, `consumer_name` | The number of deliveries. Redeliveries are included | leader |
-| `osmia_consumer_settled_events_total` | counter | `schema_name`, `consumer_name`, `action` | The number of settlements. `action` is `ACK`, `NAK`, or `TERM` | leader |
-| `osmia_settle_failures_total` | counter | `action`, `reason` | The number of operations that failed in `Settle`. `action` is `ACK`, `NAK`, `TERM`, `CANCEL`, or `EXTEND`. When the whole RPC is refused, `osmia_rpc_requests_total` counts it | leader |
-| `osmia_consumer_expired_deliveries_total` | counter | `schema_name`, `consumer_name` | The number of deliveries that passed `ack_wait` | leader |
-| `osmia_consumer_dropped_unconsumed_events_total` | counter | `schema_name`, `consumer_name` | The number of events that were deleted before they were consumed | leader |
-| `osmia_consumer_dead_letter_events` | gauge | `schema_name`, `consumer_name` | The number of events in the DLQ | leader |
-| `osmia_consumer_dead_letter_size_bytes` | gauge | `schema_name`, `consumer_name` | The size of the DLQ | leader |
-| `osmia_consumer_dead_lettered_events_total` | counter | `schema_name`, `consumer_name`, `dead_letter_reason` | The number of events that were moved to the DLQ | leader |
-| `osmia_consumer_dead_letter_dropped_events_total` | counter | `schema_name`, `consumer_name` | The number of events that were deleted from the DLQ automatically | leader |
-| `osmia_consumer_redriven_events_total` | counter | `schema_name`, `consumer_name` | The number of redriven events | leader |
-| `osmia_consumer_paused` | gauge | `schema_name`, `consumer_name` | 1 if the Consumer is paused, otherwise 0 | leader |
-| `osmia_memory_limit_bytes` | gauge | — | The memory limit of the Go runtime of the server | all |
-| `osmia_checkpoint_pending_wal_bytes` | gauge | — | The size of the entries that the node applied after its last checkpoint. 0 after each checkpoint | all |
-| `osmia_auth_failures_total` | counter | `cause` | The number of failed authentications. `cause` is a cause of the list of the causes of a failed authentication | all |
-| `osmia_tls_certificate_expiry_timestamp_seconds` | gauge | `certificate` | The time when the certificate in use expires, in seconds since the Unix epoch | all |
-| `process_start_time_seconds` | gauge | — | The time when the process started, in seconds since the Unix epoch | all |
-| `process_cpu_seconds_total` | counter | — | The CPU time that the process used, in user mode and in kernel mode | all |
-| `process_resident_memory_bytes` | gauge | — | The resident memory of the process | all |
-| `process_open_fds` | gauge | — | The number of file descriptors that the process has open | all |
-| `process_max_fds` | gauge | — | The largest number of file descriptors that the process can open | all |
-| `osmia_storage_write_buffer_bytes` | gauge | — | The memory of the batches of the KV Store that are not in a file yet: the active memtable and the memtable that waits for its flush | all |
-| `osmia_storage_write_stall_seconds_total` | counter | — | The time for which the writes of the KV Store waited for the flush of a memtable | all |
-| `osmia_storage_write_buffer_range_deletions` | gauge | — | The number of the range deletions of the active memtable of the KV Store | all |
-| `osmia_storage_level0_runs` | gauge | — | The number of the runs of level 0 of the storage engine | all |
-| `osmia_storage_merge_pending_bytes` | gauge | — | The sum of the bytes by which each level from 1 to 5 of the storage engine is larger than its target | all |
-| `osmia_storage_extra_slices` | gauge | — | The number of the slices of the storage engine beyond one slice for each data file | all |
-| `osmia_storage_manifest_bytes` | gauge | — | The size of the manifest of the storage engine | all |
-| `osmia_storage_step_bytes_total` | counter | `kind` | The bytes that the steps of the storage engine wrote. `kind` is the kind of the step: `flush`, `level0_merge`, `push_down`, `data_file_rewrite`, or `value_file_rewrite` | all |
-| `osmia_storage_pinned_bytes` | gauge | `kind` | The bytes that snapshots and copies of the durable state keep out of the current state of the storage engine. `kind` is `memory` for the memtables in memory, and `disk` for the files | all |
-| `osmia_storage_cache_bytes` | gauge | — | The memory of the block cache of the storage engine | all |
-| `osmia_storage_open_files` | gauge | — | The number of the files that the storage engine has open | all |
-| `osmia_storage_deleted_data_oldest_age_seconds` | gauge | — | The age of the oldest range deletion whose data a file of the storage engine still holds, or 0 when no file holds such data | all |
-| `osmia_storage_deleted_data_files` | gauge | — | The number of the data files and the value files of the storage engine that hold the data of a range deletion and wait for their rewrite | all |
-| `osmia_storage_value_garbage_bytes` | gauge | — | The bytes of the values of the value files of the storage engine that no reference refers to, by the estimate of the manifest | all |
-| `osmia_storage_files` | gauge | `kind` | The number of the files of the state of the storage engine. `kind` is `data` or `value` | all |
-| `osmia_columnar_write_buffer_bytes` | gauge | — | The memory of the MemParts of the Columnar Store | all |
-| `osmia_columnar_write_stall_seconds_total` | counter | — | The time for which writes stopped while they waited for a flush or a merge of the Columnar Store | all |
-| `osmia_columnar_parts` | gauge | — | The number of the live `.cpart` files | all |
-| `osmia_columnar_max_parts_per_partition` | gauge | — | The most `.cpart` files that one partition has and that are not merged | all |
-| `osmia_columnar_size_bytes` | gauge | `schema_name`, `table_name` | The size of the `.cpart` files of the Append-Only table | all |
-| `osmia_columnar_step_bytes_total` | counter | `kind` | The bytes that the steps of the Columnar Store wrote. `kind` is `flush`, `merge`, or `rewrite` | all |
-| `osmia_columnar_deleted_data_parts` | gauge | — | The number of the `.cpart` files that hold deleted data and wait for their rewrite | all |
-| `osmia_columnar_deleted_data_oldest_age_seconds` | gauge | — | The age of the oldest `.cpart` file that holds deleted data | all |
-| `osmia_columnar_expired_parts_total` | counter | — | The number of the `.cpart` files that `TTL` deleted after they expired | all |
-<!-- defgen end: defs/metrics.txtpb -->
+* 高可用性構成では、各ノードが自分の指標を返す。`nodes` が `METRIC_NODES_LEADER` の指標は、クラスタ全体・カタログに関わるものは Meta Raft のリーダーだけが返し、シャードごとの処理・データに関わるものは各シャードのリーダーを務めるノードがそのシャード分を返す。すべてのレプリカが返すと合計が重複するためである。
+* 監視指標の一覧は [`defs/metrics.txtpb`](../../defs/metrics.txtpb) にある。
 
 * `osmia_build_info` のラベルは、[`osmia version`](cli.ja.md#osmia-version) の同じ名前の項目と同じ値である。障害の報告で、どのビルドかを、動いているサーバーから答えられるようにするためである。
 * `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の `kind` と同じである。ジョブの塊のトランザクションは、`'JOB'` とする。

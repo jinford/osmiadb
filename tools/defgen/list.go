@@ -33,10 +33,6 @@ const listGoDir = "internal/gen/defs"
 
 // source is a list that defgen has read and checked.
 type source interface {
-	// rows returns the lines of a table range of the list. table names one
-	// table of the list, or is "" for the main table. body holds the lines
-	// that the range has now.
-	rows(table string, body []string) ([]string, error)
 	// goFiles returns the Go code of the list.
 	goFiles() (outputs, error)
 }

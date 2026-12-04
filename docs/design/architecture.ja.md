@@ -120,40 +120,16 @@ KV Store の、キーと値の符号化を定める。符号化は、ディス�
 
 ### キーの種類
 
-<!-- defgen begin: defs/keys.txtpb -->
-| 種類 | タグ | タグの後の部分 | 値 | 内容 | 分類 |
-| --- | --- | --- | --- | --- | --- |
-| `table_row` | `01` | table ID, tenant ID, primary key | The row | One row of a table | data |
-| `index_entry` | `02` | table ID, index ID, tenant ID, indexed values, primary key | Empty | One entry of an index: the values of the indexed columns of one row, and the primary key of the row | data |
-| `unique_entry` | `03` | table ID, constraint ID, tenant ID, constrained values, primary key | Empty | One entry of a unique constraint: the values of the constrained columns of one row, and the primary key of the row | data |
-| `auto_increment` | `04` | table ID, column ID, tenant ID | The counter of the column | The counter of one `AUTO_INCREMENT` column. A table with `TENANT BY` has one counter for each tenant | data |
-| `idempotency_key` | `05` | tenant ID (empty for a transaction with no tenant ID), idempotency key | The hash of the request, the commit time, the expiry time, and the first response | One idempotency key that a committed transaction recorded | data |
-| `job` | `06` | job ID | The statement, the state, and the progress of the job | One registered job | data |
-| `statement_stats` | `07` | start of the period, tag, fingerprint, gRPC code, reason | The counts and the times of the row | One row of the statement statistics | data |
-| `descriptor` | `08` | object ID | The definition of the object. The definition of a table holds its columns, indexes, constraints, highest IDs, and key encoding versions. The definition of a Consumer holds whether it is paused | The definition of one namespace, table, Stream, or Consumer | catalog |
-| `name` | `09` | namespace ID (empty for the name of a namespace), name | The kind and the ID of the object | One name of a namespace, table, Stream, or Consumer | catalog |
-| `id_counter` | `0a` | None | The highest object ID that the instance gave | The counter of the object IDs. The instance has one key of this kind | catalog |
-| `consumer_state` | `0b` | consumer ID, tenant ID (empty for state that belongs to no tenant), unspecified parts | One part of the state of the Consumer | The state of one Consumer: the positions of the events, the receipts, and the DLQ | data |
-| `stream_state` | `0c` | stream ID | The last scheduled time of the cron that the DB counted | The state of one Stream that the KV Store keeps | data |
-| `role` | `0d` | unspecified parts | The definition of the role | One role | catalog |
-| `grant` | `0e` | unspecified parts | The privileges or the role that the grant gives | One grant of privileges or of a role to a role | catalog |
-| `token` | `0f` | token ID | The definition of the token: its name, its role, its expiry, and the hash of its value | One token that the DB issued | catalog |
-| `issuer` | `10` | unspecified parts | The settings of the token issuer | One token issuer | catalog |
-| `token_hash` | `11` | hash of the value of a token | The token ID | The token that has the hash. Authentication uses it to find the token of the value that a request sends | catalog |
-| `cluster_state` | `13` | None | The disk format that the cluster writes, and how far the data migrations have gone | The result of finalize that all the nodes share. The instance has one key of this kind | data |
-| `stream_end` | `14` | stream ID | The number of events of the Stream: the position after its last event | The end of one Stream. The State Machine writes it with each append to the Stream, and a start cuts the Stream back to it | data |
-| `columnar_part` | `15` | table ID, unspecified parts | The description of the `.cpart` file | One live `.cpart` file of the Columnar Store, which holds rows of an Append-Only table | data |
-| `columnar_tombstone` | `16` | table ID, tenant ID (empty for a deletion of the whole table), unspecified parts | What the deletion removes | One logical deletion of rows of an Append-Only table in the Columnar Store. Snapshots after the commit of the deletion do not read the rows | data |
-<!-- defgen end: defs/keys.txtpb -->
+KV Store のキーの種類の一覧は [`defs/keys.txtpb`](../../defs/keys.txtpb) にある。
 
-* KV Store のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。
+* KV Store のキーは、どれも、その種類のタグで始まる。タグの後には、定義ファイルの部分（`parts`）が、その順に続く。タグは、16 進数で書いたバイト列である。
 * どのタグも、他のタグの先頭の部分ではない。そのため、キーの種類は、キーの先頭のバイト列で決まる。利用者が選ぶ値は、タグの後にだけ現れるので、キーの種類を変えない。
 * どのタグも、`ff` でないバイトを持つ。そのため、1 つの種類のキーの範囲には、上限のキーがある。1 つの種類のキーを読む走査と、消す範囲の削除は、上限を持つ。
 * `tools/defgen` は、上の 2 つの規則を破る定義ファイルから、生成しない（[定義ファイル](#定義ファイル)）。
   * 理由：2 つの種類のキーが重なると、1 つの種類の走査が別の種類のキーを返し、範囲の削除が別の種類のキーを消す。エラーにはならない。重なりが一部の値でだけ起きる場合は、レビューでも見つけられない。
-* 部分が `None` の種類は、タグだけでできたキーを 1 つだけ持つ。
-* 一覧は、どの種類についても、少なくともタグと先頭の部分を決める。先頭の部分とは、オブジェクトの ID と、テナント ID である。表の `unspecified parts` は、その後の、決めていない部分である。この部分は、その機能を作る Milestone で決め、そのときに定義ファイルに足す。
-  * 理由：一覧が今守らなければならないことは、2 つだけである。種類が重ならないことと、`DROP` と `PURGE TENANT` が 1 つのオブジェクトに 1 つの範囲を使うことである。どちらも、タグと先頭の部分で決まる。Consumer と認証の中の状態の形は、まだ設計していない。今それを決めると、それらの設計を早く決めることになる。一方、定義ファイルを正本にする規則は、一覧のすべての項目を一度に移す（[定義ファイルを正本にする一覧](../roadmap.ja.md#定義ファイルを正本にする一覧)）。
+* 部分が空の種類は、タグだけでできたキーを 1 つだけ持つ。
+* 一覧は、どの種類についても、少なくともタグと先頭の部分を決める。先頭の部分とは、オブジェクトの ID と、テナント ID である。`unspecified parts` は、その後の、決めていない部分である。この部分は、その機能を作る Milestone で決め、そのときに定義ファイルに足す。
+  * 理由：一覧が今守らなければならないことは、2 つだけである。種類が重ならないことと、`DROP` と `PURGE TENANT` が 1 つのオブジェクトに 1 つの範囲を使うことである。どちらも、タグと先頭の部分で決まる。Consumer と認証の中の状態の形は、まだ設計していない。今それを決めると、それらの設計を早く決めることになる。
 * 部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。
 * テナント ID の符号化は、終わりの印で終わる。終わりの印は、テナント ID の中には現れない。そのため、あるテナント ID の範囲は、それで始まる長いテナント ID のキーを含まない。さらに、シャード分割時の不要バケット区間 `[m, b)` を範囲の削除で回収できるよう、テナント付きキー（`table_row`、`index_entry`、`unique_entry`、`auto_increment`、`idempotency_key`、`consumer_state`）の `tenant_id` の直前に 2 バイトの `bucket_id`（`hash(tenant_id) mod 1024`）を含める（シャード抽象を作る Milestone で `defs/keys.txtpb` とキー符号化へ反映する）。
 * `TENANT BY` を宣言していないテーブルのキーは、テナント ID の部分を持たない。
@@ -172,7 +148,7 @@ KV Store の、キーと値の符号化を定める。符号化は、ディス�
 
 ### カタログ
 
-* カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、[キーの種類](#キーの種類)の表で、分類が `catalog` のものである。どれも、テナント ID の部分を持たない。
+* カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、[`defs/keys.txtpb`](../../defs/keys.txtpb) で `kind` が `KEY_KIND_CATALOG` のものである。どれも、テナント ID の部分を持たない。
   * 理由：カタログは、どのテナントにも属さず、Meta Raft が一元管理する（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)）。
 * 名前空間、テーブル、Stream、Consumer の定義は、Meta Raft の KV Store の `descriptor` キーに、その ID で持つ。テーブルの定義は、列、索引、制約、最大の ID、キーの符号化の版を持つ。
   * 理由：定義を Meta Raft の KV Store に置くことで、同じ定義を変える 2 つの DDL トランザクションは普通の競合の条件で競合する（[競合の条件](transactions.ja.md#競合の条件)）。Data Shard は Meta Raft からカタログの差分を非同期に同期してローカルキャッシュする。
@@ -442,7 +418,7 @@ Go の型検査では防げない誤りを抑えるため、CI の静的解析�
 
 ### 定義ファイル
 
-[定義ファイルを正本にする一覧](../roadmap.ja.md#定義ファイルを正本にする一覧)は、言語に依存しない定義ファイルに書き、そこから各言語のコードと設計書の表を生成する。定義ファイルの形には、API と同じ Protobuf を使う。スキーマを `.proto` のメッセージで書き、データを Protobuf のテキスト形式（`.txtpb`）で書く。`osmia.v1` だけは、`.proto` ファイルそのものを定義とする。
+[定義ファイルを正本にする一覧](../roadmap.ja.md#定義ファイルを正本にする一覧)は、言語に依存しない定義ファイルに書き、そこから各言語のコードを生成する。設計書は表を複製せず、定義ファイルへリンクする。定義ファイルの形には、API と同じ Protobuf を使う。スキーマを `.proto` のメッセージで書き、データを Protobuf のテキスト形式（`.txtpb`）で書く。`osmia.v1` だけは、`.proto` ファイルそのものを定義とする。
 
 ```text
 proto/osmia/defs/v1/<一覧>.proto  # スキーマ（項目の型）
@@ -450,28 +426,27 @@ defs/<一覧>.txtpb                 # データ（項目の並び）
         │
         └─ tools/defgen（読み込み → 検証 → 生成）
               ├──▶ サーバーの Go のコード（internal/…/zz_generated.go）
-              ├──▶ 公式 SDK のコード（api/go/…/zz_generated.go。他の言語の SDK も同じ）
-              └──▶ 設計書の生成した範囲（.ja.md と .md）
+              └──▶ 公式 SDK のコード（api/go/…/zz_generated.go。他の言語の SDK も同じ）
 ```
 
 * **Protobuf を選ぶ理由：** 新しい形式も依存も増えない。読み込みには、API のためにすでに依存している `google.golang.org/protobuf/encoding/prototext` を使う。列挙、真偽値、整数は、スキーマの型どおりにしか読めず、知らないフィールドはエラーになる。そのため、別のスキーマ言語も、その検証ライブラリも要らない。スキーマには、API と同じく `buf lint` が効く。API と定義を、1 つの仕組みで扱える（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
   * YAML は選ばない。暗黙の型変換があり、スキーマを別に持つ必要があるためである。TOML と JSON も、スキーマを別に持つ必要がある。CUE は、広く使われておらず、覚えることと依存が増える。
-* **定義ファイル：** 一覧ごとに、スキーマの `.proto` と、データの `.txtpb` を 1 つずつ置く。データは、項目を表の行の順に並べる。`.txtpb` の先頭には、`# proto-file:` と `# proto-message:` のコメントで、スキーマを示す。エディタは、これを見て補完と検査を行う。
+* **定義ファイル：** 一覧ごとに、スキーマの `.proto` と、データの `.txtpb` を 1 つずつ置く。`.txtpb` の先頭には、`# proto-file:` と `# proto-message:` のコメントで、スキーマを示す。エディタは、これを見て補完と検査を行う。
   * 定義のスキーマは、公開 API ではない。そのため、`osmia.v1` とは別のパッケージ（`osmia.defs.v1`）に置き、Go のコードは `internal/gen` に生成する。
-* **生成：** `tools/defgen` が、すべての出力を生成する。検証を 1 か所にまとめるため、生成の道具は 1 つだけにする。
+  * 公式 SDK など Go の外のコードと共有せず、網羅的なコード生成も要らない新しい Go 内部の一覧は、定義ファイルにせず Go のパッケージと単体テストで保つ。
+* **生成：** `tools/defgen` が、すべてのコード出力を生成する。検証を 1 か所にまとめるため、生成の道具は 1 つだけにする。
   * 生成する前に、型で表せない規則を確かめる。名前が一意であること、一覧どうしの参照（`reason` が使う `metadata` の項目など）が解決すること、一覧の全体に当てはまる規則（指標の名前の付け方、1 つの `reason` を常に同じ gRPC コードで返すこと、など）である。従わない場合は、何も生成しない。
   * 一覧のメッセージは、退役した名前のフィールド（`repeated string retired`）を持つ。退役した名前とは、一覧から消した項目が持っていた名前である。終了コードの一覧では、名前の代わりに、10 進数の終了コードを書く。一覧から項目を消すときは、その名前を、このフィールドに移す。`tools/defgen` は、退役した名前を持つ項目を拒む。
     * 理由：消した名前を別の意味で使い直すと、古いクライアント、アラート、ダッシュボードが、新しい項目を古い意味で読む。道具から見ると、使い直した名前は新しい名前なので、他の検査は通る。名前を持つ定義ファイルに退役した名前も置き、生成のときに拒めば、この誤りは通らない（[誤用できない構造にする](../principles.ja.md#誤用できない構造にする)）。
   * 生成したコードは、リポジトリに入れる。`go build` だけでビルドできるようにするためである。CI は、生成し直した結果に差分がないことを確かめる。
-  * 設計書では、生成した範囲の始まりと終わりを、HTML のコメントの印で示す。表の見出しの行は、設計書の言語で人が書き、`tools/defgen` は見出しの下の行だけを書き直す。日本語版と英語版の行は、同じ内容になる。
 * **公式 SDK：** 公式 SDK が使う一覧（`reason`、gRPC コードとの対応、やり直しの分類、`metadata` の項目）は、SDK 用のコードにも生成する。Go の SDK には `api/go` に生成する。他の言語の SDK を作るときは、`tools/defgen` に、その言語の出力を足す。どの SDK も、やり直しの判断を、生成したコードだけで行い、手で分岐を書かない。
 * **定義にない項目を出せない構造：** 生成した Go のコードは、項目を、外のパッケージから値を作れない型で持つ。外のパッケージが作れるのはゼロ値だけであり、ゼロ値はどの関数も受け付けない。
   * `event` は、項目ごとに生成した関数でだけログに書ける。関数の引数は、その `event` のフィールドだけである。
   * 指標は、生成したコードだけが、独自 `Registry` に登録できる。
   * RPC、CLI のコマンド、システムビューのように実装を結び付ける項目は、生成したインターフェースを実装して結び付ける。実装していない項目は、`UNIMPLEMENTED` を返す、生成した `Unimplemented` の型を埋め込んで満たす（gRPC の Go のコードと同じ形である）。
 * **文：** 定義ファイルの文は英語で書く（[AGENTS.md](../../AGENTS.md)）。同じ文を、プログラムの出力にもそのまま使う。指標の文は `/metrics` の `# HELP` に、フラグと CLI のコマンドの文は `--help` に出る。
-* **仕様へのリンク：** 定義ファイルの文は、仕様の節を参照しない（[AGENTS.md](../../AGENTS.md)）。表の中にあるリンクは、定義ファイルに移すとき、生成した範囲の外の本文へ移す。
-* **承認：** `defs/` と `proto/` を変えることは、設計書を変えることである。`.github/CODEOWNERS` で、この 2 つのディレクトリの変更に、メンテナーのレビューを必須にする。レビューでは、生成し直した表の差分を見る。
+* **仕様へのリンク：** 定義ファイルの文は、仕様の節を参照しない（[AGENTS.md](../../AGENTS.md)）。個別項目に関わる仕様へのリンクは、設計書の本文に書く。
+* **承認：** `defs/` と `proto/` を変えることは、仕様を変えることである。`.github/CODEOWNERS` で、この 2 つのディレクトリの変更に、メンテナーのレビューを必須にする。
 * **Protobuf の互換性：** `buf breaking` で、直前のリリースの定義と比べ、`osmia.v1` に追加だけを行っていることを確かめる（[互換性](operations.ja.md#互換性)）。
   * 内部の符号化（`proto/internal`）は、ディスクに残るデータである。古いバイナリと新しいバイナリが、同じデータを読む（[アップグレード](operations.ja.md#アップグレード)）。CI は、変更のたびに、`buf breaking` の WIRE の規則で、変更の前の定義と比べる。フィールドの番号を使い直す変更と、フィールドの型を変える変更は、失敗する。
   * 変更の前からあるメッセージに足すフィールドには、コメントに `Skip:` で始まる行を書く。この行は、古いバイナリがそのフィールドを読み飛ばしても何も失わない理由を述べる。フィールドを足す人が、状態を変えないかという問いに答え、レビューする人が差分でその答えを読むためである。CI は、`tools/protonote` で、この行があることを確かめる。
@@ -486,7 +461,7 @@ osmiadb/
 ├── .golangci.yml                   # 静的解析ルール（depguard / forbidigo / errcheck / exhaustive）
 ├── .github/CODEOWNERS              # defs/ と proto/ の変更にメンテナーのレビューを必須にする
 ├── Makefile                        # ビルド・検査・完了判定コマンドの窓口
-├── docs/                           # 設計書（仕様の正本。生成した範囲の正本は defs/ と proto/）
+├── docs/                           # 設計書（仕様の正本。一覧の正本は defs/ と proto/）
 ├── defs/                           # 定義ファイルのデータ（一覧ごとの .txtpb）
 ├── proto/
 │   ├── osmia/v1/                   # 公開 API 定義

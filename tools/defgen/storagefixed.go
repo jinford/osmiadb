@@ -172,17 +172,6 @@ func thousands(n uint64) string {
 	return b.String()
 }
 
-func (l *fixedValueList) rows(table string, body []string) ([]string, error) {
-	if table != "" {
-		return nil, fmt.Errorf("the source %s#%s names a table, but the list %s has one table; remove \"#%s\"", l.path, table, l.path, table)
-	}
-	cells := make([][]string, len(l.values))
-	for i, v := range l.values {
-		cells[i] = []string{codeSpan(v.name), v.description, v.cell()}
-	}
-	return tableRows(l.path, 3, body, cells)
-}
-
 // goExpr returns the Go expression of the amount of the value.
 func (v fixedValue) goExpr() string {
 	u := fixedUnits[v.unit]

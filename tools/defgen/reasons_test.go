@@ -1,21 +1,15 @@
 package main
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
-const (
-	reasonsSchemaFile = "proto/osmia/defs/v1/reasons.proto"
-	reasonsDoc        = "docs/design/api.ja.md"
-)
+const reasonsSchemaFile = "proto/osmia/defs/v1/reasons.proto"
 
 func TestChangeInTheListOfErrors(t *testing.T) {
 	t.Parallel()
 	dir := generatedTree(t)
-	replace(t, dir, reasonsPath, "The slots for jobs are full", "Every slot for jobs is in use")
+	replace(t, dir, reasonsPath, "retry: RETRY_IF_IDEMPOTENCY_KEY", "retry: RETRY_NEVER")
 	code, out := check(t, dir)
-	want := "defgen: docs/design/api.ja.md differs from a fresh generation\n" +
+	want := "defgen: api/go/reasons/zz_generated.go differs from a fresh generation\n" +
 		"defgen: run \"go run ./tools/defgen\" to regenerate the outputs\n"
 	if code != exitFailure || out != want {
 		t.Errorf("the check gave the exit code %d:\n%s\nwant:\n%s", code, out, want)
@@ -24,7 +18,6 @@ func TestChangeInTheListOfErrors(t *testing.T) {
 	replace(t, dir, reasonsPath, "code: ABORTED", "code: UNAVAILABLE")
 	code, out = check(t, dir)
 	want = "defgen: api/go/reasons/zz_generated.go differs from a fresh generation\n" +
-		"defgen: docs/design/api.ja.md differs from a fresh generation\n" +
 		"defgen: internal/gen/defs/reasons/zz_generated.go differs from a fresh generation\n" +
 		"defgen: run \"go run ./tools/defgen\" to regenerate the outputs\n"
 	if code != exitFailure || out != want {
@@ -32,27 +25,8 @@ func TestChangeInTheListOfErrors(t *testing.T) {
 	}
 }
 
-func TestRendersTheListOfErrors(t *testing.T) {
-	t.Parallel()
-	doc := readFile(t, "../../"+reasonsDoc)
-	for _, row := range []string{
-		"| `TX_CONFLICT` | `ABORTED` | An interactive transaction had a conflict. Or, a batch transaction that runs for a long time kept having conflicts | Retries automatically |\n",
-		"| — | `UNAUTHENTICATED` | The authentication failed | Retries with a new token when the application gives a callback that gets a token |\n",
-		"| `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters. `TX_CONFLICT` of `ExecuteTx`, for the statement of the read that conflicted |\n",
-		"| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `computed_value`, `definition`, `catalog`, `writes`, `read_record`, `transactions_in_progress` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE`, `SERVER_BUSY` |\n",
-	} {
-		if !strings.Contains(doc, row) {
-			t.Errorf("%s has no row %q", reasonsDoc, row)
-		}
-	}
-}
-
 func TestRejectsABrokenListOfErrors(t *testing.T) {
 	t.Parallel()
-	const (
-		errorsBegin = "<!-- defgen begin: defs/reasons.txtpb#errors -->\n"
-		errorsEnd   = "<!-- defgen end: defs/reasons.txtpb#errors -->\n"
-	)
 	edit := func(name, old, new string) func(t *testing.T, dir string) {
 		return func(t *testing.T, dir string) { replace(t, dir, name, old, new) }
 	}
@@ -206,42 +180,6 @@ func TestRejectsABrokenListOfErrors(t *testing.T) {
 			name: "a schema whose gRPC code is not google.rpc.Code",
 			edit: edit(reasonsSchemaFile, "google.rpc.Code code = 2;", "Retry code = 2;"),
 			want: "defs/reasons.txtpb: the field osmia.defs.v1.Reason.code must be a google.rpc.Code, not a osmia.defs.v1.Retry",
-		},
-		{
-			name: "a range of the list of errors that names no table",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, reasonsDoc, errorsBegin, "<!-- defgen begin: defs/reasons.txtpb -->\n")
-				replace(t, dir, reasonsDoc, errorsEnd, "<!-- defgen end: defs/reasons.txtpb -->\n")
-			},
-			want: "the source defs/reasons.txtpb must name a table of the list after \"#\": defs/reasons.txtpb#errors or defs/reasons.txtpb#metadata_fields",
-		},
-		{
-			name: "a range of the list of errors that names an unknown table",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, reasonsDoc, errorsBegin, "<!-- defgen begin: defs/reasons.txtpb#codes -->\n")
-				replace(t, dir, reasonsDoc, errorsEnd, "<!-- defgen end: defs/reasons.txtpb#codes -->\n")
-			},
-			want: "the source defs/reasons.txtpb#codes must name a table of the list",
-		},
-		{
-			name: "a header row of the errors with too few columns",
-			edit: edit(reasonsDoc, "| `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し |\n| --- | --- | --- | --- |\n", "| `reason` | gRPC コード | 返す場面 |\n| --- | --- | --- |\n"),
-			want: "the header row has 3 columns, but an item of defs/reasons.txtpb#errors has 4 fields",
-		},
-		{
-			name: "a range of a list with one table that names a table",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, "docs/colors.md", "<!-- defgen begin: defs/colors.txtpb -->\n", "<!-- defgen begin: defs/colors.txtpb#colors -->\n")
-				replace(t, dir, "docs/colors.md", "<!-- defgen end: defs/colors.txtpb -->\n", "<!-- defgen end: defs/colors.txtpb#colors -->\n")
-			},
-			want: `docs/colors.md:5: the source defs/colors.txtpb#colors names a table, but the list defs/colors.txtpb has one table; remove "#colors"`,
-		},
-		{
-			name: "a range of a proto file that names a table",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, "docs/colors.md", "<!-- defgen end: defs/colors.txtpb -->\n", "<!-- defgen end: defs/colors.txtpb -->\n\n<!-- defgen begin: proto/osmia/v1/test_service.proto#x -->\n<!-- defgen end: proto/osmia/v1/test_service.proto#x -->\n")
-			},
-			want: "docs/colors.md:10: the source proto/osmia/v1/test_service.proto#x names a table, but proto/osmia/v1/test_service.proto is not a list",
 		},
 	}
 	for _, tt := range tests {

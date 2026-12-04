@@ -234,9 +234,10 @@ const faultStall = "stall"
 func TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
-		entryPoints:    entryPoints,
-		configurations: []configuration{configSingleNode},
-		sends:          eachSendMode,
+		entryPoints:         entryPoints,
+		configurations:      []configuration{configSingleNode},
+		configurationReason: "with --in-memory, the Journal commits each entry when it takes it, so no commit waits for it",
+		sends:               eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s, control := startStopTest(t, c.configuration)
 			control(`{"op":"fault","kind":"clock","name":"stop_wait","on":true}`)

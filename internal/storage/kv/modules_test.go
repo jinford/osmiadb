@@ -1,4 +1,4 @@
-package main
+package kv_test
 
 import (
 	"bufio"
@@ -71,7 +71,7 @@ func names(b []byte, module string) bool {
 // TestNoGoModuleRequiresPebble checks that no Go module of the repository
 // requires Pebble: no go.mod and no go.sum of the repository names it.
 func TestNoGoModuleRequiresPebble(t *testing.T) {
-	files, err := filesNaming(filepath.Join("..", ".."), pebbleModule)
+	files, err := filesNaming(filepath.Join("..", "..", ".."), pebbleModule)
 	if err != nil {
 		t.Fatal(err)
 	}

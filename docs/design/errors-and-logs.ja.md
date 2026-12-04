@@ -68,15 +68,7 @@
 
 ### 終了コード
 
-<!-- defgen begin: defs/serverexitcodes.txtpb -->
-| 終了コード | 意味 |
-| --- | --- |
-| `0` | The server stopped because it was told to stop (`SIGTERM` or `SIGINT`) |
-| `1` | The server stopped itself for one of the reasons in the table of the cases where it stops |
-| `2` | The Go runtime ended the process: a panic that nothing recovers, a fatal error of the runtime, or `SIGQUIT` |
-| `3` | The server did not start, because of an error in the settings or in a condition for starting |
-| `4` | The server stopped itself for one of the reasons in the table of the cases where it stops, and did not write the line of the reason |
-<!-- defgen end: defs/serverexitcodes.txtpb -->
+終了コードの一覧は [`defs/serverexitcodes.txtpb`](../../defs/serverexitcodes.txtpb) にある。
 
 * 終了コード `1` と `4` で止まる理由は、[プロセスを止める場合](#プロセスを止める場合)の表にあるものである。
 * 起動しなかった場合も、理由を `error` のログに 1 行出す。
@@ -182,47 +174,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 
 ### `event` の一覧
 
-`info` 以上の行の `event` は、次の表のどれかである。表にない `event` は、`info` 以上では出さない。
-
-<!-- defgen begin: defs/events.txtpb -->
-| `event` | レベル | `message` | 出すとき | フィールド |
-| --- | --- | --- | --- | --- |
-| `server_started` | `info` | `server started` | The server started and began to accept requests | `version` (string), `address` (string; the address on which the server listens; when `--listen` has the port 0, it has the port that the operating system chose), `settings` (object) |
-| `server_stopping` | `info` | `server stopping` | The server received `SIGTERM` or `SIGINT` and began to stop | — |
-| `server_stopped` | `info` | `server stopped` | The server finished stopping. After this line, the process ends with the exit code `0` | — |
-| `startup_failed` | `error` | `server did not start` | The server did not start, because of an error in the settings or in a condition of the startup | `error` (string; the reason why the server did not start) |
-| `in_memory_mode` | `warn` | `server runs in memory and does not persist data` | The server started with `--in-memory` | — |
-| `admin_token_created` | `info` | `first admin token created` | The server registered the first token of `admin` | `path` (string; the line has it only when the server wrote the token to a file) |
-| `data_corrupted` | `error` | `committed data could not be read correctly` | The server could not read committed data correctly. After this line, the server stops | `error` (string; what failed, where, and why) |
-| `write_failed` | `error` | `write could not be made durable` | The server could not make a write durable on the disk. After this line, the server stops | `error` (string; what failed, where, and why) |
-| `write_stalled` | `error` | `write or sync did not return` | A write or an `fsync` on the disk did not return within the time limit. After this line, the server stops | `error` (string; the call, the file, and the time limit) |
-| `bug_detected` | `error` | `defect in the database detected` | The server found a defect in the DB. After this line, the server stops | `error` (string; the details of the defect) |
-| `audit_write_failed` | `error` | `audit line could not be written` | The server could not write an audit line. After this line, the server stops | — |
-| `internal_error` | `error` | `internal error` | The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running | `trace_id` (string), `method` (string), `error` (string; the details of the defect) |
-| `disk_space_low` | `warn` | `free disk space is running low` | If the current rate of growth continues, the free space reaches the threshold at which the server rejects writes within 72 hours | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
-| `disk_space_recovered` | `info` | `free disk space recovered` | The forecast of `disk_space_low` no longer holds | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
-| `writes_rejected` | `error` | `writes rejected because free disk space is too small` | The server began to reject writes, because the free space is too small | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
-| `writes_resumed` | `info` | `writes resumed` | The server resumed writes | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
-| `backup_failing` | `warn` | `backup is failing` | Sending the backup began to fail | `backup_pending_wal_bytes` (unsigned integer) |
-| `backup_recovered` | `info` | `backup recovered` | Sending the backup succeeded again | `backup_pending_wal_bytes` (unsigned integer) |
-| `backup_destination_in_use` | `error` | `backup destination is used by another database` | The marker file at the backup destination holds the ID of another DB. The server sends nothing to the destination. It does not start again with the same destination | `database_id` (string; the ID of the DB of this server), `destination_database_id` (string; the ID of the DB in the marker file of the destination) |
-| `jwks_fetch_failing` | `warn` | `fetching JWKS is failing` | Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has | `token_issuer_name` (string) |
-| `jwks_fetch_recovered` | `info` | `fetching JWKS recovered` | Fetching the public keys succeeded again | `token_issuer_name` (string) |
-| `tls_reload_failing` | `warn` | `reloading a TLS file is failing` | The server found a changed certificate file that it could not use. The server keeps using the files that it has | `certificate` (string), `error` (string) |
-| `tls_reload_recovered` | `info` | `reloading a TLS file recovered` | The server could use the changed certificate files again | `certificate` (string) |
-| `leader_changed` | `info` | `leader changed` | The leader of a shard changed | `shard_id` (string), `node_id` (string; the new leader) |
-| `shard_moved` | `info` | `shard moved` | A replica of a shard moved to another node | `shard_id` (string), `from_node_id` (string), `to_node_id` (string) |
-| `shard_split` | `info` | `shard split` | A shard was split into two shards | `shard_id` (string), `epoch` (unsigned integer) |
-| `member_added` | `info` | `member added` | A node was added to the configuration | `node_id` (string) |
-| `member_removed` | `info` | `member removed` | A node was removed from the configuration | `node_id` (string) |
-| `node_unreachable` | `warn` | `node unreachable` | The server can no longer communicate with another node | `node_id` (string) |
-| `node_reachable` | `info` | `node reachable` | The server can communicate with the other node again | `node_id` (string) |
-| `state_diverged` | `error` | `state differs between nodes` | In a high availability configuration, the state digest of this node for a shard differs from the digest that a majority of the replicas reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory | `shard_id` (string), `error` (string; the position of the comparison, and the digest that each node reported) |
-| `upgrade_finalized` | `info` | `upgrade finalized` | The server switched to the new disk format | `format_version` (unsigned integer), `feature_level` (unsigned integer) |
-| `job_state_changed` | `info` | `job state changed` | The state of a job changed, except when the job became `FAILED` | `job_id` (string), `kind` (string), `state` (string) |
-| `job_failed` | `warn` | `job failed` | A job became `FAILED` | `job_id` (string), `kind` (string) |
-| `audit` | `info` | `statement audited` | A transaction that has a statement that is subject to audit committed. Or, an operational control statement that is subject to audit succeeded | `statement` (string; the statement that ran, without the values of the parameters), `role_names` (string array; the roles that ran the statement), `token_name` (string; the name of the token that the DB issued; the line does not have it for a JWT, or when there is no authentication), `token_issuer_name` (string; the name of the issuer of the JWT; the line does not have it when the request does not use a JWT), `subject` (string; the value of `sub` of the JWT; the line does not have it when the request does not use a JWT), `trace_id` (string; the trace ID of the request) |
-<!-- defgen end: defs/events.txtpb -->
+`info` 以上の行の `event` は、[`defs/events.txtpb`](../../defs/events.txtpb) のどれかである。一覧にない `event` は、`info` 以上では出さない。
 
 * `settings` は、有効な設定である。
 * `settings` は、秘密の値（`--admin-token`）を含めない。
@@ -240,18 +192,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 * トランザクションで送る対象の文（[監査](security.ja.md#監査)）は、そのトランザクションがコミットしたときに、文ごとに 1 行を出す。アボートしたトランザクションの文は、出さない。
 * 運用制御の文は、成功したときに 1 行を出す。失敗した文は、出さない。
 * `--log-level` に関係なく、常に出す。
-* 行は、次のフィールドを持つ。
-
-<!-- defgen begin: defs/events.txtpb#audit -->
-| フィールド | 型 | 内容 |
-| --- | --- | --- |
-| `statement` | string | the statement that ran, without the values of the parameters |
-| `role_names` | string array | the roles that ran the statement |
-| `token_name` | string | the name of the token that the DB issued; the line does not have it for a JWT, or when there is no authentication |
-| `token_issuer_name` | string | the name of the issuer of the JWT; the line does not have it when the request does not use a JWT |
-| `subject` | string | the value of `sub` of the JWT; the line does not have it when the request does not use a JWT |
-| `trace_id` | string | the trace ID of the request |
-<!-- defgen end: defs/events.txtpb#audit -->
+* 行のフィールドの一覧は [`defs/events.txtpb`](../../defs/events.txtpb)（`audit`）にある。
 
 * `role_names`、`token_name`、`token_issuer_name`、`subject` の意味は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の列と同じである。
 * `subject` は、アプリが決める値ではなく、認証基盤が実行者を見分けるために付ける ID である。監査の目的は、誰が変えたかを残すことなので、監査イベントには書く。監査イベント以外のログの行には、書かない。

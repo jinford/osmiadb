@@ -15,16 +15,9 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
-// reasonsPath is the list of the errors that the server returns. The list has
-// two tables, and the official SDKs use it, so defgen reads it with its own
-// code.
+// reasonsPath is the list of the errors that the server returns. The official
+// SDKs use it, so defgen reads it with its own code.
 const reasonsPath = "defs/reasons.txtpb"
-
-// The tables of the list of errors. A source names one of them after "#".
-const (
-	errorsTable = "errors"
-	fieldsTable = "metadata_fields"
-)
 
 // The Go packages of the list of errors: one for the server, and one for the
 // official Go SDK.
@@ -32,10 +25,6 @@ const (
 	reasonsServerDir = "internal/gen/defs/reasons"
 	reasonsSDKDir    = "api/go/reasons"
 )
-
-// noReason fills the reason cell of an error that only its gRPC code
-// identifies.
-const noReason = "—"
 
 // reasonsIdents are the identifiers that the Go code of the list of errors
 // declares for itself. No item can give one of them.
@@ -207,8 +196,8 @@ func reasonsShape(md protoreflect.MessageDescriptor) (reasonsSchema, error) {
 		}
 		return f
 	}
-	s.errors = field(md, errorsTable, protoreflect.MessageKind, true)
-	s.fields = field(md, fieldsTable, protoreflect.MessageKind, true)
+	s.errors = field(md, "errors", protoreflect.MessageKind, true)
+	s.fields = field(md, "metadata_fields", protoreflect.MessageKind, true)
 	if err != nil {
 		return s, err
 	}
@@ -436,50 +425,6 @@ func camelName(name string) string {
 		b.WriteString(strings.ToUpper(part[:1]) + part[1:])
 	}
 	return b.String()
-}
-
-// rows returns the lines of one table range of the list of errors.
-func (r *reasons) rows(table string, body []string) ([]string, error) {
-	src := r.path
-	if table != "" {
-		src += "#" + table
-	}
-	var cells [][]string
-	switch table {
-	case errorsTable:
-		for _, e := range r.errors {
-			reason := noReason
-			if e.reason != "" {
-				reason = codeSpan(e.reason)
-			}
-			cells = append(cells, []string{reason, codeSpan(e.code), e.situation, e.retry.text})
-		}
-		return tableRows(src, 4, body, cells)
-	case fieldsTable:
-		for _, f := range r.fields {
-			description := f.description
-			if len(f.values) > 0 {
-				description += ". One of " + codeSpans(f.values)
-			}
-			with := f.errorsWithField
-			if len(f.reasons) > 0 {
-				with = codeSpans(f.reasons)
-			}
-			cells = append(cells, []string{codeSpan(f.name), description, with})
-		}
-		return tableRows(src, 3, body, cells)
-	default:
-		return nil, fmt.Errorf("the source %s must name a table of the list after \"#\": %s#%s or %s#%s", src, r.path, errorsTable, r.path, fieldsTable)
-	}
-}
-
-// codeSpans returns each value in a code span, separated by commas.
-func codeSpans(values []string) string {
-	spans := make([]string, len(values))
-	for i, v := range values {
-		spans[i] = codeSpan(v)
-	}
-	return strings.Join(spans, ", ")
 }
 
 // goFiles returns the Go package of the list for the server, and the one for

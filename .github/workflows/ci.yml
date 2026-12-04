@@ -17,18 +17,9 @@ concurrency:
   group: ${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # The milestone whose completion conditions the jobs check, with the
-  # conditions of every milestone before it.
-  MILESTONE: 10
-
 jobs:
-  # The jobs static, test, check, and race check a change. They run the
-  # completion conditions of tools/milestone group by group, at the same time,
-  # without the completion run of the verification harness. They also run what
-  # is not a completion condition: the linter, the check of the determinism of
-  # the State Machine, the check of the waits of the test code, and the race
-  # detector. The job milestone needs them all.
+  # The jobs static, test, and race check a change. The job milestone needs
+  # them all.
   #
   # These jobs run for every event except a push to main, so they also run for
   # each entry of the merge queue. A commit that a push brings to main is a
@@ -43,8 +34,17 @@ jobs:
       - uses: ./.github/actions/go
         with:
           kind: static
-      - name: Build, generate, and check the completion conditions that need no test
-        run: go run ./tools/milestone -group static "$MILESTONE"
+      - name: Build, check generated outputs, and check the documents
+        run: |
+          go build -trimpath -o bin/osmia ./cmd/osmia
+          go tool buf lint
+          go tool buf build
+          go build ./api/go/...
+          go run ./tools/defgen -check
+          go run ./tools/doccheck
+          go run ./tools/doccheck -sql
+        env:
+          CGO_ENABLED: "0"
       - name: Check that the state machine is deterministic
         run: go run ./tools/detcheck ./internal/storage/statemachine/... ./internal/format/logentry/...
       - name: Check that the state machine of the test-only build is deterministic
@@ -149,22 +149,20 @@ jobs:
       - uses: ./.github/actions/go
         with:
           kind: test-${{ matrix.build }}
-      # Each test binary runs its tests in a random order. When a test
-      # fails, the error at the end of the log of the step has the seed of the
-      # order, and the command that runs the tests of the package again in
-      # that order.
+      # Each test binary runs its tests in a random order, and writes the seed
+      # of the order on a line that starts with "-test.shuffle".
       - name: Run the tests of the build
-        run: go run ./tools/milestone -group "test-${{ matrix.build }}" -results "$RUNNER_TEMP/results" "$MILESTONE"
+        run: |
+          case "${{ matrix.build }}" in
+            release)
+              go test -count=1 -shuffle=on ./... ./api/go/... ./sdk/go/... ;;
+            osmiatest)
+              go test -count=1 -shuffle=on -tags osmiatest ./cmd/... ./internal/... ./test/... ;;
+          esac
         env:
+          CGO_ENABLED: "0"
           OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
           OSMIA_RECOVERY_KEEP: ${{ runner.temp }}/recovery
-      - name: Keep the results of the tests for the job check
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: results-${{ matrix.build }}
-          path: ${{ runner.temp }}/results
-          retention-days: 7
       - name: Keep the runs of the verification harness that found a violation
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -182,30 +180,11 @@ jobs:
           path: ${{ runner.temp }}/recovery
           if-no-files-found: ignore
 
-  check:
-    needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: ./.github/actions/go
-        with:
-          kind: check
-      - name: Get the results of the tests of both builds
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: results-*
-          path: ${{ runner.temp }}/results
-          merge-multiple: true
-      - name: Check the completion conditions that read the results of the tests
-        run: go run ./tools/milestone -group check -results "$RUNNER_TEMP/results" "$MILESTONE"
-
   # race runs the tests of the test-only build with the race detector, in
   # three shards. It leaves out the tools, which are no part of the database,
   # and the conformance tests: they build osmia without the race detector, so
   # the race detector would see only the tests. Each test binary runs its
-  # tests in a random order, as in the job test. The output of a package that
-  # failed starts with the line "-test.shuffle" and the seed of the order.
+  # tests in a random order, and writes "-test.shuffle" with the seed.
   race:
     name: race (${{ matrix.shard }})
     if: github.event_name != 'push'
@@ -270,25 +249,22 @@ jobs:
   # not run, too: a job that is skipped counts as passed for a pull request.
   milestone:
     if: ${{ always() && github.event_name != 'push' }}
-    needs: [static, test, check, race]
+    needs: [static, test, race]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check that every job of the change passed
         run: |
-          echo "static: $STATIC, test: $TEST, check: $CHECK, race: $RACE"
-          [ "$STATIC $TEST $CHECK $RACE" = "success success success success" ]
+          echo "static: $STATIC, test: $TEST, race: $RACE"
+          [ "$STATIC $TEST $RACE" = "success success success" ]
         env:
           STATIC: ${{ needs.static.result }}
           TEST: ${{ needs.test.result }}
-          CHECK: ${{ needs.check.result }}
           RACE: ${{ needs.race.result }}
 
   # The jobs judge and caches run for a push to main.
 
-  # judge runs every completion condition from a clean tree, with the
-  # completion run of the verification harness. It is the command that decides
-  # whether a milestone is complete.
+  # judge runs the completion run of the verification harness on main.
   judge:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -298,9 +274,10 @@ jobs:
       - uses: ./.github/actions/go
         with:
           kind: judge
-      - name: Check every completion condition
-        run: go run ./tools/milestone "$MILESTONE"
+      - name: Run the completion run of the verification harness
+        run: go test -v -count=1 -shuffle=on -timeout 0 -tags osmiatest -run '^TestCompletionRun$' ./test/harness -args -completion
         env:
+          CGO_ENABLED: "0"
           OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
           OSMIA_RECOVERY_KEEP: ${{ runner.temp }}/recovery
       - name: Keep the runs of the verification harness that found a violation
@@ -346,11 +323,6 @@ jobs:
         with:
           kind: test-osmiatest
           lookup: true
-      - id: check
-        uses: ./.github/actions/go
-        with:
-          kind: check
-          lookup: true
       - id: race-harness
         uses: ./.github/actions/go
         with:
@@ -366,7 +338,6 @@ jobs:
           ${{ !(steps.static.outputs.cache-hit == 'true'
           && steps.test-release.outputs.cache-hit == 'true'
           && steps.test-osmiatest.outputs.cache-hit == 'true'
-          && steps.check.outputs.cache-hit == 'true'
           && steps.race-harness.outputs.cache-hit == 'true'
           && steps.race-rest.outputs.cache-hit == 'true') }}
         run: gh workflow run ci.yml --ref "$GITHUB_REF_NAME"

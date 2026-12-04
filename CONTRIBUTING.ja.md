@@ -12,7 +12,7 @@
 
 * GitHub Milestone は、issue と pull request を分けるためだけに使う。
 * それぞれの Milestone の範囲、順番、完了の条件は、ロードマップが定める。GitHub Milestone には、これらを書かない。
-* Milestone `<n>` が完了したかは、`go run ./tools/milestone <n>` が決める。GitHub Milestone の進捗のバーは、これを決めない。
+* Milestone が完了したかは、ロードマップの完了の条件と `main` の CI が決める。GitHub Milestone の進捗のバーは、これを決めない。
 
 ### 作り方
 
@@ -24,7 +24,7 @@
 
 ### 閉じ方
 
-* GitHub Milestone は、`go run ./tools/milestone <n>` が `main` で通った後に閉じる。
+* GitHub Milestone は、その Milestone の完了の条件がすべて成り立ち、`main` の CI が通った後に閉じる。
 * 開いた issue があるあいだは、閉じない。開いた issue は、それぞれ片付けるか、後に回す issue にする。
 * 閉じた GitHub Milestone は、開き直さない。閉じた Milestone の完了の条件が通らなくなったら、後退の issue を作る。
 
@@ -71,8 +71,12 @@ issue には、7 つの種類がある。種類ごとに、ラベルが 1 つあ
 
 ### タスクの issue
 
-* タスクの issue の単位は、Milestone の「作るもの」がリンクする節 1 つである。その節の中の一部分 1 つでもよい。
-* 1 個から数個の pull request で閉じられる大きさにする。それより大きければ、節をいくつかの部分に分ける。
+* タスクの issue の単位は、Milestone の「作るもの」を入り口から永続化と検証まで貫く 1 つの切り出し、または後の切り出しが土台にする型と定義ファイルの共通部分 1 つである。
+* 大きな節は、水平の層ではなく、機能の範囲で分ける。
+* 1 個から数個の pull request で閉じられる大きさにする。
+* issue には、仕様へのリンクを貼り、自明でない場合は実装の方針と検証の方針を書き、閉じる条件を書く。
+* 閉じる条件は、機能が動くことだけでなく、守る約束、境目と並行の場面、それらを確かめるテストで書く。
+* タスクを閉じるとき、コードがどう動くかの恒久的な説明は、仕様ではなくパッケージの説明に残す。
 * 今の Milestone の GitHub Milestone を付ける。
 
 ### 問題の issue

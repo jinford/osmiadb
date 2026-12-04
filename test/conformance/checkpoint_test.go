@@ -412,10 +412,11 @@ func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testin
 func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
-		entryPoints:    entryPoints,
-		configurations: []configuration{configSingleNode},
-		sends:          eachSendMode,
-		large:          true,
+		entryPoints:         entryPoints,
+		configurations:      []configuration{configSingleNode},
+		configurationReason: "a server with --in-memory makes no checkpoint",
+		sends:               eachSendMode,
+		large:               true,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)

@@ -14,14 +14,6 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
-// The tables of the list of the statements. A source names a table after
-// "#".
-const (
-	classesTable = "classes"
-	rpcsTable    = "rpcs"
-	resultsTable = "results"
-)
-
 // statementIdents are the identifiers that the Go code of the list of the
 // statements declares for itself, other than the constants of its enum. No
 // statement can give one of them.
@@ -222,78 +214,6 @@ func (l *statementList) checkIdents() error {
 		idents[s.ident] = "the statement " + s.name
 	}
 	return nil
-}
-
-// rows returns the lines of one table range of the list: the statements of
-// each class, the RPCs that send each class, or the result of each
-// statement.
-func (l *statementList) rows(table string, body []string) ([]string, error) {
-	src := l.path + "#" + table
-	var cells [][]string
-	switch table {
-	case classesTable:
-		for _, c := range l.classes {
-			var names []string
-			for _, s := range l.statements {
-				if s.class == c {
-					names = append(names, s.name)
-				}
-			}
-			cells = append(cells, []string{c.title, codeSpans(names), mark(c.explain, "")})
-		}
-		return tableRows(src, 3, body, cells)
-	case rpcsTable:
-		for _, c := range l.classes {
-			row := []string{c.title}
-			for _, r := range l.rpcs {
-				row = append(row, mark(slices.Contains(c.rpcs, r), ""))
-			}
-			cells = append(cells, append(row, mark(c.tenantID, "")))
-		}
-		return tableRows(src, len(l.rpcs)+2, body, cells)
-	case resultsTable:
-		return tableRows(src, 3, body, l.results())
-	}
-	return nil, fmt.Errorf("the source %s must name a table of the list after \"#\", one of %s, %s, %s", src, classesTable, rpcsTable, resultsTable)
-}
-
-// results returns the cells of the table of the results. The statements
-// with the same count and the same rows share a row, in the order of the
-// first of them. The row of the statements that return neither a count nor
-// rows is the last.
-func (l *statementList) results() [][]string {
-	type group struct {
-		count, rows string
-		names       []string
-	}
-	var groups []*group
-	var none *group
-	for _, s := range l.statements {
-		i := slices.IndexFunc(groups, func(g *group) bool { return g.count == s.count && g.rows == s.rows })
-		if i < 0 {
-			groups = append(groups, &group{count: s.count, rows: s.rows})
-			i = len(groups) - 1
-		}
-		groups[i].names = append(groups[i].names, s.name)
-		if s.count == "" && s.rows == "" {
-			none = groups[i]
-		}
-	}
-	if none != nil {
-		groups = append(slices.DeleteFunc(groups, func(g *group) bool { return g == none }), none)
-	}
-	cells := make([][]string, len(groups))
-	for i, g := range groups {
-		count, rows := g.count, g.rows
-		if count == "" {
-			count = "None (returns `0`)"
-		}
-		if rows == "" {
-			rows = "None"
-		}
-		cells[i] = []string{codeSpans(g.names), count, rows}
-	}
-	return cells
 }
 
 // goFiles returns the Go package of the list.

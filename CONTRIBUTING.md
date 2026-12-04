@@ -12,7 +12,7 @@ In this file, "milestone" means a milestone of the [roadmap](docs/roadmap.ja.md)
 
 * A GitHub milestone only groups issues and pull requests.
 * The roadmap defines the scope, the order, and the completion conditions of each milestone. Do not write them in a GitHub milestone.
-* `go run ./tools/milestone <n>` decides whether milestone `<n>` is complete. The progress bar of a GitHub milestone does not decide it.
+* The completion conditions in the roadmap and CI on `main` decide whether a milestone is complete. The progress bar of a GitHub milestone does not decide it.
 
 ### Creating
 
@@ -24,7 +24,7 @@ In this file, "milestone" means a milestone of the [roadmap](docs/roadmap.ja.md)
 
 ### Closing
 
-* Close a GitHub milestone after `go run ./tools/milestone <n>` passes on `main`.
+* Close a GitHub milestone after every completion condition of the milestone holds and CI passes on `main`.
 * Do not close it while it has open issues. Resolve each open issue, or make it a deferred issue.
 * Do not open a closed GitHub milestone again. When a completion condition of a closed milestone stops passing, create a regression issue.
 
@@ -71,8 +71,12 @@ Spec, bug, and proposal issues need a maintainer's decision before anyone change
 
 ### Task issues
 
-* The unit of a task issue is one section that the "作るもの" list of the milestone links to. It can also be one part of that section.
-* Make it small enough to close with one to a few pull requests. If it is larger, split the section into parts.
+* The unit of a task issue is one end-to-end slice of the "作るもの" list of the milestone, or one shared foundation of types and definition files that later slices build on.
+* Split a large section by feature scope, not by horizontal layer.
+* Make each task issue small enough to close with one to a few pull requests.
+* In the issue, link to the specification, state the implementation design and the verification plan when they are not trivial, and write the closing condition.
+* State the closing condition by the promises, the boundary and concurrency cases, and the tests that check them, not only that the feature runs.
+* When the task closes, keep any enduring explanation of how the code works in the package documentation, not in the specification.
 * Give it the GitHub milestone of the current milestone.
 
 ### Problem issues

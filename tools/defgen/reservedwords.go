@@ -7,7 +7,6 @@ import (
 	"path"
 	"regexp"
 	"strconv"
-	"strings"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -57,20 +56,6 @@ func readReservedWords(root fs.FS, p string, files *protoregistry.Files) (source
 		l.words = append(l.words, w)
 	}
 	return l, nil
-}
-
-// rows returns the line of the range: every reserved word in a code span,
-// joined by the Japanese list separator "、", because the range is in a
-// Japanese document.
-func (l *reservedWordList) rows(table string, _ []string) ([]string, error) {
-	if table != "" {
-		return nil, fmt.Errorf("the source %s#%s names a table, but the list %s has one table; remove \"#%s\"", l.path, table, l.path, table)
-	}
-	spans := make([]string, len(l.words))
-	for i, w := range l.words {
-		spans[i] = codeSpan(w)
-	}
-	return []string{strings.Join(spans, "、")}, nil
 }
 
 // goFiles returns the Go package of the list. It has the length of the

@@ -6,38 +6,18 @@
 
 ### 算術・比較・論理
 
-<!-- defgen begin: defs/operators.txtpb#operators -->
-| 分類 | 演算子 | 対象型と規則 |
-| --- | --- | --- |
-| Arithmetic | `+`, `-`, `*`, `/`, unary `-` | `+`, `-`, `*`, `/`: `INT64`, `UINT64`, `DECIMAL`, `FLOAT64`; unary `-`: `INT64`, `DECIMAL`, `FLOAT64` |
-| Modulo | `%` | `INT64`, `UINT64`. The result has the sign of the left operand. A division by 0 fails with `DIVISION_BY_ZERO` |
-| Equality | `=`, `!=` (`<>`) | Every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |
-| Order | `<`, `<=`, `>`, `>=` | Every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF` |
-| `NULL` test | `IS [NOT] NULL`, `IS [NOT] DISTINCT FROM` | Every type |
-| Range and set | `[NOT] BETWEEN`, `[NOT] IN` | `[NOT] BETWEEN`: every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF`; `[NOT] IN`: every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |
-| Logic | `AND`, `OR`, `NOT` | `BOOL`. Three-valued logic |
-<!-- defgen end: defs/operators.txtpb#operators -->
+演算子と対象型の一覧は [`defs/operators.txtpb`](../../defs/operators.txtpb) にある。
 
 * 日時と期間の演算を含む、型ごとの算術の規則は、[型](types.ja.md#各型の詳細仕様)にある。
 * `NULL` 判定の規則は、[`NULL`](types.ja.md#null) にある。
 
 ### 文字列・バイト列の演算子
 
-<!-- defgen begin: defs/operators.txtpb#string -->
-| 演算子 | 対象型 | 内容 |
-| --- | --- | --- |
-| `\|\|` | `STRING`, `BYTES` | Concatenates two values |
-| `[NOT] LIKE` | `STRING` | Matches a pattern. `%` matches 0 or more characters, and `_` matches any one character (a Unicode code point). Upper case and lower case differ. `ESCAPE '<one character>'` can follow |
-<!-- defgen end: defs/operators.txtpb#string -->
+一覧は [`defs/operators.txtpb`](../../defs/operators.txtpb)（`string`）にある。
 
 ### JSON の演算子
 
-<!-- defgen begin: defs/operators.txtpb#json -->
-| 演算子 | 戻り値型 | 内容 |
-| --- | --- | --- |
-| `doc->'k'` | `Nullable(JSON)` | Means the same as `json_query(doc, '$.k')` |
-| `doc->>'k'` | `Nullable(STRING)` | Means the same as `json_value(doc, '$.k')` |
-<!-- defgen end: defs/operators.txtpb#json -->
+一覧は [`defs/operators.txtpb`](../../defs/operators.txtpb)（`json`）にある。
 
 * `->` と `->>` の右辺は、オブジェクトの単一キーを表す文字列リテラルに限る。配列の要素や複雑なパスには `json_query` と `json_value` を使う。
 * 右辺の文字列は、キーそのものであり、パスではない。`doc->'a.b'` は、`a.b` という 1 つのキーの値を返す。`json_query(doc, '$."a.b"')` と同じ意味である。
@@ -96,23 +76,7 @@ LIMIT 50;
 
 ### 優先順位
 
-演算子は、次の表の上にあるものほど強く結び付く。同じ行の演算子は、結合の向きの順に適用する。
-
-<!-- defgen begin: defs/operators.txtpb#precedence -->
-| 演算子 | 結合の向き |
-| --- | --- |
-| `arr[i]`, `m[k]`, `.field`, `->`, `->>` | Left |
-| Unary `-` | Right |
-| `*`, `/`, `%` | Left |
-| `+`, `-` | Left |
-| `\|\|` | Left |
-| `[NOT] BETWEEN`, `[NOT] IN`, `[NOT] LIKE` | Does not associate |
-| `=`, `!=` (`<>`), `<`, `<=`, `>`, `>=` | Does not associate |
-| `IS [NOT] NULL`, `IS [NOT] DISTINCT FROM` | Does not associate |
-| `NOT` | Right |
-| `AND` | Left |
-| `OR` | Left |
-<!-- defgen end: defs/operators.txtpb#precedence -->
+優先順位と結合の向きは [`defs/operators.txtpb`](../../defs/operators.txtpb)（`levels`）にある。先頭の段にあるものほど強く結び付き、同じ段の演算子は結合の向きの順に適用する。
 
 * 「結合しない」演算子は、かっこなしで続けて書けない。`a < b < c` はエラー（`SQL_SYNTAX`）とする。
 
@@ -184,47 +148,19 @@ SELECT 10 / x FROM t WHERE x <> 0;
 
 ## スカラー関数
 
-特に断りのない限り、引数のいずれかが `NULL` の場合は `NULL` を返す。
+組み込みのスカラー関数の一覧と型は [`defs/functions.txtpb`](../../defs/functions.txtpb) にある。特に断りのない限り、引数のいずれかが `NULL` の場合は `NULL` を返す。
 
 ### 文字列とバイト列
-
-<!-- defgen begin: defs/functions.txtpb#string -->
-| 関数 | 引数 | 戻り値 | 内容 |
-| --- | --- | --- | --- |
-| `lower(s)` | `STRING` | `STRING` | Converts each character to lower case by the simple case mapping of Unicode. Uses no special rule of a language |
-| `upper(s)` | `STRING` | `STRING` | Converts each character to upper case by the simple case mapping of Unicode. Uses no special rule of a language |
-| `char_length(s)` | `STRING` | `INT64` | Returns the number of the characters (Unicode code points) |
-| `byte_length(x)` | `STRING` / `BYTES` | `INT64` | Returns the number of the bytes |
-| `trim(s [, chars])` | `STRING` [, `STRING`] | `STRING` | Removes the given characters (the ASCII white space characters when `chars` is left out) from the start and the end |
-| `substring(s, start [, len])` | `STRING`, `INT64` [, `INT64`] | `STRING` | Takes `len` characters (up to the end when `len` is left out) from the character at `start` (counted from 1). `start < 1` and `len < 0` fail with `INVALID_VALUE`. Returns the empty string `''` when `start > char_length(s)` |
-<!-- defgen end: defs/functions.txtpb#string -->
 
 * `lower` と `upper` が使う Unicode のデータは、[組み込みのデータ](operations.ja.md#組み込みのデータ)にある。
 
 ### 数値
-
-<!-- defgen begin: defs/functions.txtpb#numeric -->
-| 関数 | 引数 | 戻り値 | 内容 |
-| --- | --- | --- | --- |
-| `abs(x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | Same type as the argument | Returns the absolute value. Returns a `UINT64` as it is. The minimum of `INT64` (`-2⁶³`) fails with `VALUE_OUT_OF_RANGE` |
-| `round(x, s)` | `DECIMAL(p, s0)`, an integer literal | `DECIMAL(38, s)` | Rounds to `s` digits after the decimal point, half away from 0 |
-| `round_half_even(x, s)` | `DECIMAL(p, s0)`, an integer literal | `DECIMAL(38, s)` | Rounds to `s` digits after the decimal point, half to even (the rounding of bankers) |
-<!-- defgen end: defs/functions.txtpb#numeric -->
 
 * `round` と `round_half_even` の `s` には、整数リテラルを書く。それ以外の式を書いた場合は、エラー（`TYPE_MISMATCH`）とする。`s` は結果の型を決めるので、文を検査するときに値が決まっている必要があるためである。
 * `s` は 0 以上 38 以下とする。範囲の外は、エラー（`VALUE_OUT_OF_RANGE`）とする。
 * 結果の型の全体の桁数を 38 とするのは、`s` が `s0` より大きい場合に、`DECIMAL(p, s)` では整数部の桁が収まらないためである。
 
 ### 時刻
-
-<!-- defgen begin: defs/functions.txtpb#time -->
-| 関数 | 引数 | 戻り値 | 内容 |
-| --- | --- | --- | --- |
-| `now()` | None | `TIMESTAMP` | Returns the time at which the current transaction started |
-| `date_trunc(unit, ts [, tz])` | A string literal, `TIMESTAMP` [, a string literal] | `TIMESTAMP` | Truncates `ts` to the start of the calendar unit `unit`: `'year'`, `'quarter'`, `'month'`, `'week'`, `'day'`, `'hour'`, `'minute'`, or `'second'`. A `'week'` starts on Monday (ISO 8601). Without `tz`, uses the time zone of `ts` (UTC for a type with no time zone). With `tz`, uses the time zone `tz` of the IANA Time Zone Database |
-| `time_bucket(width, ts [, origin])` | `INTERVAL`, `TIMESTAMP` [, `TIMESTAMP`] | `TIMESTAMP` | Rounds `ts` down to the start of its bucket of the fixed width `width` (a positive `INTERVAL`), counted from `origin` (`TIMESTAMP '1970-01-01T00:00:00Z'` when `origin` is left out) |
-| `date_part(unit, ts [, tz])` | A string literal, `TIMESTAMP` [, a string literal] | `INT64` | Takes the calendar field `unit` of `ts`: `'year'`, `'quarter'`, `'month'`, `'day'`, `'hour'`, `'minute'`, `'second'`, or `'dow'` (the day of the week of ISO: `1` for Monday to `7` for Sunday). Uses the time zone as `date_trunc` does |
-<!-- defgen end: defs/functions.txtpb#time -->
 
 * トランザクション開始時刻の決まり方、リーダー時計の単調性、テスト時の仮想時計の振る舞いは、[トランザクションの時刻](transactions.ja.md#トランザクションの時刻)にある。
 * DML のジョブの中の `NOW()` は、[処理のしかた](jobs.ja.md#処理のしかた)にある。
@@ -235,20 +171,7 @@ SELECT 10 / x FROM t WHERE x <> 0;
 
 ### `JSON`
 
-`json_value`、`json_query`、`json_exists`、`json_object`、`json_array` は、SQL:2016 の関数の名前を使う。引数の書き方と意味は、この節が定める。`json_contains`、`json_set`、`json_remove` は、標準にない関数である。パスには、SQL/JSON path の一部を使う（[パス](#パス)）。
-
-<!-- defgen begin: defs/functions.txtpb#json -->
-| 関数 | 引数 | 戻り値 | 内容 |
-| --- | --- | --- | --- |
-| `json_value(doc, path)` | `JSON`, `STRING` | `Nullable(STRING)` | Takes the scalar value at the path as a `STRING`. To use it as a number, convert it with `CAST` |
-| `json_query(doc, path)` | `JSON`, `STRING` | `Nullable(JSON)` | Takes the value at the path as a `JSON` |
-| `json_exists(doc, path)` | `JSON`, `STRING` | `BOOL` | Returns whether the path matches a value |
-| `json_object(k1, v1, ...)` | `STRING`, every type but a `Map` whose keys are not `STRING`, ... | `JSON` | Builds a JSON object from pairs of a key (`STRING`) and a value. A key that is `NULL` or that comes twice fails with `INVALID_VALUE` |
-| `json_array(v1, ...)` | Every type but a `Map` whose keys are not `STRING`, ... | `JSON` | Builds a JSON array from the values |
-| `json_contains(doc, candidate)` | `JSON`, `JSON` | `BOOL` | Returns whether `doc` contains `candidate` (a `JSON`) |
-| `json_set(doc, path, value)` | `JSON`, `STRING`, every type but a `Map` whose keys are not `STRING` | `JSON` | Sets the place at `path` to `value` |
-| `json_remove(doc, path)` | `JSON`, `STRING` | `JSON` | Removes the value at `path` |
-<!-- defgen end: defs/functions.txtpb#json -->
+`json_value`、`json_query`、`json_exists`、`json_object`、`json_array` は、SQL:2016 の関数の名前を使う。引数の書き方と意味は、[`defs/functions.txtpb`](../../defs/functions.txtpb)（`json`）とこの節が定める。`json_contains`、`json_set`、`json_remove` は、標準にない関数である。パスには、SQL/JSON path の一部を使う（[パス](#パス)）。
 
 * 読む関数の結果は[読む関数の結果](#読む関数の結果)に、包含は[包含](#包含)に、書き換える関数の規則は [`json_set`](#json_set) と [`json_remove`](#json_remove) にある。
 * `json_object` の値、`json_array` の要素、`json_set` の `value` に渡した SQL の `NULL` は、JSON の `null` として格納する（式全体を `NULL` にはしない）。
@@ -332,14 +255,7 @@ SELECT 10 / x FROM t WHERE x <> 0;
 
 ### 配列
 
-<!-- defgen begin: defs/functions.txtpb#array -->
-| 関数 | 引数 | 戻り値 | 内容 |
-| --- | --- | --- | --- |
-| `has(arr, x)` | `Array(T)`, `T` | `BOOL` | Returns whether `arr` has `x` |
-| `has_any(arr, xs)` | `Array(T)`, `Array(T)` | `BOOL` | Returns whether `arr` has one or more of the elements of `xs` |
-| `has_all(arr, xs)` | `Array(T)`, `Array(T)` | `BOOL` | Returns whether `arr` has every element of `xs` |
-| `length(arr)` | `Array(T)` | `INT64` | Returns the number of the elements of the array |
-<!-- defgen end: defs/functions.txtpb#array -->
+一覧は [`defs/functions.txtpb`](../../defs/functions.txtpb)（`array`）にある。
 
 ### ID の生成
 
@@ -351,12 +267,7 @@ CREATE TABLE orders (
 );
 ```
 
-<!-- defgen begin: defs/functions.txtpb#id -->
-| 関数 | 引数 | 戻り値 | 内容 |
-| --- | --- | --- | --- |
-| `uuidv7()` | None | `UUID` | Returns a UUID in the order of the generation |
-| `uuidv4()` | None | `UUID` | Returns a UUID that is all random |
-<!-- defgen end: defs/functions.txtpb#id -->
+一覧は [`defs/functions.txtpb`](../../defs/functions.txtpb)（`id`）にある。
 
 * どちらの値も、関数を評価した時点で決まる。コミットのときではない。
 * `uuidv7()` の値は、インスタンス全体で、生成した順に大きくなる。同時に実行する文の間でも、OS の時計が戻っても、同じである。コミットした順とは、一致しないことがある。行を追いかける処理には、自動採番と同じ注意が当てはまる（[自動採番](tables.ja.md#自動採番)）。
@@ -387,11 +298,7 @@ INSERT INTO invoices (amount) VALUES (?);
 INSERT INTO invoice_lines (invoice_id, item) VALUES (last_insert_value(invoices.id), ?);
 ```
 
-<!-- defgen begin: defs/functions.txtpb#last_insert -->
-| 関数 | 引数 | 戻り値 | 内容 |
-| --- | --- | --- | --- |
-| `last_insert_value(<table>.<column>)` | A column, written as `<table>.<column>` | The type of the column | Returns the value of the column in the row that the transaction added last to the table, up to that point |
-<!-- defgen end: defs/functions.txtpb#last_insert -->
+定義は [`defs/functions.txtpb`](../../defs/functions.txtpb)（`last_insert_value`）にある。
 
 * `AUTO_INCREMENT` の列に限らず、`DEFAULT uuidv7()` など任意の列に使える。
 * 引数にはテーブルと列を直接書く。
@@ -400,32 +307,14 @@ INSERT INTO invoice_lines (invoice_id, item) VALUES (last_insert_value(invoices.
 
 ## 集計関数
 
-<!-- defgen begin: defs/functions.txtpb#aggregate -->
-| 関数 | 引数型 | 戻り値型 | 対象が 0 行のとき | 規則 |
-| --- | --- | --- | --- | --- |
-| `count(*)` | — | `INT64` | `0` | Counts every row |
-| `count([DISTINCT] x)` | Every type | `INT64` | `0` | Counts the values that are not `NULL` |
-| `sum([DISTINCT] x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | `INT64` / `UINT64` / `DECIMAL(38, s)` / `FLOAT64` | `NULL` | Ignores `NULL`. A result out of the range fails with `VALUE_OUT_OF_RANGE` |
-| `avg([DISTINCT] x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | `DECIMAL(38, max(s, 9))` (`s = 0` for an integer), `FLOAT64` for `FLOAT64` | `NULL` | Ignores `NULL`. Rounds the digits of a `DECIMAL` that do not fit, half away from 0 |
-| `min(x)` | Every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |
-| `max(x)` | Every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |
-| `percentile(x, p)` | `INT64`, a `FLOAT64` literal / `UINT64`, a `FLOAT64` literal / `DECIMAL(p, s)`, a `FLOAT64` literal / `FLOAT64`, a `FLOAT64` literal | `FLOAT64` | `NULL` | Ignores `NULL`. Returns the quantile `p` (`0.0 <= p <= 1.0`) by an exact, deterministic linear interpolation, with the definition of `percentile_cont` of the SQL standard |
-<!-- defgen end: defs/functions.txtpb#aggregate -->
+一覧と各関数の型・規則は [`defs/functions.txtpb`](../../defs/functions.txtpb)（`aggregate`）にある。
 
 * `percentile` の `p` には `0.0` 以上 `1.0` 以下の定数リテラルだけを書ける。範囲外は `VALUE_OUT_OF_RANGE`、リテラル以外は `TYPE_MISMATCH` とする。
 * `percentile` が保持する値は、1 つの文の作業メモリの上限（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）に数える。近似アルゴリズムは使わず、同じ入力から常に同じ値を返す。
 
 ## テーブル値関数
 
-`FROM` 句でテーブルのように読める関数である。
-
-<!-- defgen begin: defs/functions.txtpb#table -->
-| 関数 | 内容・仕様 |
-| --- | --- |
-| `unnest(arr)` | Turns the elements of an `Array(T)` into rows, in their order |
-| `dead_letters(<consumer>)` | Reads the DLQ of a Consumer |
-| `scheduled_events(<stream>)` | Reads the scheduled events before they become visible |
-<!-- defgen end: defs/functions.txtpb#table -->
+`FROM` 句でテーブルのように読める関数である。一覧は [`defs/functions.txtpb`](../../defs/functions.txtpb)（`table`）にある。
 
 * `dead_letters` が返す列は [DLQ のイベントの列](consumers.ja.md#dlq-のイベントの列) に、`scheduled_events` が読むイベントは [Stream を読む](streams.ja.md#stream-を読む) にある。
 

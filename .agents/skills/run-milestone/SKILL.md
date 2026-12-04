@@ -1,0 +1,67 @@
+---
+name: run-milestone
+description: >-
+  Coordinate worker agents to execute the task issues of an OsmiaDB milestone
+  wave by wave using work-task, using Orca orchestration when available, audit
+  each pull request adversarially, and verify milestone completion. Use when
+  running or supervising milestone tasks across workers.
+argument-hint: "<milestone number>"
+---
+
+# Run a Milestone
+
+Drive the open issues of a milestone from foundation to green CI and completion verification on `main` without writing feature diffs inline when workers can run them.
+
+## 1. Load the queue and pick the dispatch backend
+
+* Read the open issues of the GitHub milestone (`gh issue list --milestone "Milestone <n>: <name>" --state open --json number,title,labels,body`) and build the wave DAG from each issue's `Depends on` and `Touched paths`.
+* Fix any open `regression` issue before dispatching feature work ([/CONTRIBUTING.md](/CONTRIBUTING.md#problem-issues)).
+* **Choose the worker backend once:**
+  * **Orca `orchestration` available** (the `orchestration` skill is present or `ORCA_CLI_COMMAND` is set): load and follow the `orchestration` skill first (`skills get orchestration`, plus `references/coordinator-loop.md` and `references/parallel-start.md` as needed). Give each parallel writer `--worktree new-child --name <short-name>`, pass briefs via `--spec-file`, never create git worktrees by hand, never poll, and end your turn after starting a wave so Orca wakes you reactively.
+  * **Otherwise:** use the harness's subagent tool with isolated git worktrees branched off `main`.
+
+## 2. Sequence waves by dependencies and disjoint write sets
+
+* **Foundation wave first:** Run blocking foundation tasks (such as Task 1's shared types, interfaces, and `defs/`) before fanning out slices that build on them. Do not start downstream tasks until the foundation lands on `main`.
+* **Parallelize only disjoint write sets:** Within a wave, run up to 4 ready tasks in parallel only when their `Touched paths` do not overlap. Serialize tasks that touch the same shared file or registry, or let one land on `main` before rebasing or starting the other.
+* **Branch from `main`:** Every worker branches directly from current `main` unless its `Depends on` explicitly requires an unmerged branch.
+
+## 3. Brief each worker with `work-task`
+
+Open every worker spec with:
+
+```md
+Read .agents/skills/work-task/SKILL.md before anything else.
+```
+
+Include in each self-contained brief:
+
+* The milestone goal in one sentence and the assigned issue (`#<number>: <title>`).
+* Whether the worker stops at an open ready-for-review PR (default) or at a verified branch, and that the coordinator never merges unverified code.
+* Any extra constraint from earlier waves (such as the current `main` SHA).
+
+## 4. Handle escalations without permitting workarounds
+
+* When a worker stops because `Design` conflicts with the codebase or because two failed fixes refuted a premise in `Design`, **never instruct the worker to add a special case or workaround**.
+* Inspect the touched code yourself, redesign the affected `Design` (and update any downstream `task` issues that share the assumption) from first principles, and dispatch a fresh worker or send the revised design.
+* Answer reversible implementation questions yourself using [/docs/principles.ja.md](/docs/principles.ja.md). Escalate to the maintainer only for genuine `spec` blockers ([/AGENTS.md](/AGENTS.md#rules-for-the-specification)) or permissions outside your grant (such as merging when the maintainer gates merges).
+
+## 5. Audit every worker PR adversarially before merge
+
+Never trust a worker's summary alone. Before approving or merging any worker PR:
+
+* Read `git diff` against `main` and check CI status at the exact PR head SHA.
+* **Prove or drop findings:** Block or send back a PR only for (a) a defect proven by a failing command or test at its head, (b) a broken specification promise, (c) a missing falsifiability check or harness scene required by the issue, or (d) a clear violation of `Design`, `Touched paths`, or [/AGENTS.md](/AGENTS.md). Ignore subjective style nitpicks and pre-existing issues on `main` outside the diff. "No findings" is a valid verdict.
+* **Check `main` drift right before merge:** Fetch `main` and check whether `main` changed overlapping files, callers, dependencies, or CI checks since the PR's base. Rebase and re-run verification only when the merge result would otherwise land untested code.
+
+## 6. Gate milestone completion
+
+* When every issue in the GitHub milestone is closed (or moved to `deferred` per [/CONTRIBUTING.md](/CONTRIBUTING.md#closing)), verify that every completion condition of the milestone in [/docs/roadmap.ja.md](/docs/roadmap.ja.md) holds and that CI (including the `judge` completion run) passes on `main`.
+* Report to the maintainer: each task's outcome and PR link, any redesigned tasks or `deferred` / problem issues opened along the way, and the verification result on `main`.
+
+## What done looks like
+
+* Every wave ran with disjoint write sets, with Task 1 landed on `main` before parallel fan-out.
+* Design conflicts were solved by updating `Design` from first principles rather than patching workarounds into worker branches.
+* Every merged PR passed adversarial diff audit and green CI on the code that landed.
+* No open issue remains in the GitHub milestone, every completion condition of the milestone holds, and CI passes on `main`.

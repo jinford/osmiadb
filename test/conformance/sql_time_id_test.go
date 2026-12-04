@@ -491,9 +491,10 @@ func TestTheCheckOfTheUUIDv7OrderFindsUUIDsThatGoBack(t *testing.T) {
 func TestUUIDv7AfterARestartIsGreaterThanEachCommittedValue(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
-		entryPoints:    entryPoints,
-		configurations: []configuration{configSingleNode},
-		sends:          eachSendMode,
+		entryPoints:         entryPoints,
+		configurations:      []configuration{configSingleNode},
+		configurationReason: "a server with --in-memory keeps no committed value across a restart",
+		sends:               eachSendMode,
 		run: func(t *testing.T, c combination) {
 			dir := t.TempDir()
 			start := func() (*osmiaServer, *client, func(string)) {

@@ -15,7 +15,7 @@ The specification is what a user or an operator can depend on. It exists because
 * The [internal architecture](design/architecture.ja.md) and the [storage engine](design/storage-engine.ja.md) mark each section as normative or reference. A reference section explains how the current code is built. It is not part of the specification, and the code can differ from it.
 * A normative section of the internal architecture can hold a rule of the internal structure. No user depends on such a rule. The implementation must still keep it, and a change to it needs the same approval as a change to the specification.
 * The documents describe the whole design, also the parts that are not built yet. The [roadmap](roadmap.ja.md) says which milestone builds each section. Until that milestone is complete, the section is a plan. A difference between a plan and the code is not a disagreement.
-* Some tables are generated from definition files. For these tables, the definition files are the specification ([Lists whose specification is a definition file](roadmap.ja.md#定義ファイルを正本にする一覧)).
+* Some lists live in definition files rather than in these documents. For these lists, the definition files are the specification ([Lists whose specification is a definition file](roadmap.ja.md#定義ファイルを正本にする一覧)).
 * The rules for a person or an agent who writes or changes the specification are in [AGENTS.md](../AGENTS.md).
 
 ## Language of the documents

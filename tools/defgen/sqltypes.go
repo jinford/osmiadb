@@ -18,12 +18,6 @@ import (
 // and of the operators name its types, so their readers read it too.
 const sqlTypesPath = "defs/sqltypes.txtpb"
 
-// The tables of the list of the types. A source names one of them after "#".
-const (
-	typesTable    = "types"
-	protobufTable = "protobuf"
-)
-
 // valueMessage is the message of the API that holds a value of each type.
 const valueMessage = "osmia.v1.Value"
 
@@ -250,55 +244,6 @@ func (l *sqlTypeList) checkIdents() error {
 		}
 	}
 	return nil
-}
-
-// rows returns the lines of one table range of the list of the types.
-func (l *sqlTypeList) rows(table string, body []string) ([]string, error) {
-	src := l.path + "#" + table
-	var cells [][]string
-	switch table {
-	case typesTable:
-		for _, t := range l.types {
-			forms := make([]string, len(t.forms))
-			for i, form := range t.forms {
-				forms[i] = codeSpan(form)
-			}
-			cells = append(cells, []string{
-				strings.Join(forms, " / "), t.description,
-				mark(t.equality, t.equalityNote), mark(t.order, t.orderNote), mark(t.key, ""),
-				mark(t.index, t.indexNote), mark(t.nullable, ""), codeSpans(t.literals),
-			})
-		}
-		return tableRows(src, 8, body, cells)
-	case protobufTable:
-		for _, t := range l.types {
-			value := t.valueNote
-			if t.protoType != "" {
-				value = withNote(codeSpan(t.protoType), t.valueNote)
-			}
-			cells = append(cells, []string{codeSpan(t.forms[0]), value})
-		}
-		return tableRows(src, 2, body, cells)
-	default:
-		return nil, fmt.Errorf("the source %s must name a table of the list after \"#\": %s#%s or %s#%s", l.path+"#"+table, l.path, typesTable, l.path, protobufTable)
-	}
-}
-
-// mark returns the cell of a capability: "○" or "×", and the note after "○".
-func mark(has bool, note string) string {
-	if !has {
-		return "×"
-	}
-	return withNote("○", note)
-}
-
-// withNote returns s with the note in parentheses after it, or s when there
-// is no note.
-func withNote(s, note string) string {
-	if note == "" {
-		return s
-	}
-	return s + " (" + note + ")"
 }
 
 // goFiles returns the Go package of the list.

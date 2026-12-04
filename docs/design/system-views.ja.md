@@ -4,6 +4,7 @@
 
 * `system` 名前空間はシステムが予約しており、オブジェクトの作成・変更・削除や `DROP SCHEMA system` はできない（[オブジェクトと名前空間](objects.ja.md#インスタンスと名前空間)）。
 * 全体集計のビューとテナント別のビューを分けることで、`SUM()` による二重計上を防ぐ。
+* 各ビューの列の定義は [`defs/systemviews.txtpb`](../../defs/systemviews.txtpb) にある。
 * 認証情報ごとの閲覧権限と見える行の範囲は、[システムビューの閲覧範囲](security.ja.md#システムビューの閲覧範囲)にある。
 
 ## サーバー・クラスタ
@@ -12,24 +13,6 @@
 
 常に 1 行を返す。
 
-<!-- defgen begin: defs/systemviews.txtpb#server -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `version` | `STRING` | The version of the server (for example `'26.2'`) |
-| `format_version` | `UINT64` | The version of the disk format that the server writes now |
-| `feature_level` | `UINT64` | The finalized feature level |
-| `finalized` | `BOOL` | Whether the server has switched to the format of the current binary |
-| `min_downgrade_version` | `STRING` | The oldest release that the server can go back to |
-| `tzdata_version` | `STRING` | The version of the rules of the time zones (for example `'2026a'`) |
-| `unicode_version` | `STRING` | The version of the Unicode data (for example `'16.0'`) |
-| `disk_free_bytes` | `Nullable(UINT64)` | The free space of the data directory, in bytes. `NULL` for a server that started with `--in-memory`, which has no data directory |
-| `disk_write_stop_bytes` | `UINT64` | The threshold at which the server refuses writes, in bytes |
-| `disk_space_low` | `BOOL` | Whether the free space will reach the threshold at which the server refuses writes within 72 hours, if the use keeps growing at the current rate |
-| `backup_pending_wal_bytes` | `UINT64` | The amount of WAL that the backup has not sent, in bytes |
-| `backup_lag` | `Nullable(INTERVAL)` | The delay since the last send of the backup completed. `NULL` when no backup is set |
-| `in_memory` | `BOOL` | Whether the server started with `--in-memory` |
-| `memory_limit_bytes` | `Nullable(UINT64)` | The memory limit of the Go runtime, in bytes. `NULL` when there is no limit |
-<!-- defgen end: defs/systemviews.txtpb#server -->
 
 * `tzdata_version` のタイムゾーンの規則と、`unicode_version` の Unicode のデータは、[組み込みのデータ](operations.ja.md#組み込みのデータ)にある。
 * `disk_space_low` の見込みは、[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)にある。
@@ -40,16 +23,6 @@
 
 クラスタの各ノードにつき 1 行を返す。単一ノード構成では自ノードの 1 行を返す（[高可用性構成](high-availability.ja.md)）。
 
-<!-- defgen begin: defs/systemviews.txtpb#cluster -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `node_id` | `STRING` | The ID of the node |
-| `raft_address` | `STRING` | The address for the communication between the nodes |
-| `client_address` | `STRING` | The address for clients |
-| `version` | `STRING` | The version of the binary running on the node |
-| `healthy` | `BOOL` | Whether the node gave a recent response |
-| `disk_free_bytes` | `UINT64` | The free space of the data directory of the node, in bytes |
-<!-- defgen end: defs/systemviews.txtpb#cluster -->
 
 * 各ノードの `disk_free_bytes` は、[ディスクの空き](high-availability.ja.md#ディスクの空き)にある。
 
@@ -59,31 +32,11 @@
 
 このビューは、`admin` と `monitor` ロールだけが閲覧できる（[システムビューの閲覧範囲](security.ja.md#システムビューの閲覧範囲)）。`pinned_tenant` が、専用のシャードを持つテナントの ID を示すので、他の認証情報に、テナントの存在が分からないようにするためである。
 
-<!-- defgen begin: defs/systemviews.txtpb#shards -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `shard_id` | `STRING` | The ID of the shard (`'meta'`, `'shard_0'`, `'shard_1'`, and so on) |
-| `epoch` | `UINT64` | The `epoch` of the current `ShardMap` |
-| `bucket_start` | `Nullable(UINT64)` | The start of the range of the virtual buckets that the shard serves, included. `NULL` for Meta, Shard 0, and a shard dedicated to a pinned tenant |
-| `bucket_end` | `Nullable(UINT64)` | The end of the range of the virtual buckets that the shard serves, not included. `NULL` for the same shards as `bucket_start` |
-| `pinned_tenant` | `Nullable(STRING)` | The tenant ID that the shard is dedicated to. `NULL` for any other shard |
-| `leader_node_id` | `Nullable(STRING)` | The node ID of the current leader. `NULL` when the shard has no leader |
-| `replicas` | `Array(STRING)` | The node IDs of the nodes that have a replica |
-| `learners` | `Array(STRING)` | The node IDs of the read-only learners |
-| `splitting` | `BOOL` | Whether a split of the shard is in progress |
-<!-- defgen end: defs/systemviews.txtpb#shards -->
 
 ### `system.settings`
 
 答えたノードの、有効なサーバーの設定項目ごとに 1 行を返す（[起動と設定](operations.ja.md#起動と設定)）。高可用性構成では、リクエストを受け付けた入口ノードの設定を返す。
 
-<!-- defgen begin: defs/systemviews.txtpb#settings -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `name` | `STRING` | The name of the flag without `--` (for example `'data-dir'`) |
-| `value` | `Nullable(STRING)` | The value in effect. `NULL` when there is no value |
-| `source` | `STRING` | Where the value came from: `'DEFAULT'`, `'FLAG'`, `'ENV'`, or `'FILE'` |
-<!-- defgen end: defs/systemviews.txtpb#settings -->
 
 * `--admin-token` は、含めない。秘密の値だからである（[エラーとログに書かないもの](errors-and-logs.ja.md#エラーとログに書かないもの)）。
 
@@ -93,75 +46,26 @@
 
 名前空間ごとに 1 行を返す。`public` と `system` も含む。
 
-<!-- defgen begin: defs/systemviews.txtpb#schemas -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace |
-| `built_in` | `BOOL` | Whether the namespace is built in (`public`, `system`) |
-<!-- defgen end: defs/systemviews.txtpb#schemas -->
 
 ### `system.tables`
 
 テーブルごとに 1 行を返す。
 
-<!-- defgen begin: defs/systemviews.txtpb#tables -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace |
-| `table_name` | `STRING` | The name of the table |
-| `tenant_column` | `Nullable(STRING)` | The name of the column that `TENANT BY` declares. `NULL` for a table that does not declare `TENANT BY` |
-| `row_count` | `UINT64` | The number of the rows (an estimate) |
-| `size_bytes` | `UINT64` | The total size of the table and its indexes, in bytes |
-| `table_kind` | `STRING` | `'STANDARD'` (a standard table) or `'APPEND_ONLY'` (an Append-Only table) |
-| `time_index_column` | `Nullable(STRING)` | The `TIME INDEX` column of an Append-Only table. `NULL` for a standard table |
-| `ttl_interval` | `Nullable(INTERVAL)` | The period of the `TTL` of an Append-Only table. `NULL` when it has no `TTL`, and for a standard table |
-<!-- defgen end: defs/systemviews.txtpb#tables -->
 
 ### `system.table_tenants`
 
 `TENANT BY` を宣言したテーブルとテナントの組ごとに 1 行を返す。
 
-<!-- defgen begin: defs/systemviews.txtpb#table_tenants -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace |
-| `table_name` | `STRING` | The name of the table |
-| `tenant` | `STRING` | The tenant ID |
-| `row_count` | `UINT64` | The number of the rows (an estimate) |
-| `size_bytes` | `UINT64` | The size, in bytes |
-<!-- defgen end: defs/systemviews.txtpb#table_tenants -->
 
 ### `system.columns`
 
 テーブルの列ごとに 1 行を返す。
 
-<!-- defgen begin: defs/systemviews.txtpb#columns -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace |
-| `table_name` | `STRING` | The name of the table |
-| `column_name` | `STRING` | The name of the column |
-| `ordinal_position` | `UINT64` | The position of the column (counted from 1) |
-| `data_type` | `STRING` | The name of the type (for example `'INT64'`, `'Nullable(STRING)'`, `'DECIMAL(12, 2)'`) |
-| `default_expr` | `Nullable(STRING)` | The `DEFAULT` expression. `NULL` when none is given |
-| `generated_expr` | `Nullable(STRING)` | The expression of a generated column. `NULL` for an ordinary column |
-| `auto_increment` | `BOOL` | Whether `AUTO_INCREMENT` is declared |
-<!-- defgen end: defs/systemviews.txtpb#columns -->
 
 ### `system.indexes`
 
 テーブルのセカンダリ索引ごとに 1 行を返す。
 
-<!-- defgen begin: defs/systemviews.txtpb#indexes -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace |
-| `table_name` | `STRING` | The name of the table |
-| `index_name` | `STRING` | The name of the index |
-| `columns` | `Array(STRING)` | The columns of the index, in order (a descending column has `DESC`) |
-| `multi_valued` | `BOOL` | Whether it is a multi-valued index of an `Array(T)` |
-| `key_encoding_version` | `UINT64` | The version of the encoding of the keys of the entries of the index |
-<!-- defgen end: defs/systemviews.txtpb#indexes -->
 
 * `key_encoding_version` の版は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
 
@@ -169,16 +73,6 @@
 
 テーブルの制約（主キー・ユニーク制約・`CHECK` 制約）ごとに 1 行を返す。
 
-<!-- defgen begin: defs/systemviews.txtpb#constraints -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace |
-| `table_name` | `STRING` | The name of the table |
-| `constraint_name` | `STRING` | The name of the constraint |
-| `constraint_type` | `STRING` | `'PRIMARY_KEY'`, `'UNIQUE'`, or `'CHECK'` |
-| `definition` | `STRING` | The columns of the constraint in order, or the condition of `CHECK` |
-| `key_encoding_version` | `Nullable(UINT64)` | The version of the encoding of the keys. For a primary key, the version of the rows of the table. For a unique constraint, the version of its entries. `NULL` for a `CHECK` constraint |
-<!-- defgen end: defs/systemviews.txtpb#constraints -->
 
 * `key_encoding_version` の版は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
 
@@ -188,28 +82,6 @@
 
 Stream ごとに 1 行を返す。
 
-<!-- defgen begin: defs/systemviews.txtpb#streams -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace |
-| `stream_name` | `STRING` | The name of the Stream |
-| `retention` | `STRING` | `'LIMITS'` or `'WORKQUEUE'` |
-| `max_age` | `Nullable(INTERVAL)` | The setting `max_age`. `NULL` when there is no limit |
-| `max_size_bytes` | `Nullable(UINT64)` | The setting `max_size`, in bytes. `NULL` when there is no limit |
-| `max_size_per_tenant_bytes` | `Nullable(UINT64)` | The setting `max_size_per_tenant`, in bytes. `NULL` when there is no limit |
-| `on_full` | `STRING` | `'REJECT'` or `'DROP_OLDEST'` |
-| `cron` | `Nullable(STRING)` | The setting `cron`. `NULL` when it is not set |
-| `cron_time_zone` | `STRING` | The setting `cron_time_zone` |
-| `cron_next_at` | `Nullable(TIMESTAMP)` | The time at which the next tick is due. A time in the past means that the tick waits, because it cannot be emitted. `NULL` when `cron` is not set |
-| `cron_blocked_reason` | `Nullable(STRING)` | Why the tick waits without being emitted: `'STREAM_FULL'` or `'DISK_FULL'`. `NULL` when it does not wait |
-| `cron_last_scheduled_at` | `Nullable(TIMESTAMP)` | The scheduled time of the last tick that was emitted. `NULL` when none has been emitted |
-| `cron_skipped_count` | `UINT64` | The total number of the ticks that were not emitted |
-| `event_count` | `UINT64` | The number of the events that it holds |
-| `size_bytes` | `UINT64` | The size of what it holds, in bytes |
-| `utilization_pct` | `Nullable(FLOAT64)` | The use relative to `max_size` (0 to 100). `NULL` when there is no limit |
-| `unmatched_count` | `UINT64` | The number of the events of a `'WORKQUEUE'` Stream that match the filter of no Consumer |
-| `oldest_unmatched_age` | `Nullable(INTERVAL)` | The age of the oldest of those events. `NULL` when there is none |
-<!-- defgen end: defs/systemviews.txtpb#streams -->
 
 * `cron_skipped_count` が数える、出さなかった回は、[出す規則](streams.ja.md#出す規則)にある。
 
@@ -217,50 +89,11 @@ Stream ごとに 1 行を返す。
 
 Stream とテナントの組ごとに 1 行を返す。テナントなしのイベントは `tenant IS NULL` となる。
 
-<!-- defgen begin: defs/systemviews.txtpb#stream_tenants -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace |
-| `stream_name` | `STRING` | The name of the Stream |
-| `tenant` | `Nullable(STRING)` | The tenant ID. `NULL` for the events with no tenant |
-| `event_count` | `UINT64` | The number of the events that it holds |
-| `size_bytes` | `UINT64` | The size of what it holds, in bytes |
-| `utilization_pct` | `Nullable(FLOAT64)` | The use relative to `max_size_per_tenant`. `NULL` for the row of the events with no tenant, and when there is no limit |
-| `unmatched_count` | `UINT64` | The number of the events of a `'WORKQUEUE'` Stream that match no filter |
-| `oldest_unmatched_age` | `Nullable(INTERVAL)` | The age of the oldest of those events |
-<!-- defgen end: defs/systemviews.txtpb#stream_tenants -->
 
 ### `system.consumers`
 
 Consumer ごとに 1 行を返す。
 
-<!-- defgen begin: defs/systemviews.txtpb#consumers -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace |
-| `consumer_name` | `STRING` | The name of the Consumer |
-| `stream_schema` | `STRING` | The namespace of the Stream that it reads |
-| `stream_name` | `STRING` | The name of the Stream that it reads |
-| `filter` | `STRING` | The setting `filter` |
-| `max_inflight_per_tenant` | `UINT64` | The setting `max_inflight_per_tenant` |
-| `ack_wait` | `INTERVAL` | The setting `ack_wait` |
-| `max_deliver` | `UINT64` | The setting `max_deliver` |
-| `retry_delay_min` | `INTERVAL` | The setting `retry_delay_min` |
-| `retry_delay_max` | `INTERVAL` | The setting `retry_delay_max` |
-| `dead_letter_max_age` | `Nullable(INTERVAL)` | The setting `dead_letter_max_age`. `NULL` when there is no limit |
-| `dead_letter_max_size_bytes` | `Nullable(UINT64)` | The setting `dead_letter_max_size`, in bytes. `NULL` when there is no limit |
-| `worker_count` | `UINT64` | The number of the connected `Consume` streams |
-| `lag_count` | `UINT64` | The number of the pending events |
-| `inflight_count` | `UINT64` | The number of the events in process |
-| `oldest_pending_age` | `Nullable(INTERVAL)` | How long the oldest pending event has waited. `NULL` when no event is pending |
-| `blocked_ordering_keys` | `UINT64` | The number of the ordering keys that are stopped until the event before is settled |
-| `dropped_unconsumed_count` | `UINT64` | The total number of the events that `max_age` or `DROP_OLDEST` removed before they were consumed |
-| `dead_letter_count` | `UINT64` | The number of the events in the DLQ now |
-| `dead_letter_size_bytes` | `UINT64` | The size of the DLQ now, in bytes |
-| `dead_letter_dropped_count` | `UINT64` | The total number of the events that `dead_letter_max_age` or `dead_letter_max_size` removed from the DLQ |
-| `state` | `STRING` | `'ACTIVE'` (delivering) or `'PAUSED'` (paused) |
-| `paused_at` | `Nullable(TIMESTAMP)` | The time at which it was paused. `NULL` when it is not paused |
-<!-- defgen end: defs/systemviews.txtpb#consumers -->
 
 * `state` の `'PAUSED'` は、[一時停止](consumers.ja.md#一時停止)にある。
 
@@ -270,38 +103,11 @@ Consumer ごとに 1 行を返す。
 
 Consumer とテナントの組ごとに 1 行を返す。テナントなしのイベントは `tenant IS NULL` となる。
 
-<!-- defgen begin: defs/systemviews.txtpb#consumer_tenants -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace |
-| `consumer_name` | `STRING` | The name of the Consumer |
-| `tenant` | `Nullable(STRING)` | The tenant ID. `NULL` for the events with no tenant |
-| `lag_count` | `UINT64` | The number of the pending events |
-| `inflight_count` | `UINT64` | The number of the events in process |
-| `oldest_pending_age` | `Nullable(INTERVAL)` | How long the oldest pending event has waited |
-| `blocked_ordering_keys` | `UINT64` | The number of the ordering keys that are stopped until an event is settled |
-| `dead_letter_count` | `UINT64` | The number of the events in the DLQ now |
-| `dead_letter_size_bytes` | `UINT64` | The size of the DLQ now, in bytes |
-<!-- defgen end: defs/systemviews.txtpb#consumer_tenants -->
 
 ### `system.inflight`
 
 処理中のイベントごとに 1 行を返す（[イベントの状態](consumers.ja.md#イベントの状態)）。
 
-<!-- defgen begin: defs/systemviews.txtpb#inflight -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `schema_name` | `STRING` | The namespace of the Consumer |
-| `consumer_name` | `STRING` | The name of the Consumer |
-| `event_id` | `UUID` | The ID of the event |
-| `seq` | `UINT64` | The `seq` in the Stream |
-| `tenant` | `Nullable(STRING)` | The tenant ID. `NULL` for an event with no tenant |
-| `ordering_key` | `Nullable(STRING)` | The ordering key |
-| `deliver_count` | `UINT64` | The number of the deliveries so far |
-| `delivered_at` | `TIMESTAMP` | The time of the last delivery |
-| `ack_deadline_at` | `TIMESTAMP` | The deadline of the processing. While the event waits for redelivery, the time at which it is redelivered |
-| `state` | `STRING` | `'INFLIGHT'` (delivered) or `'RETRY_WAITING'` (waiting for redelivery) |
-<!-- defgen end: defs/systemviews.txtpb#inflight -->
 
 ## ジョブ・実行中クエリ
 
@@ -309,23 +115,6 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 
 ジョブごとに 1 行を返す（[ジョブ](jobs.ja.md)）。
 
-<!-- defgen begin: defs/systemviews.txtpb#jobs -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `id` | `UUID` | The ID of the job |
-| `kind` | `STRING` | `'DDL'` or `'DML'` |
-| `tenant` | `Nullable(STRING)` | The tenant ID of the transaction that registered it. `NULL` when none was given |
-| `statement` | `STRING` | The statement that registered it. For a DML job, the form with each literal replaced by `?`. The values of the parameters are not included |
-| `state` | `STRING` | `'RUNNING'`, `'PAUSED'`, `'SUCCEEDED'`, `'FAILED'`, or `'KILLED'` |
-| `processed_rows` | `UINT64` | The number of the processed rows. For a DML job, the number of the rows that the committed chunks updated, deleted, or inserted |
-| `started_at` | `TIMESTAMP` | The time at which it started |
-| `finished_at` | `Nullable(TIMESTAMP)` | The time at which it finished |
-| `error` | `Nullable(STRING)` | The error when it failed |
-| `role_names` | `Array(STRING)` | The roles of the credential that registered it |
-| `token_name` | `Nullable(STRING)` | The name of the token issued by the DB that registered it. `NULL` for a JWT and without authentication |
-| `token_issuer_name` | `Nullable(STRING)` | The name of the issuer of the JWT that registered it. `NULL` when it is not a JWT |
-| `subject` | `Nullable(STRING)` | The `sub` of the JWT that registered it. `NULL` when it is not a JWT |
-<!-- defgen end: defs/systemviews.txtpb#jobs -->
 
 * DML のジョブの `statement` の形は、[文の形](#文の形)にある。
 
@@ -333,20 +122,6 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 
 現在実行中の `Query`・一括トランザクション・対話型トランザクションごとに 1 行を返す。
 
-<!-- defgen begin: defs/systemviews.txtpb#queries -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `id` | `UUID` | The ID of the run |
-| `kind` | `STRING` | `'QUERY'`, `'BATCH_TX'`, or `'INTERACTIVE_TX'` |
-| `tenant` | `Nullable(STRING)` | The tenant ID of the transaction or the query |
-| `tag` | `Nullable(STRING)` | The `tag` of the request. `NULL` when it has none |
-| `role_names` | `Array(STRING)` | The roles of the credential that runs it. For a JWT, only the roles that the DB has |
-| `token_name` | `Nullable(STRING)` | The name of the token issued by the DB. `NULL` for a JWT and without authentication |
-| `token_issuer_name` | `Nullable(STRING)` | The name of the issuer of the JWT (the `name` of `system.token_issuers`). `NULL` when it is not a JWT |
-| `subject` | `Nullable(STRING)` | The `sub` of the JWT. `NULL` when it is not a JWT |
-| `started_at` | `TIMESTAMP` | The time at which it started |
-| `sql` | `STRING` | The SQL statement that runs (the first statement for a batch) |
-<!-- defgen end: defs/systemviews.txtpb#queries -->
 
 * `tag` は、[`tag`](api.ja.md#tag)にある。
 * `token_issuer_name` の発行元は、[`system.token_issuers`](#systemtoken_issuers)にある。
@@ -374,24 +149,6 @@ KILL QUERY ?;
 
 このビューは、`admin` と `monitor` ロールだけが閲覧できる（[システムビューの閲覧範囲](security.ja.md#システムビューの閲覧範囲)）。
 
-<!-- defgen begin: defs/systemviews.txtpb#statement_stats -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `period_start` | `TIMESTAMP` | The start of the period |
-| `tag` | `Nullable(STRING)` | The `tag` of the request. `NULL` when it has none |
-| `fingerprint` | `Nullable(STRING)` | The ID of the form of the statement |
-| `statement` | `Nullable(STRING)` | The normalized statement |
-| `statement_truncated` | `BOOL` | Whether `statement` was truncated |
-| `grpc_code` | `STRING` | The name of the gRPC code of the result of the runs. `'OK'` for the rows of the runs that succeeded |
-| `reason` | `Nullable(STRING)` | The `reason` of the failure. `NULL` for the rows of the runs that succeeded, and for the rows of the failures with no `reason` |
-| `execution_count` | `UINT64` | The number of the runs |
-| `total_time_us` | `UINT64` | The total time of the runs (microseconds) |
-| `max_time_us` | `UINT64` | The longest time of a run (microseconds) |
-| `max_time_trace_id` | `STRING` | The trace ID of the run that took the longest |
-| `total_count` | `UINT64` | The total of the counts of the statements |
-| `max_value_bytes` | `UINT64` | The size of the largest value that an expression computed in one run, in bytes |
-| `max_memory_bytes` | `UINT64` | The largest working memory that the statement used in one run, in bytes |
-<!-- defgen end: defs/systemviews.txtpb#statement_stats -->
 
 * `tag` は、[`tag`](api.ja.md#tag)にある。
 * `reason` は、[エラー](api.ja.md#エラー)にある。
@@ -458,59 +215,21 @@ GROUP BY fingerprint, statement, reason;
 
 DB が発行したトークンごとに 1 行を返す（[DB が発行するトークン](security.ja.md#db-が発行するトークン)）。トークンの値自体は表示しない。
 
-<!-- defgen begin: defs/systemviews.txtpb#tokens -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `name` | `STRING` | The name of the token |
-| `role_name` | `STRING` | The role that it is bound to |
-| `created_at` | `TIMESTAMP` | The time at which it was created |
-| `expires_at` | `Nullable(TIMESTAMP)` | The time at which it expires |
-| `last_used_at` | `Nullable(TIMESTAMP)` | The time at which it was last used |
-<!-- defgen end: defs/systemviews.txtpb#tokens -->
 
 ### `system.token_issuers`
 
 登録済みの外部 JWT 発行元ごとに 1 行を返す（[外部の認証基盤が発行する JWT](security.ja.md#外部の認証基盤が発行する-jwt)）。
 
-<!-- defgen begin: defs/systemviews.txtpb#token_issuers -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `name` | `STRING` | The name of the issuer |
-| `issuer` | `STRING` | The value of the claim `iss` that the server checks |
-| `jwks_url` | `STRING` | The URL from which the server fetches the public keys (JWKS) |
-| `audience` | `STRING` | The value of the claim `aud` that the server checks |
-| `role_claim` | `STRING` | The name of the claim from which the server takes the role |
-| `tenant_claim` | `STRING` | The name of the claim from which the server takes the tenant ID |
-| `jwks_fetch_failing` | `BOOL` | Whether the last fetch of the public keys (JWKS) failed. The server goes on checking with the keys that it has |
-| `jwks_fetched_at` | `Nullable(TIMESTAMP)` | The last time at which a fetch of the public keys succeeded. `NULL` when none has succeeded yet |
-<!-- defgen end: defs/systemviews.txtpb#token_issuers -->
 
 ### `system.roles`
 
 ロールごとに 1 行を返す（[権限](security.ja.md#権限)）。
 
-<!-- defgen begin: defs/systemviews.txtpb#roles -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `name` | `STRING` | The name of the role |
-| `built_in` | `BOOL` | Whether it is a built-in role |
-| `member_of` | `Array(STRING)` | The roles that `GRANT <role> TO <this role>` made this role a member of. This role also has the privileges of these roles |
-| `inherited_roles` | `Array(STRING)` | Every role that `member_of` reaches |
-<!-- defgen end: defs/systemviews.txtpb#roles -->
 
 ### `system.grants`
 
 `GRANT` で与えた権限ごとに 1 行を返す（[権限](security.ja.md#権限)）。
 
-<!-- defgen begin: defs/systemviews.txtpb#grants -->
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `role_name` | `STRING` | The role that has the privilege |
-| `privilege` | `STRING` | The privilege, as `GRANT` writes it (for example `'SELECT'`, `'CREATE SCHEMA'`, `'CROSS TENANT SELECT'`) |
-| `object_type` | `Nullable(STRING)` | `'SCHEMA'`, `'TABLE'`, `'STREAM'`, or `'CONSUMER'`. `NULL` for a privilege with no `ON` |
-| `schema_name` | `Nullable(STRING)` | The namespace of the object. `NULL` for a privilege with no `ON` |
-| `object_name` | `Nullable(STRING)` | The name of the table, the Stream, or the Consumer. `NULL` when `object_type` is `'SCHEMA'`, and for a privilege with no `ON` |
-<!-- defgen end: defs/systemviews.txtpb#grants -->
 
 * 1 つの `GRANT` に複数の権限を書いた場合は、権限ごとに 1 行になる。
 * 組み込みのロールが持つ権限は、このビューに現れない。内容は[組み込みのロール](security.ja.md#組み込みのロール)にある。

@@ -575,34 +575,7 @@ A を選ぶ。理由は、次のとおりである。
 
 ### 決まった値
 
-<!-- defgen begin: defs/storagefixed.txtpb -->
-| 名前 | 内容 | 値 |
-| --- | --- | --- |
-| `memtable_size` | The size of a memtable | 16 MiB |
-| `memtable_range_deletions_max` | The most range deletions in one memtable | 1,024 |
-| `data_file_size_target` | The target of the size of a data file | 16 MiB |
-| `data_block_size_target` | The target of the size of a data block | 4 KiB |
-| `filter_bits_per_key` | The size of a filter | 10 bits per key |
-| `base_size` | The base size | 64 MiB |
-| `level_multiplier` | The multiplier | 8 |
-| `level0_runs_max` | The most runs in level 0 | 4 |
-| `level0_merge_runs` | The number of runs of level 0 at which a merge of level 0 starts | 2 |
-| `overlap_max` | The limit of the overlap | 160 MiB |
-| `data_file_slices_max` | The most slices of one data file | 8 |
-| `extra_slices_max` | The most slices beyond one slice per data file | 100,000 |
-| `large_value_threshold` | The threshold of a large value | 16 KiB |
-| `value_split_min` | The least amount to split | 8 MiB |
-| `value_file_size_target` | The target of the size of a value file | 64 MiB |
-| `value_chunk_size` | The size of a chunk of a value | 64 KiB |
-| `rewrite_start_age` | The time to start a rewrite | 12 hours |
-| `rewrite_urgent_age` | The urgent time | 20 hours |
-| `sync_interval` | The interval of a sync | 4 MiB |
-| `background_speed` | The background speed | 32 MiB/s |
-| `pinned_memtable_memory_max` | The most memory of the memtables that snapshots hold | 64 MiB |
-| `block_cache_size` | The size of the block cache | 1/4 of the memory limit, or 256 MiB when there is no memory limit |
-| `open_files_max` | The most open files | 1,024 |
-| `room_retry_interval` | The time after which the owner of the storage engine reads the free space of the disk again, when the disk had no room for the next step | 1 second |
-<!-- defgen end: defs/storagefixed.txtpb -->
+決まった値の一覧は [`defs/storagefixed.txtpb`](../../defs/storagefixed.txtpb) にある。
 
 * これらは、決まった値である。設定項目にしない（[上限の決め方](limits.ja.md#上限の決め方)）。
 * ブロックのキャッシュの大きさが使うメモリの上限と、上限を設けない場合は、[メモリの上限](operations.ja.md#メモリの上限)にある。

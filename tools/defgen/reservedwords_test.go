@@ -7,16 +7,6 @@ import (
 
 const reservedWordsPath = "defs/reservedwords.txtpb"
 
-func TestRendersTheReservedWords(t *testing.T) {
-	t.Parallel()
-	const doc = "docs/design/sql.ja.md"
-	got := readFile(t, "../../"+doc)
-	const want = "<!-- defgen begin: defs/reservedwords.txtpb -->\n`ALL`、`AND`、`ARRAY`、"
-	if !strings.Contains(got, want) {
-		t.Errorf("%s has no line of the reserved words that begins with %q", doc, want)
-	}
-}
-
 func TestGeneratesTheLengthOfTheLongestReservedWord(t *testing.T) {
 	t.Parallel()
 	dir := sourceTree(t)
@@ -80,14 +70,6 @@ func TestRejectsABrokenListOfReservedWords(t *testing.T) {
 				replace(t, dir, "proto/osmia/defs/v1/reservedwords.proto", "  string name = 1;\n", "  string name = 1;\n  string note = 2;\n")
 			},
 			want: "defs/reservedwords.txtpb: the message osmia.defs.v1.ReservedWord must have exactly these fields, in this order: string name",
-		},
-		{
-			name: "a range that names a table",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, "docs/design/sql.ja.md", "<!-- defgen begin: defs/reservedwords.txtpb -->", "<!-- defgen begin: defs/reservedwords.txtpb#words -->")
-				replace(t, dir, "docs/design/sql.ja.md", "<!-- defgen end: defs/reservedwords.txtpb -->", "<!-- defgen end: defs/reservedwords.txtpb#words -->")
-			},
-			want: `the source defs/reservedwords.txtpb#words names a table, but the list defs/reservedwords.txtpb has one table; remove "#words"`,
 		},
 	}
 	for _, tt := range tests {
