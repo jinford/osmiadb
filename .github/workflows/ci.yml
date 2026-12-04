@@ -20,7 +20,7 @@ concurrency:
 env:
   # The milestone whose completion conditions the jobs check, with the
   # conditions of every milestone before it.
-  MILESTONE: 8
+  MILESTONE: 10
 
 jobs:
   # The jobs static, test, check, and race check a change. They run the
