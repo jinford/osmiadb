@@ -527,8 +527,9 @@
 // check breaks the engine, with an error that names the invariant.
 //
 // The test-only build also tells a hook of a test the kind of each step
-// before it runs, and counts two scenes for the tests outside the process:
-// a merge or a rewrite of a data file that a range deletion narrowed while a
+// before it runs, gives another hook the first error of each break after
+// the break, and counts two scenes for the tests outside the process: a
+// merge or a rewrite of a data file that a range deletion narrowed while a
 // snapshot of a state before that deletion is open, and a read of a snapshot
 // that started before the engine broke and returns after the break.
 //

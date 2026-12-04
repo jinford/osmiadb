@@ -23,22 +23,22 @@ import (
 // bit of a committed file of the engine, and a read of a data file with an
 // I/O error. They need the test-only build.
 
-// afterSuffix ends the name of the file that a server process writes when
-// an operation that changes a file of the storage engine reaches the disk
-// after such an operation failed. The rest of the name is the name of the
-// file of the injected fault.
+// afterSuffix ends the name of the file in which a server process keeps the
+// violation of SE-10 that its disk found after a failed operation that
+// changes a file of the storage engine. The rest of the name is the name of
+// the file of the injected fault.
 const afterSuffix = ".after"
 
-// changedAfterFailure returns what the server process with the file of the
-// injected fault at injected wrote to the file of a change of the storage
-// engine after its failure, or "" when it wrote no such file.
-func changedAfterFailure(injected string) (string, error) {
+// keptSE10Violation returns the violation of SE-10 that the server process
+// with the file of the injected fault at injected kept, or "" when it kept
+// none.
+func keptSE10Violation(injected string) (string, error) {
 	b, err := os.ReadFile(injected + afterSuffix)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read the change of the storage engine after its failure: %w", err)
+		return "", fmt.Errorf("read the violation of SE-10 of the server process: %w", err)
 	}
 	return string(b), nil
 }

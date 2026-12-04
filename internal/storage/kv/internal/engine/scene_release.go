@@ -8,6 +8,10 @@ import "github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
 // gives the kind of a step to the hook of a test.
 func stepRuns(StepKind) {}
 
+// breakRuns does nothing in the release build. In the test-only build, it
+// gives the first error of a break to the hook of a test.
+func breakRuns(error) {}
+
 // countStepScenes does nothing in the release build. In the test-only build,
 // it counts the scene of a merge of a narrowed data file while a snapshot of
 // an older state is open.

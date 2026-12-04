@@ -206,8 +206,10 @@ func Open(o Options) (*Engine, error) {
 }
 
 // brokenBy is the function that the disk.FS calls once, from the goroutine
-// that breaks it. It wakes the calls that wait, and tells the owner.
+// that breaks it, after the break. It wakes the calls that wait, and tells
+// the owner.
 func (e *Engine) brokenBy(err error) {
+	breakRuns(err)
 	close(e.broken)
 	if e.opened.Load() && e.onBroken != nil {
 		e.onBroken(err)

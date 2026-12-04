@@ -195,7 +195,9 @@ var fixedSeeds = []Seed{
 	// the next request, and the server ran the batch after the client gave up.
 	// The faults: after a change of a bit of a data file, the check of SE-6
 	// compared the rows of a Query of uuidv7() and NOW() with those of the
-	// life before.
+	// life before. After a failed sync in a merge, the check of SE-10 took a
+	// remove of another goroutine that reached the disk before the break of
+	// the storage engine as a violation.
 	11,
 	2025349402783862722,
 	// The rules of the tables: an INSERT whose snapshot was before a PURGE

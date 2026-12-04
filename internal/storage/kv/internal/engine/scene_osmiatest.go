@@ -46,6 +46,31 @@ func stepRuns(k StepKind) {
 	}
 }
 
+// breakHook, when it holds a function, gets the first error of each break
+// of an engine.
+var breakHook atomic.Pointer[func(error)]
+
+// SetBreakHook sets the function that gets the first error of each break of
+// an engine of the process, on the goroutine that breaks it, after the
+// break: no operation of that engine changes the disk after the function
+// starts. The goroutine can hold a lock of the engine, so the function must
+// not call the engine. A nil fn removes it. Only the test-only build has it.
+func SetBreakHook(fn func(err error)) {
+	if fn == nil {
+		breakHook.Store(nil)
+		return
+	}
+	breakHook.Store(&fn)
+}
+
+// breakRuns gives err, the first error of a break, to the hook of the
+// breaks.
+func breakRuns(err error) {
+	if fn := breakHook.Load(); fn != nil {
+		(*fn)(err)
+	}
+}
+
 // countStepScenes counts the scene of a merge or a rewrite of a data file
 // that a range deletion narrowed while a snapshot of an older state is open:
 // the step st on the state cur takes a data file that has the time of a
