@@ -182,8 +182,9 @@ type faultRun struct {
 // runFault runs the work on a store whose n-th operation of the class fails,
 // in a bubble, and checks the store after the failure: OnBroken ran once,
 // with no lock held, since it closes the store; every call returns the first
-// error, Close too; no write or sync reached the disk after the break; and
-// the owner goroutine ended. It returns the error of a failed check.
+// error, Close too; the hook of the breaks ran once, and no write or sync
+// reached the disk after it started; and the owner goroutine ended. It
+// returns the error of a failed check.
 func runFault(t *testing.T, class vfs.Class, n int) (run faultRun, failure error) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
@@ -195,6 +196,15 @@ func runFault(t *testing.T, class vfs.Class, n int) (run faultRun, failure error
 // checkFault is the body of runFault in its bubble.
 func checkFault(class vfs.Class, n int, run *faultRun) error {
 	inj := &nth{class: class, n: n}
+	var (
+		breaks   atomic.Int32
+		breakErr atomic.Pointer[error]
+	)
+	kv.SetBreakHook(func(err error) {
+		breaks.Add(1)
+		breakErr.Store(&err)
+	})
+	defer kv.SetBreakHook(nil)
 	fsys := vfs.NewFault(vfs.NewMem(), inj.inject)
 	f := ownerFixed()
 	calls := &brokenCalls{}
@@ -210,7 +220,7 @@ func checkFault(class vfs.Class, n int, run *faultRun) error {
 		}
 		return nil
 	}
-	inj.watch(s.Broken)
+	inj.watch(func() bool { return breaks.Load() > 0 })
 	workErr := faultWork(s)
 	synctest.Wait()
 	seen, failed, later := inj.state()
@@ -218,6 +228,9 @@ func checkFault(class vfs.Class, n int, run *faultRun) error {
 	if !failed {
 		if workErr != nil {
 			return fmt.Errorf("the work failed with no failure of the disk: %w", workErr)
+		}
+		if n := breaks.Load(); n != 0 {
+			return fmt.Errorf("with no failure of the disk, the hook of the breaks ran %d times", n)
 		}
 		return s.Close()
 	}
@@ -244,6 +257,9 @@ func checkFault(class vfs.Class, n int, run *faultRun) error {
 	b.Set([]byte("after"), nil)
 	if err := s.Write(&b); !errors.Is(err, kv.ErrClosed) {
 		return fmt.Errorf("a Write after the Close returned %w, want %w", err, kv.ErrClosed)
+	}
+	if n := breaks.Load(); n != 1 || !errors.Is(*breakErr.Load(), first) {
+		return fmt.Errorf("after the failure, the hook of the breaks ran %d times, want once with the first error %w", n, first)
 	}
 	if len(later) > 0 {
 		return fmt.Errorf("after the break, %d writes and syncs reached the disk: %s", len(later), strings.Join(later, ", "))
