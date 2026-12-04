@@ -16,7 +16,7 @@ import (
 
 func TestARowDecodesToTheValuesThatWereEncoded(t *testing.T) {
 	r := rand.New(rand.NewPCG(seed, 1))
-	for _, tbl := range []Table{accounts(t, 5), composite(t, 0x1234), gaps(math.MaxUint64)} {
+	for _, tbl := range []Table{accounts(t, 5), composite(t, 0x1234), gaps(math.MaxUint64), accounts(t, 5).Prepare(), composite(t, 0x1234).Prepare(), gaps(math.MaxUint64).Prepare()} {
 		for range 500 {
 			row := randomRow(r, tbl)
 			key, value, err := tbl.EncodeRow(row)
