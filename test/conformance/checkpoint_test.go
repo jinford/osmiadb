@@ -280,7 +280,7 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 				t.Errorf("the server made %v checkpoints before the set amount of WAL, want none", n)
 			}
 			for _, row := range noteRows() {
-				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: "INSERT INTO notes VALUES (?, ?)", Params: row.GetValues()}}}
+				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: "INSERT INTO notes (id, body) VALUES (?, ?)", Params: row.GetValues()}}}
 				if got := cl.executeTx(t, req); got.code != 0 {
 					t.Fatalf("ExecuteTx of INSERT = %v, want a response", got)
 				}
@@ -375,7 +375,7 @@ func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testin
 			body := strings.Repeat("n", pendingBodyBytes)
 			first, prev := 0.0, 0.0
 			for i := range pendingRows {
-				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep("INSERT INTO notes VALUES (?, ?)", int64Value(int64(i)), stringValue(body))}}
+				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep("INSERT INTO notes (id, body) VALUES (?, ?)", int64Value(int64(i)), stringValue(body))}}
 				if got := cl.executeTx(t, req); got.code != 0 {
 					t.Fatalf("ExecuteTx of INSERT %d = %v, want a response", i, got)
 				}

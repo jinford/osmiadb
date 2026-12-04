@@ -37,7 +37,7 @@ func TestStringAndByteFunctions(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t,
 				sqlStep("CREATE TABLE texts (id INT64, s STRING, n Nullable(STRING), b BYTES, PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO texts VALUES (1, ?, NULL, x'00ff10')", stringValue(" \t\nStraße Ǆ ΣΑΣ İı\v\f\r ")))
+				sqlStep("INSERT INTO texts (id, s, n, b) VALUES (1, ?, NULL, x'00ff10')", stringValue(" \t\nStraße Ǆ ΣΑΣ İı\v\f\r ")))
 			type item struct {
 				expr, typ string
 				want      *osmiav1.Value

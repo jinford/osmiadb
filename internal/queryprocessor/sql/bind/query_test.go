@@ -433,7 +433,7 @@ func TestTheStepOfAClauseThatThisServerDoesNotRunFails(t *testing.T) {
 	for _, sql := range []string{
 		"SELECT id FROM t ORDER BY 1",
 		"SELECT name FROM t GROUP BY 1",
-		"INSERT INTO t SELECT id, name FROM t IN BACKGROUND",
+		"INSERT INTO t (id) SELECT id, name FROM t IN BACKGROUND",
 	} {
 		p, perr := syntax.Parse(sql)
 		if perr != nil {

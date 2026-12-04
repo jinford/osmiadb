@@ -152,14 +152,14 @@ func TestNowIsTheTimeAtWhichTheTransactionBegan(t *testing.T) {
 			cl.batch(t, sqlStep("CREATE TABLE at (id INT64, at TIMESTAMP, PRIMARY KEY (id))"))
 			advance := stopClock(t, c.configuration, cl, control)
 
-			r := cl.batch(t, sqlStep("SELECT NOW() AS a, now() AS b"), sqlStep("INSERT INTO at VALUES (1, NOW())"), sqlStep("SELECT NOW() AS a, NOW() AS b"))
+			r := cl.batch(t, sqlStep("SELECT NOW() AS a, now() AS b"), sqlStep("INSERT INTO at (id, at) VALUES (1, NOW())"), sqlStep("SELECT NOW() AS a, NOW() AS b"))
 			checkResult(t, "the first SELECT NOW()", r[0], nowColumns, nowRows(clockT0), true)
 			checkResult(t, "the second SELECT NOW()", r[2], nowColumns, nowRows(clockT0), true)
 			advance(time.Hour)
 			cl.checkBoth(t, "SELECT NOW() AS a, Now() AS b", nil, nowColumns, nowRows(clockT0.Add(time.Hour)), true)
 
 			setClock(control, clockT0.Add(-24*time.Hour))
-			cl.batch(t, sqlStep("INSERT INTO at VALUES (2, NOW())"))
+			cl.batch(t, sqlStep("INSERT INTO at (id, at) VALUES (2, NOW())"))
 			cl.checkBoth(t, "SELECT NOW() AS a, NOW() AS b", nil, nowColumns, nowRows(clockT0.Add(time.Hour)), true)
 			cl.checkBoth(t, "SELECT * FROM at", nil, []*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "at", Type: "TIMESTAMP"}},
 				[]*osmiav1.Row{values(int64Value(1), timeValue(clockT0)), values(int64Value(2), timeValue(clockT0.Add(time.Hour)))}, true)
@@ -190,7 +190,7 @@ func TestNowStaysInAnInteractiveTransactionWhileTheClockMoves(t *testing.T) {
 		checkResult(t, "SELECT NOW() at the start", tx.run(t, sqlStep("SELECT NOW() AS a, NOW() AS b")), nowColumns, nowRows(clockT0), true)
 		advance(time.Minute)
 		checkResult(t, "SELECT NOW() after the clock moved", tx.run(t, sqlStep("SELECT NOW() AS a, NOW() AS b")), nowColumns, nowRows(clockT0), true)
-		tx.run(t, sqlStep("INSERT INTO at VALUES (1, NOW())"))
+		tx.run(t, sqlStep("INSERT INTO at (id, at) VALUES (1, NOW())"))
 		if got := tx.commit(t); got.code != 0 {
 			t.Fatalf("CommitTx = %v, want committed", got)
 		}
@@ -212,7 +212,7 @@ func TestNowAndUUIDsAreNewInEachRunOfABatch(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE w (id INT64, n INT64, at TIMESTAMP, u UUID, PRIMARY KEY (id))"), sqlStep("INSERT INTO w VALUES (1, 0, NOW(), uuidv7())"))
+			cl.batch(t, sqlStep("CREATE TABLE w (id INT64, n INT64, at TIMESTAMP, u UUID, PRIMARY KEY (id))"), sqlStep("INSERT INTO w (id, n, at, u) VALUES (1, 0, NOW(), uuidv7())"))
 			advance := stopClock(t, c.configuration, cl, control)
 			got, res := heldBatch(t, cl, control, sqlBatch("UPDATE w SET n = n + 1, at = NOW(), u = uuidv7() WHERE id = 1"), func() {
 				advance(time.Minute)
@@ -251,8 +251,8 @@ func TestUUIDFunctionsGiveANewValueAtEachEvaluation(t *testing.T) {
 
 			r := cl.mustGenerate(t,
 				sqlStep("SELECT uuidv7() AS a, UUIDV7() AS b, uuidv4() AS c, uuidv4() AS d"),
-				sqlStep("INSERT INTO ids VALUES (uuidv7(), 1, uuidv4()), (uuidv7(), 2, uuidv4()), (uuidv7(), 3, uuidv4())"),
-				sqlStep("INSERT INTO ids VALUES (uuidv7(), 4, uuidv4())"))
+				sqlStep("INSERT INTO ids (id, n, v) VALUES (uuidv7(), 1, uuidv4()), (uuidv7(), 2, uuidv4()), (uuidv7(), 3, uuidv4())"),
+				sqlStep("INSERT INTO ids (id, n, v) VALUES (uuidv7(), 4, uuidv4())"))
 			checkRowSet(t, "the columns of the UUID functions", r[0].GetRows().GetColumns(), nil,
 				[]*osmiav1.Column{{Name: "a", Type: "UUID"}, {Name: "b", Type: "UUID"}, {Name: "c", Type: "UUID"}, {Name: "d", Type: "UUID"}}, nil, true)
 			row := r[0].GetRows().GetRows()[0].GetValues()
@@ -382,7 +382,7 @@ func generateWhileTheClockGoesBack(t *testing.T, cl *client, control func(string
 				tx.begin = returned.Load()
 				res, err := cl.generate(t.Context(),
 					sqlStep("SELECT uuidv7() AS a, uuidv7() AS b"),
-					sqlStep("INSERT INTO ids VALUES (uuidv7(), ?, ?)", int64Value(int64(tx.worker)), int64Value(int64(tx.seq))))
+					sqlStep("INSERT INTO ids (id, worker, seq) VALUES (uuidv7(), ?, ?)", int64Value(int64(tx.worker)), int64Value(int64(tx.seq))))
 				tx.end = returned.Add(1)
 				if err != nil {
 					return err
@@ -507,14 +507,14 @@ func TestUUIDv7AfterARestartIsGreaterThanEachCommittedValue(t *testing.T) {
 			cl.batch(t, sqlStep("CREATE TABLE ids (id UUID, life INT64, at TIMESTAMP, PRIMARY KEY (id))"))
 			setClock(control, clockT0)
 			for range 3 {
-				cl.mustGenerate(t, sqlStep("INSERT INTO ids VALUES (uuidv7(), 1, NOW()), (uuidv7(), 1, NOW())"))
+				cl.mustGenerate(t, sqlStep("INSERT INTO ids (id, life, at) VALUES (uuidv7(), 1, NOW()), (uuidv7(), 1, NOW())"))
 			}
 			stopDiskServer(t, s)
 
 			// The new process reads the clock of the operating system,
 			// which is before clockT0.
 			_, cl, _ = start()
-			cl.mustGenerate(t, sqlStep("INSERT INTO ids VALUES (uuidv7(), 2, NOW())"))
+			cl.mustGenerate(t, sqlStep("INSERT INTO ids (id, life, at) VALUES (uuidv7(), 2, NOW())"))
 			var before, after []uuid.UUID
 			var latest, restarted time.Time
 			for _, row := range cl.queryRows(t, "SELECT id, life, at FROM ids") {

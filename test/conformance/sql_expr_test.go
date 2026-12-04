@@ -97,7 +97,7 @@ func TestOperatorsGiveTheirValues(t *testing.T) {
 			for _, a := range tri {
 				for _, b := range tri {
 					id++
-					steps = append(steps, sqlStep("INSERT INTO logic VALUES (?, ?, ?)", int64Value(id), a, b))
+					steps = append(steps, sqlStep("INSERT INTO logic (id, a, b) VALUES (?, ?, ?)", int64Value(id), a, b))
 					rows = append(rows, values(int64Value(id), and(a, b), or(a, b), not(a)))
 				}
 			}
@@ -165,7 +165,7 @@ func TestAnIntegerOutOfRangeFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createItems), sqlStep("INSERT INTO items VALUES (1, 'a', 9223372036854775807), (2, 'b', 0)"))
+			cl.batch(t, sqlStep(createItems), sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', 9223372036854775807), (2, 'b', 0)"))
 			want := failure{code: connect.CodeOutOfRange, reason: "VALUE_OUT_OF_RANGE"}
 			for _, step := range []*osmiav1.SqlStep{
 				sqlStep("SELECT 9223372036854775808 AS n"),
@@ -175,7 +175,7 @@ func TestAnIntegerOutOfRangeFails(t *testing.T) {
 				sqlStep("SELECT -? AS n", int64Value(-9223372036854775808)),
 				sqlStep("SELECT qty + 1 AS n FROM items"),
 				sqlStep("UPDATE items SET qty = qty + ?", int64Value(1)),
-				sqlStep("INSERT INTO items VALUES (3, 'c', ? - 1)", int64Value(-9223372036854775808)),
+				sqlStep("INSERT INTO items (id, name, qty) VALUES (3, 'c', ? - 1)", int64Value(-9223372036854775808)),
 			} {
 				cl.fails(t, want, sqlStep("UPDATE items SET name = 'changed'"), step)
 			}
@@ -216,8 +216,8 @@ func TestAValueOfAnotherTypeIsATypeMismatch(t *testing.T) {
 				{"SELECT id FROM items WHERE TRUE AND qty", "qty", nil},
 				{"SELECT id FROM items WHERE name < ?", "<", []*osmiav1.Value{int64Value(1)}},
 				{"SELECT id FROM items LIMIT 'a'", "'a'", nil},
-				{"INSERT INTO items VALUES ('1', 'a', NULL)", "'1'", nil},
-				{"INSERT INTO items VALUES (?, 'a', NULL)", "?", []*osmiav1.Value{stringValue(markerParameter)}},
+				{"INSERT INTO items (id, name, qty) VALUES ('1', 'a', NULL)", "'1'", nil},
+				{"INSERT INTO items (id, name, qty) VALUES (?, 'a', NULL)", "?", []*osmiav1.Value{stringValue(markerParameter)}},
 				{"UPDATE items SET name = 1", "1", nil},
 				{"DELETE FROM items WHERE qty = TRUE", "=", nil},
 			} {
@@ -245,29 +245,29 @@ func TestConstraintsRefuseTheirViolations(t *testing.T) {
 			cl.batch(t,
 				sqlStep(createItems),
 				sqlStep("CREATE TABLE named (k STRING, CONSTRAINT named_key PRIMARY KEY (k))"),
-				sqlStep("INSERT INTO items VALUES (1, 'a', NULL), (2, 'b', 1)"),
-				sqlStep("INSERT INTO named VALUES ('x')"),
+				sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', NULL), (2, 'b', 1)"),
+				sqlStep("INSERT INTO named (k) VALUES ('x')"),
 			)
 			notNull := failure{code: connect.CodeFailedPrecondition, reason: "NOT_NULL_VIOLATION", metadata: map[string]string{"table": "public.items", "column": "name"}}
 			for _, step := range []*osmiav1.SqlStep{
 				sqlStep("INSERT INTO items (id) VALUES (3)"),
-				sqlStep("INSERT INTO items VALUES (3, NULL, NULL)"),
-				sqlStep("INSERT INTO items VALUES (3, ?, NULL)", nullValue()),
+				sqlStep("INSERT INTO items (id, name, qty) VALUES (3, NULL, NULL)"),
+				sqlStep("INSERT INTO items (id, name, qty) VALUES (3, ?, NULL)", nullValue()),
 				sqlStep("UPDATE items SET name = NULL WHERE id = 2"),
 			} {
-				cl.fails(t, notNull, sqlStep("INSERT INTO items VALUES (9, 'z', NULL)"), step)
+				cl.fails(t, notNull, sqlStep("INSERT INTO items (id, name, qty) VALUES (9, 'z', NULL)"), step)
 			}
 			unique := failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.items", "constraint": "_pkey"}}
 			for _, step := range []*osmiav1.SqlStep{
-				sqlStep("INSERT INTO items VALUES (1, 'c', NULL)"),
-				sqlStep("INSERT INTO items VALUES (3, 'c', NULL), (3, 'd', NULL)"),
+				sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'c', NULL)"),
+				sqlStep("INSERT INTO items (id, name, qty) VALUES (3, 'c', NULL), (3, 'd', NULL)"),
 				sqlStep("UPDATE items SET id = 2 WHERE id = 1"),
 				sqlStep("UPDATE items SET id = 5"),
 			} {
-				cl.fails(t, unique, sqlStep("INSERT INTO items VALUES (9, 'z', NULL)"), step)
+				cl.fails(t, unique, sqlStep("INSERT INTO items (id, name, qty) VALUES (9, 'z', NULL)"), step)
 			}
 			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.named", "constraint": "named_key"}},
-				sqlStep("INSERT INTO named VALUES ('x')"))
+				sqlStep("INSERT INTO named (k) VALUES ('x')"))
 			cl.checkBoth(t, "SELECT * FROM items", nil, itemsColumns, []*osmiav1.Row{item(1, "a", nil), item(2, "b", ptr(1))}, false)
 		},
 	})

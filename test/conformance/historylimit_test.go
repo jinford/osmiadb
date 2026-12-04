@@ -94,12 +94,12 @@ func TestTheHistoryOfTheCommittedWritesHasALimit(t *testing.T) {
 				ids := keysOfSize(t, tab, maxHistoryBytes+over)
 				first, _ := rowBytes(t, tab, ids[0])
 				dropped := first * min(historyRowsPerBatch, len(ids))
-				got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO x VALUES (1)"), func() {
+				got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO x (id) VALUES (1)"), func() {
 					for start := 0; start < len(ids); start += historyRowsPerBatch {
 						chunk := ids[start:min(start+historyRowsPerBatch, len(ids))]
 						var sql strings.Builder
 						params := make([]*osmiav1.Value, len(chunk))
-						sql.WriteString("INSERT INTO y VALUES ")
+						sql.WriteString("INSERT INTO y (id) VALUES ")
 						for i, id := range chunk {
 							if i > 0 {
 								sql.WriteString(", ")

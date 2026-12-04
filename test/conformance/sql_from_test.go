@@ -18,13 +18,13 @@ const (
 	createLines  = `CREATE TABLE lines (order_id INT64, n INT64, sku STRING, tags Array(STRING),
 		attrs Map(STRING, INT64), note Nullable(STRING), PRIMARY KEY (order_id, n))`
 	createSkus   = "CREATE TABLE skus (sku STRING, price INT64, PRIMARY KEY (sku))"
-	insertOrders = "INSERT INTO orders VALUES (1, 'ann'), (2, 'bob'), (3, 'cat')"
-	insertLines  = `INSERT INTO lines VALUES
+	insertOrders = "INSERT INTO orders (id, customer) VALUES (1, 'ann'), (2, 'bob'), (3, 'cat')"
+	insertLines  = `INSERT INTO lines (order_id, n, sku, tags, attrs, note) VALUES
 		(1, 1, 'pen', ARRAY['a'], MAP['k' => 1], NULL),
 		(1, 2, 'ink', ARRAY[], MAP[], 'x'),
 		(2, 1, 'pen', ARRAY['b', 'c'], MAP[], NULL),
 		(9, 1, 'cap', ARRAY[], MAP[], NULL)`
-	insertSkus = "INSERT INTO skus VALUES ('pen', 3), ('ink', 5)"
+	insertSkus = "INSERT INTO skus (sku, price) VALUES ('pen', 3), ('ink', 5)"
 )
 
 // orderTables creates the tables of this file with their rows.
@@ -248,8 +248,8 @@ func TestAReadNarrowedByASubqueryConflictsOnItsRanges(t *testing.T) {
 				"CREATE TABLE orders (id INT64, PRIMARY KEY (id))",
 				"CREATE TABLE lines (order_id INT64, n INT64, PRIMARY KEY (order_id, n))",
 				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO orders VALUES (1), (2)",
-				"INSERT INTO lines VALUES (1, 1), (2, 1), (5, 1)",
+				"INSERT INTO orders (id) VALUES (1), (2)",
+				"INSERT INTO lines (order_id, n) VALUES (1, 1), (2, 1), (5, 1)",
 			)); got.code != 0 {
 				t.Fatalf("the batch that creates the tables = %v, want its results", got)
 			}
@@ -264,40 +264,40 @@ func TestAReadNarrowedByASubqueryConflictsOnItsRanges(t *testing.T) {
 				{
 					name:     "a read of the lines of every order, and an insert of a line of an order that it read",
 					a:        sqlBatch(byRow),
-					b:        sqlBatch("INSERT INTO lines VALUES (2, 2)"),
+					b:        sqlBatch("INSERT INTO lines (order_id, n) VALUES (2, 2)"),
 					conflict: true,
 					check:    wantSelect(11, 21, 22),
 				},
 				{
 					name:  "a read of the lines of every order, and an insert of a line of an order that the table of the orders does not have",
 					a:     sqlBatch(byRow),
-					b:     sqlBatch("INSERT INTO lines VALUES (5, 2)"),
+					b:     sqlBatch("INSERT INTO lines (order_id, n) VALUES (5, 2)"),
 					check: wantSelect(11, 21, 22),
 				},
 				{
 					name:     "a read of the lines of every order, and an insert of an order",
 					a:        sqlBatch(byRow),
-					b:        sqlBatch("INSERT INTO orders VALUES (5)"),
+					b:        sqlBatch("INSERT INTO orders (id) VALUES (5)"),
 					conflict: true,
 					check:    wantSelect(11, 21, 22, 51, 52),
 				},
 				{
 					name:     "a read of the lines of one order, and an insert of a line of the order",
 					a:        sqlBatch(byWhere),
-					b:        sqlBatch("INSERT INTO lines VALUES (1, 2)"),
+					b:        sqlBatch("INSERT INTO lines (order_id, n) VALUES (1, 2)"),
 					conflict: true,
 					check:    wantSelect(11, 12),
 				},
 				{
 					name:  "a read of the lines of one order, and an insert of a line of another order",
 					a:     sqlBatch(byWhere),
-					b:     sqlBatch("INSERT INTO lines VALUES (2, 3)"),
+					b:     sqlBatch("INSERT INTO lines (order_id, n) VALUES (2, 3)"),
 					check: wantSelect(11, 12),
 				},
 				{
 					name:  "a read of the lines of one order, and an insert of another order",
 					a:     sqlBatch(byWhere),
-					b:     sqlBatch("INSERT INTO orders VALUES (7)"),
+					b:     sqlBatch("INSERT INTO orders (id) VALUES (7)"),
 					check: wantSelect(11, 12),
 				},
 				{
@@ -309,7 +309,7 @@ func TestAReadNarrowedByASubqueryConflictsOnItsRanges(t *testing.T) {
 				{
 					name:     "a read of the lines of one order from the line 3, and an insert of the line 4",
 					a:        sqlBatch(byBoth),
-					b:        sqlBatch("INSERT INTO lines VALUES (1, 4)"),
+					b:        sqlBatch("INSERT INTO lines (order_id, n) VALUES (1, 4)"),
 					conflict: true,
 					check:    wantSelect(14),
 				},
@@ -317,7 +317,7 @@ func TestAReadNarrowedByASubqueryConflictsOnItsRanges(t *testing.T) {
 				// Batch A writes a row of its own, so that its commit checks
 				// its reads.
 				log++
-				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log VALUES (?)", int64Value(log)))
+				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log (id) VALUES (?)", int64Value(log)))
 				got, res := heldBatch(t, cl, control, cc.a, func() {
 					if got := cl.executeTx(t, cc.b); got.code != 0 {
 						t.Fatalf("%s: batch B = %v, want its results", cc.name, got)

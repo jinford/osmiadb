@@ -188,9 +188,9 @@ func TestStopWaitLetsABatchInProgressCommitAndRefusesNewRequests(t *testing.T) {
 				t.Fatalf("the batch that creates the table = %v, want its results", got)
 			}
 			later := connectedClient(t, s, c.entryPoint)
-			got, res := heldBatch(t, cl, control, sqlBatch("INSERT INTO t VALUES (1)", "SELECT * FROM t"), func() {
+			got, res := heldBatch(t, cl, control, sqlBatch("INSERT INTO t (id) VALUES (1)", "SELECT * FROM t"), func() {
 				sigterm(t, s)
-				refused := later.executeTx(t, sqlBatch("INSERT INTO t VALUES (2)"))
+				refused := later.executeTx(t, sqlBatch("INSERT INTO t (id) VALUES (2)"))
 				if refused.code != connect.CodeUnavailable || refused.reason != "LEADER_UNAVAILABLE" {
 					t.Errorf("a batch after SIGTERM on a connection from before = %v, want UNAVAILABLE with the reason LEADER_UNAVAILABLE", refused)
 				}
@@ -250,7 +250,7 @@ func TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit(t *testing.T) {
 				err error
 			)
 			calls := testworkers.Start(1, func(int) error {
-				res, err = cl.send(t.Context(), sqlBatch("INSERT INTO t VALUES (1)"))
+				res, err = cl.send(t.Context(), sqlBatch("INSERT INTO t (id) VALUES (1)"))
 				return nil
 			})
 			// The only sync after the fault is the sync of the entry of the

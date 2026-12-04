@@ -1,13 +1,18 @@
 package syntax
 
-// insert parses INSERT.
+import "fmt"
+
+// insert parses INSERT. The statement names the columns that it writes: a
+// statement without the list would give its values to the columns by their
+// order, and a column added to the table would move them to other columns.
 func (p *parser) insert() *Insert {
 	ins := &Insert{At: p.advance().pos}
 	p.expectKeyword("INTO")
 	ins.Table = p.objectName("the name of a table")
-	if p.peek().kind == tLParen && !p.startsQuery(1) {
-		ins.Columns = p.identList("the name of a column")
+	if p.peek().kind != tLParen || p.startsQuery(1) {
+		fail(p.peek().pos, fmt.Sprintf("expected the list of the columns that the INSERT writes, found %s; an INSERT names its columns after the name of the table", p.peek().kind))
 	}
+	ins.Columns = p.identList("the name of a column")
 	switch {
 	case p.acceptKeyword("VALUES"):
 		for {

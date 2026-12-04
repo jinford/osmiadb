@@ -63,7 +63,7 @@ func TestSQLExamplesFailAtTheirLines(t *testing.T) {
 			"  ```sql\n" +
 			"  SELECT 1;\n" +
 			"  -- a comment\n" +
-			"  INSERT INTO t VALUES;\n" +
+			"  INSERT INTO t (a) VALUES;\n" +
 			"  ```\n\n" +
 			"> ```sql\n" +
 			"> CREATE TABLE t (a INT64,\n" +

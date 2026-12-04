@@ -291,12 +291,12 @@ func TestAPlanHoldsNoValueOfAParameter(t *testing.T) {
 func TestTheReadsOfAPlanAreItsScans(t *testing.T) {
 	tbl := pairs(t)
 	for sql, want := range map[string][]string{
-		"SELECT 1":                              nil,
-		"SELECT * FROM t":                       {"TABLE public.t PRIMARY KEY ()"},
-		"SELECT * FROM public.t WHERE a = 1":    {"TABLE public.t PRIMARY KEY (a)"},
-		"DELETE FROM t WHERE a = 1 AND b < 'x'": {"TABLE public.t PRIMARY KEY (a, b)"},
-		"UPDATE t SET c = 1":                    {"TABLE public.t PRIMARY KEY ()"},
-		"INSERT INTO t VALUES (1, 'x', 2)":      nil,
+		"SELECT 1":                                   nil,
+		"SELECT * FROM t":                            {"TABLE public.t PRIMARY KEY ()"},
+		"SELECT * FROM public.t WHERE a = 1":         {"TABLE public.t PRIMARY KEY (a)"},
+		"DELETE FROM t WHERE a = 1 AND b < 'x'":      {"TABLE public.t PRIMARY KEY (a, b)"},
+		"UPDATE t SET c = 1":                         {"TABLE public.t PRIMARY KEY ()"},
+		"INSERT INTO t (a, b, c) VALUES (1, 'x', 2)": nil,
 	} {
 		var got []string
 		for _, r := range Reads(planOf(t, tbl, sql, nil)) {

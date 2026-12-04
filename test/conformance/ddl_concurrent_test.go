@@ -28,8 +28,8 @@ func TestADefinitionChangesForOthersAtItsCommit(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes VALUES (1, 'a')"))
-			a := sqlBatch(createTags, "INSERT INTO tags VALUES ('x')", "DROP TABLE notes")
+			cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
+			a := sqlBatch(createTags, "INSERT INTO tags (name) VALUES ('x')", "DROP TABLE notes")
 			got, _ := heldBatch(t, cl, control, a, func() {
 				q, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM tags"})
 				checkFailure(t, "Query of a table that a batch in progress created", q, missingTable("tags"))
@@ -59,10 +59,10 @@ func TestADropFailsTheBatchesThatWroteTheTable(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createNotes), sqlStep(createTags), sqlStep("INSERT INTO notes VALUES (1, 'a')"))
+			cl.batch(t, sqlStep(createNotes), sqlStep(createTags), sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
 			before := batchTxCounts(t, s)
 			for _, a := range []*osmiav1.ExecuteTxRequest{
-				sqlBatch("INSERT INTO notes VALUES (2, 'b')"),
+				sqlBatch("INSERT INTO notes (id, body) VALUES (2, 'b')"),
 				sqlBatch("UPDATE notes SET body = 'c' WHERE id = 1"),
 				sqlBatch("SELECT * FROM tags", "DELETE FROM notes WHERE id = 1"),
 				sqlBatch("TRUNCATE TABLE notes"),
@@ -72,7 +72,7 @@ func TestADropFailsTheBatchesThatWroteTheTable(t *testing.T) {
 				})
 				checkFailure(t, "a batch that wrote rows of a table that another batch dropped", got, missingTable("notes"))
 				cl.checkBoth(t, "SELECT * FROM notes", nil, notesColumns, nil, false)
-				cl.batch(t, sqlStep("INSERT INTO notes VALUES (1, 'a')"))
+				cl.batch(t, sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
 			}
 			if after := batchTxCounts(t, s); after.conflicts != before.conflicts {
 				t.Errorf("the server counted %v conflicts, want none", after.conflicts-before.conflicts)
@@ -107,9 +107,9 @@ func TestADropConflictsWithTheBatchesThatReadTheTable(t *testing.T) {
 				"UPDATE notes SET body = 'c' WHERE id = 9",
 				"SELECT * FROM notes WHERE id > 5 AND id < 3",
 			} {
-				cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes VALUES (1, 'a')"))
+				cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
 				before := batchTxCounts(t, s)
-				a := sqlBatch(read, fmt.Sprintf("INSERT INTO tags VALUES ('r%d')", i))
+				a := sqlBatch(read, fmt.Sprintf("INSERT INTO tags (name) VALUES ('r%d')", i))
 				got, _ := heldBatch(t, cl, control, a, func() {
 					cl.batch(t, sqlStep("DROP TABLE notes"))
 				})
@@ -122,10 +122,10 @@ func TestADropConflictsWithTheBatchesThatReadTheTable(t *testing.T) {
 				}
 			}
 
-			cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes VALUES (1, 'a')"))
-			a := sqlBatch("SELECT * FROM notes", "INSERT INTO tags VALUES ('s')")
+			cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
+			a := sqlBatch("SELECT * FROM notes", "INSERT INTO tags (name) VALUES ('s')")
 			got, res := heldBatch(t, cl, control, a, func() {
-				cl.batch(t, sqlStep("DROP TABLE notes"), sqlStep(createNotes), sqlStep("INSERT INTO notes VALUES (2, 'b')"))
+				cl.batch(t, sqlStep("DROP TABLE notes"), sqlStep(createNotes), sqlStep("INSERT INTO notes (id, body) VALUES (2, 'b')"))
 			})
 			if got.code != 0 || len(res.GetResults()) != 2 {
 				t.Fatalf("a batch that read a table that another batch dropped and created again = %v, want its results", got)
@@ -163,9 +163,9 @@ func TestBatchesCreateTablesAtTheSameTime(t *testing.T) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			before := batchTxCounts(t, s)
-			a := sqlBatch("CREATE TABLE x (id INT64, PRIMARY KEY (id))", "INSERT INTO x VALUES (1)")
+			a := sqlBatch("CREATE TABLE x (id INT64, PRIMARY KEY (id))", "INSERT INTO x (id) VALUES (1)")
 			got, _ := heldBatch(t, cl, control, a, func() {
-				cl.batch(t, sqlStep("CREATE TABLE y (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO y VALUES (2)"))
+				cl.batch(t, sqlStep("CREATE TABLE y (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO y (id) VALUES (2)"))
 			})
 			if got.code != 0 {
 				t.Fatalf("batch A = %v, want its results", got)
@@ -210,7 +210,7 @@ func TestADropDoesNotCountTheRowsThatItDeletes(t *testing.T) {
 	for b := range batches {
 		req := &osmiav1.ExecuteTxRequest{}
 		for first := 0; first < keysPerBatch; first += rowsPerStep {
-			step := &osmiav1.SqlStep{Sql: "INSERT INTO keys VALUES (?)" + strings.Repeat(", (?)", rowsPerStep-1)}
+			step := &osmiav1.SqlStep{Sql: "INSERT INTO keys (k) VALUES (?)" + strings.Repeat(", (?)", rowsPerStep-1)}
 			for i := range rowsPerStep {
 				step.Params = append(step.Params, stringValue(fmt.Sprintf("%03d%04d", b, first+i)+strings.Repeat("k", 3993)))
 			}

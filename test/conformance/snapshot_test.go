@@ -72,11 +72,11 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired(t *testing.T)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 			advance := stopClock(t, c.configuration, cl, control)
-			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO t VALUES (1)"), func() { advance(snapshotHoldMax) })
+			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO t (id) VALUES (1)"), func() { advance(snapshotHoldMax) })
 			if got.code != 0 {
 				t.Fatalf("a batch that held its snapshot for the limit = %v, want its results", got)
 			}
-			got, _ = heldBatch(t, cl, control, sqlBatch("INSERT INTO t VALUES (2)"), func() { advance(snapshotHoldMax + time.Nanosecond) })
+			got, _ = heldBatch(t, cl, control, sqlBatch("INSERT INTO t (id) VALUES (2)"), func() { advance(snapshotHoldMax + time.Nanosecond) })
 			if got.code != connect.CodeResourceExhausted || got.reason != "SNAPSHOT_EXPIRED" || len(got.metadata) != 0 {
 				t.Fatalf("a batch that held its snapshot past the limit = %v, want RESOURCE_EXHAUSTED with SNAPSHOT_EXPIRED and no metadata", got)
 			}
@@ -110,7 +110,7 @@ func TestTheMetricOfTheOldestSnapshotShowsItsAge(t *testing.T) {
 				t.Fatalf("with no live snapshot, %s = %v, want 0", name, age)
 			}
 			advance := stopClock(t, c.configuration, cl, control)
-			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO t VALUES (1)"), func() {
+			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO t (id) VALUES (1)"), func() {
 				advance(4 * time.Minute)
 				if age := gauge(t, s, name); age != 240 {
 					t.Errorf("with a snapshot held for 4 minutes, %s = %v, want 240", name, age)
@@ -150,7 +150,7 @@ func TestTheMetricOfTheCatalogVersionsCountsTheKeptVersions(t *testing.T) {
 			if n := gauge(t, s, name); n != 1 {
 				t.Fatalf("after a batch, %s = %v, want 1: the newest version", name, n)
 			}
-			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO t VALUES (1)"), func() {
+			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO t (id) VALUES (1)"), func() {
 				cl.batch(t, sqlStep("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
 				if q, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM u"}); q.code != 0 {
 					t.Fatalf("a query of u = %v, want its rows", q)
@@ -190,7 +190,7 @@ func fillBig(t *testing.T, cl *client) {
 	for first := int64(1); first <= bigRows; first += bigRowsBatch {
 		var steps []*osmiav1.SqlStep
 		for id := first; id < first+bigRowsBatch && id <= bigRows; id++ {
-			steps = append(steps, sqlStep("INSERT INTO t VALUES (?, ?)", int64Value(id), stringValue(bigRow(id))))
+			steps = append(steps, sqlStep("INSERT INTO t (id, s) VALUES (?, ?)", int64Value(id), stringValue(bigRow(id))))
 		}
 		cl.batch(t, steps...)
 	}
@@ -337,7 +337,7 @@ func TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows(t
 			slow := newSmallBufferClient(t, s, c.entryPoint)
 
 			q := startBigQuery(t, slow, "SELECT * FROM t")
-			cl.batch(t, sqlStep("INSERT INTO t VALUES (?, 'during')", int64Value(bigRows+1)))
+			cl.batch(t, sqlStep("INSERT INTO t (id, s) VALUES (?, 'during')", int64Value(bigRows+1)))
 			advance(snapshotHoldMax)
 			if got := q.rest(t); got.code != 0 || q.rows != bigRows {
 				t.Fatalf("a Query that held its snapshot for the limit = %v after %d rows, want all %d rows", got, q.rows, bigRows)
@@ -359,7 +359,7 @@ func TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows(t
 				t.Errorf("the Query past the limit sent %d rows before its error, want the first part of %d rows and fewer than all %d", q.rows, first, bigRows)
 			}
 
-			cl.batch(t, sqlStep("INSERT INTO t VALUES (?, 'after')", int64Value(bigRows+2)))
+			cl.batch(t, sqlStep("INSERT INTO t (id, s) VALUES (?, 'after')", int64Value(bigRows+2)))
 			stream, err := cl.db.Query(t.Context(), &osmiav1.QueryRequest{Sql: "SELECT id FROM t WHERE id > ?", Params: []*osmiav1.Value{int64Value(int64(q.rows))}})
 			if err != nil {
 				t.Fatalf("the Query after the last row that arrived: %v", err)

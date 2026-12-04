@@ -35,8 +35,8 @@ func TestCreateSchemaMakesANamespace(t *testing.T) {
 				sqlStep("CREATE SCHEMA billing"),
 				sqlStep("CREATE TABLE billing.notes (id INT64, body STRING, PRIMARY KEY (id))"),
 				sqlStep(createNotes),
-				sqlStep("INSERT INTO billing.notes VALUES (1, 'billing')"),
-				sqlStep("INSERT INTO notes VALUES (2, 'public')"),
+				sqlStep("INSERT INTO billing.notes (id, body) VALUES (1, 'billing')"),
+				sqlStep("INSERT INTO notes (id, body) VALUES (2, 'public')"),
 				sqlStep("CREATE SCHEMA IF NOT EXISTS billing"),
 			)
 			for _, i := range []int{0, 5} {
@@ -86,7 +86,7 @@ func TestDropSchemaDropsAnEmptyNamespaceOrUsesCascade(t *testing.T) {
 				sqlStep("CREATE SCHEMA billing"),
 				sqlStep("CREATE TABLE billing.notes (id INT64, body STRING, PRIMARY KEY (id))"),
 				sqlStep("CREATE TABLE billing.tags (name STRING, PRIMARY KEY (name))"),
-				sqlStep("INSERT INTO billing.notes VALUES (1, 'a')"),
+				sqlStep("INSERT INTO billing.notes (id, body) VALUES (1, 'a')"),
 				sqlStep("CREATE SCHEMA empty"),
 			)
 			notEmpty := schemaFailure(connect.CodeFailedPrecondition, "DEPENDENTS_EXIST", "billing")
@@ -132,7 +132,7 @@ func TestBuiltInNamespacesStay(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes VALUES (1, 'a')"))
+			cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
 			cl.fails(t, schemaFailure(connect.CodeNotFound, "OBJECT_NOT_FOUND", "nope"), sqlStep("DROP SCHEMA nope"))
 			res := cl.batch(t, sqlStep("DROP SCHEMA IF EXISTS nope"), sqlStep("DROP SCHEMA IF EXISTS nope CASCADE"))
 			for i, r := range res {

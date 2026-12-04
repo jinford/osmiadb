@@ -121,7 +121,7 @@ func TestIsNullAndIsDistinctFromSeeNullAsAValue(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep("CREATE TABLE pairs (id INT64, p Nullable(Struct(a Nullable(INT64), b STRING)), q Array(Struct(a Nullable(INT64))), PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO pairs VALUES (1, STRUCT(NULL, 'x'), ARRAY[STRUCT(NULL)]), (2, NULL, ARRAY[]), (3, STRUCT(1, 'x'), ARRAY[STRUCT(1)])"))
+				sqlStep("INSERT INTO pairs (id, p, q) VALUES (1, STRUCT(NULL, 'x'), ARRAY[STRUCT(NULL)]), (2, NULL, ARRAY[]), (3, STRUCT(1, 'x'), ARRAY[STRUCT(1)])"))
 			ids := []*osmiav1.Column{{Name: "id", Type: "INT64"}}
 			rows := func(ids ...int64) []*osmiav1.Row {
 				var out []*osmiav1.Row
@@ -188,15 +188,15 @@ func TestOrderByOfEachTypeIsTheOrderOfAPrimaryKey(t *testing.T) {
 				steps := []*osmiav1.SqlStep{
 					sqlStep("CREATE TABLE " + keyed + " (k " + kc.typ + ", PRIMARY KEY (k))"),
 					sqlStep("CREATE TABLE " + sorted + " (id INT64, v Nullable(" + kc.typ + "), PRIMARY KEY (id))"),
-					sqlStep("INSERT INTO "+sorted+" VALUES (?, NULL)", int64Value(int64(len(kc.sent)))),
+					sqlStep("INSERT INTO "+sorted+" (id, v) VALUES (?, NULL)", int64Value(int64(len(kc.sent)))),
 				}
 				// The rows go in from the middle out, so that neither the order
 				// of the inserts nor the order of the IDs is the order of the
 				// values.
 				for n, j := range outOfOrder(len(kc.sent)) {
 					steps = append(steps,
-						sqlStep("INSERT INTO "+keyed+" VALUES (?)", kc.sent[j]),
-						sqlStep("INSERT INTO "+sorted+" VALUES (?, ?)", int64Value(int64(n)), kc.sent[j]))
+						sqlStep("INSERT INTO "+keyed+" (k) VALUES (?)", kc.sent[j]),
+						sqlStep("INSERT INTO "+sorted+" (id, v) VALUES (?, ?)", int64Value(int64(n)), kc.sent[j]))
 				}
 				cl.batch(t, steps...)
 				keyColumn := []*osmiav1.Column{{Name: "k", Type: kc.typ}}

@@ -24,7 +24,7 @@ func TestATermOfWhereFailsOnlyWhereTheOrderOfAndReachesIt(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createItems), sqlStep("INSERT INTO items VALUES (1, 'a', NULL), (2, 'b', 5)"))
+			cl.batch(t, sqlStep(createItems), sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', NULL), (2, 'b', 5)"))
 			const overflow = "9223372036854775807 + 1"
 			minInt64 := int64Value(math.MinInt64)
 			for _, q := range []struct {

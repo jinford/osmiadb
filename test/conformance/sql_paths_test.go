@@ -28,12 +28,12 @@ var createPathTables = []string{
 
 // pathRows are the rows of the tables of createPathTables.
 var pathRows = []string{
-	"INSERT INTO orgs VALUES (100, 'acme', ARRAY['kyoto', 'nara'])",
-	"INSERT INTO customers VALUES (1, 'ann', STRUCT('kyoto'), 100), (2, 'bob', STRUCT('osaka'), NULL)",
-	"INSERT INTO invoices VALUES (10, 1, NULL), (11, 2, NULL), (12, 1, 'paid')",
-	"INSERT INTO invoice_lines VALUES (10, 1, 'pen', 3), (10, 2, 'ink', 5), (11, 1, 'cap', 7)",
-	"INSERT INTO payments VALUES (1, 10, 8), (2, 11, 7)",
-	"INSERT INTO employees VALUES (1, 'kay', NULL), (2, 'lee', 1), (3, 'max', 2)",
+	"INSERT INTO orgs (id, name, sites) VALUES (100, 'acme', ARRAY['kyoto', 'nara'])",
+	"INSERT INTO customers (id, name, address, org) VALUES (1, 'ann', STRUCT('kyoto'), 100), (2, 'bob', STRUCT('osaka'), NULL)",
+	"INSERT INTO invoices (id, customer, note) VALUES (10, 1, NULL), (11, 2, NULL), (12, 1, 'paid')",
+	"INSERT INTO invoice_lines (invoice, line_no, sku, amount) VALUES (10, 1, 'pen', 3), (10, 2, 'ink', 5), (11, 1, 'cap', 7)",
+	"INSERT INTO payments (id, invoice, amount) VALUES (1, 10, 8), (2, 11, 7)",
+	"INSERT INTO employees (id, name, manager) VALUES (1, 'kay', NULL), (2, 'lee', 1), (3, 'max', 2)",
 }
 
 // pathTables starts the server of the combination c with the tables of
@@ -123,9 +123,9 @@ func TestAPathReadsTheRowThatALinkNames(t *testing.T) {
 
 			res := cl.batch(t,
 				sqlStep("UPDATE invoices SET note = customer.name WHERE customer.org.name = 'acme' RETURNING id, note"),
-				sqlStep("INSERT INTO payments SELECT i.id + 10, i.id, i.customer.id FROM invoices AS i WHERE i.customer.name = 'bob'"),
+				sqlStep("INSERT INTO payments (id, invoice, amount) SELECT i.id + 10, i.id, i.customer.id FROM invoices AS i WHERE i.customer.name = 'bob'"),
 				sqlStep("DELETE FROM payments WHERE invoice.customer.name = 'bob' RETURNING id, invoice.customer.name AS name"),
-				sqlStep("INSERT INTO invoices VALUES (13, 2, NULL) RETURNING id, customer.name AS name"),
+				sqlStep("INSERT INTO invoices (id, customer, note) VALUES (13, 2, NULL) RETURNING id, customer.name AS name"),
 			)
 			checkResult(t, "UPDATE with paths", res[0], cols("id", "INT64", "note", "Nullable(STRING)"), []*osmiav1.Row{values(i(10), s("ann")), values(i(12), s("ann"))}, false)
 			if res[1].GetCount() != 1 {
@@ -166,7 +166,7 @@ func TestAPathFailsWhenItCannotReadItsRow(t *testing.T) {
 			} {
 				cl.fails(t, q.want, sqlStep(q.sql))
 			}
-			cl.batch(t, sqlStep("CREATE TABLE x (id INT64, c REF(customers), CHECK (c.id > 0), PRIMARY KEY (id))"), sqlStep("INSERT INTO x VALUES (1, 2)"))
+			cl.batch(t, sqlStep("CREATE TABLE x (id INT64, c REF(customers), CHECK (c.id > 0), PRIMARY KEY (id))"), sqlStep("INSERT INTO x (id, c) VALUES (1, 2)"))
 			cl.checkBoth(t, "SELECT e.id, e.manager.name AS m FROM employees AS e WHERE e.id = 3", nil, cols("id", "INT64", "m", "Nullable(STRING)"), []*osmiav1.Row{values(int64Value(3), stringValue("lee"))}, false)
 		},
 	})
@@ -256,7 +256,7 @@ func TestExplainShowsEachPath(t *testing.T) {
 					want: rows(readOf("invoices"), readAs("invoices.customer", "customers", "id"), readAs("invoices.customer.org", "orgs", "id")),
 				},
 				{
-					sql:  "EXPLAIN INSERT INTO invoices VALUES (13, 2, NULL) RETURNING customer.name",
+					sql:  "EXPLAIN INSERT INTO invoices (id, customer, note) VALUES (13, 2, NULL) RETURNING customer.name",
 					want: rows(readAs("invoices.customer", "customers", "id"), check("customers", "id")),
 				},
 			} {
@@ -288,21 +288,21 @@ func TestThePathsAndTheQueriesOfAStatementReadWhatItShows(t *testing.T) {
 		}{
 			{"a path, and a change of the row that it reads", "SELECT i.customer.name FROM invoices AS i WHERE i.id = 10", "UPDATE customers SET name = 'amy' WHERE id = 1", true},
 			{"a path, and a change of another row of its target", "SELECT i.customer.name FROM invoices AS i WHERE i.id = 10", "UPDATE customers SET name = 'ben' WHERE id = 2", false},
-			{"a condition on a path, and an insert of a row where the path begins", "SELECT i.id FROM invoices AS i WHERE i.customer.name = 'ben'", "INSERT INTO invoices VALUES (20, 1, NULL)", true},
-			{"IN (<query>), and an insert of another value", "SELECT l.line_no FROM invoice_lines AS l WHERE l.invoice IN (SELECT i.id FROM invoices AS i WHERE i.note IS NOT NULL)", "INSERT INTO invoice_lines VALUES (11, 5, 'nib', 1)", false},
-			{"IN (<query>), and an insert of one of its values", "SELECT l.line_no FROM invoice_lines AS l WHERE l.invoice IN (SELECT i.id FROM invoices AS i WHERE i.note IS NOT NULL)", "INSERT INTO invoice_lines VALUES (12, 5, 'nib', 1)", true},
+			{"a condition on a path, and an insert of a row where the path begins", "SELECT i.id FROM invoices AS i WHERE i.customer.name = 'ben'", "INSERT INTO invoices (id, customer, note) VALUES (20, 1, NULL)", true},
+			{"IN (<query>), and an insert of another value", "SELECT l.line_no FROM invoice_lines AS l WHERE l.invoice IN (SELECT i.id FROM invoices AS i WHERE i.note IS NOT NULL)", "INSERT INTO invoice_lines (invoice, line_no, sku, amount) VALUES (11, 5, 'nib', 1)", false},
+			{"IN (<query>), and an insert of one of its values", "SELECT l.line_no FROM invoice_lines AS l WHERE l.invoice IN (SELECT i.id FROM invoices AS i WHERE i.note IS NOT NULL)", "INSERT INTO invoice_lines (invoice, line_no, sku, amount) VALUES (12, 5, 'nib', 1)", true},
 			{"IN (<query>), and a change of a row that its query read", "SELECT l.line_no FROM invoice_lines AS l WHERE l.invoice IN (SELECT i.id FROM invoices AS i WHERE i.note IS NOT NULL)", "UPDATE invoices SET note = 'due' WHERE id = 11", true},
 			{"a path of a row after LIMIT, and a change of the row of another row", "SELECT i.id, i.customer.name FROM invoices AS i ORDER BY i.id LIMIT 1", "UPDATE customers SET name = 'cal' WHERE id = 2", false},
 			{"a path of a row after LIMIT, and a change of its row", "SELECT i.id, i.customer.name FROM invoices AS i ORDER BY i.id LIMIT 1", "UPDATE customers SET name = 'cid' WHERE id = 1", true},
-			{"a child list of a row after LIMIT, and an insert of a child of another row", "SELECT i.id, ARRAY(SELECT l.sku FROM invoice_lines AS l WHERE l.invoice = i.id) AS skus FROM invoices AS i ORDER BY i.id LIMIT 1", "INSERT INTO invoice_lines VALUES (11, 6, 'mug', 1)", false},
-			{"a child list of a row after LIMIT, and an insert of its child", "SELECT i.id, ARRAY(SELECT l.sku FROM invoice_lines AS l WHERE l.invoice = i.id) AS skus FROM invoices AS i ORDER BY i.id LIMIT 1", "INSERT INTO invoice_lines VALUES (10, 6, 'mug', 1)", true},
+			{"a child list of a row after LIMIT, and an insert of a child of another row", "SELECT i.id, ARRAY(SELECT l.sku FROM invoice_lines AS l WHERE l.invoice = i.id) AS skus FROM invoices AS i ORDER BY i.id LIMIT 1", "INSERT INTO invoice_lines (invoice, line_no, sku, amount) VALUES (11, 6, 'mug', 1)", false},
+			{"a child list of a row after LIMIT, and an insert of its child", "SELECT i.id, ARRAY(SELECT l.sku FROM invoice_lines AS l WHERE l.invoice = i.id) AS skus FROM invoices AS i ORDER BY i.id LIMIT 1", "INSERT INTO invoice_lines (invoice, line_no, sku, amount) VALUES (10, 6, 'mug', 1)", true},
 		} {
 			// A writes a row of its own, so that its commit checks its
 			// reads.
 			log++
 			a := cl.begin(t, &osmiav1.BeginTx{})
 			a.run(t, sqlStep(tc.read))
-			a.run(t, sqlStep("INSERT INTO log VALUES (?)", int64Value(log)))
+			a.run(t, sqlStep("INSERT INTO log (id) VALUES (?)", int64Value(log)))
 			cl.batch(t, sqlStep(tc.write))
 			got := a.commit(t)
 			conflict := got.reason == "TX_CONFLICT"
@@ -330,7 +330,7 @@ func TestInAQueryNarrowsARead(t *testing.T) {
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			cl := pathTables(t, c)
-			cl.batch(t, sqlStep("CREATE TABLE keys (id INT64, v Nullable(INT64), PRIMARY KEY (id))"), sqlStep("INSERT INTO keys VALUES (1, 10), (2, NULL), (3, 12), (4, 12)"))
+			cl.batch(t, sqlStep("CREATE TABLE keys (id INT64, v Nullable(INT64), PRIMARY KEY (id))"), sqlStep("INSERT INTO keys (id, v) VALUES (1, 10), (2, NULL), (3, 12), (4, 12)"))
 			rows := func(rs ...*osmiav1.Row) []*osmiav1.Row { return rs }
 			const narrowed = "SELECT l.line_no FROM invoice_lines AS l WHERE l.invoice IN (SELECT i.id FROM invoices AS i WHERE i.note IS NULL)"
 			for _, q := range []struct {
@@ -453,7 +453,7 @@ func TestAnArrayOfAQueryCountsInTheLimitsOfItsStatement(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
 			for k, body := range []string{strings.Repeat("a", 30<<20), strings.Repeat("b", 30<<20)} {
-				cl.batch(t, sqlStep("INSERT INTO blobs VALUES (?, ?)", int64Value(int64(k+1)), stringValue(body)))
+				cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (?, ?)", int64Value(int64(k+1)), stringValue(body)))
 			}
 			computed := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "computed_value"}}
 			memory := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
@@ -533,9 +533,9 @@ func TestALinkNamesARowOfTheTenantOfItsRow(t *testing.T) {
 				"CREATE TABLE lines (tenant_id STRING, invoice REF(invoices), n INT64, PRIMARY KEY (invoice, n)) TENANT BY tenant_id",
 			)...)
 			cl.batch(t, linkSteps(
-				"INSERT INTO customers VALUES ('t1', 1, 'a1'), ('t2', 1, 'a2'), ('t2', 2, 'b2')",
-				"INSERT INTO invoices VALUES ('t1', 10, 1), ('t2', 10, 2), ('t2', 11, 1)",
-				"INSERT INTO lines VALUES ('t1', 10, 1), ('t1', 10, 2), ('t2', 10, 1), ('t2', 11, 1)",
+				"INSERT INTO customers (tenant_id, id, name) VALUES ('t1', 1, 'a1'), ('t2', 1, 'a2'), ('t2', 2, 'b2')",
+				"INSERT INTO invoices (tenant_id, id, customer) VALUES ('t1', 10, 1), ('t2', 10, 2), ('t2', 11, 1)",
+				"INSERT INTO lines (tenant_id, invoice, n) VALUES ('t1', 10, 1), ('t1', 10, 2), ('t2', 10, 1), ('t2', 11, 1)",
 			)...)
 			i, s1 := int64Value, stringValue
 			for _, q := range []struct {
@@ -600,7 +600,7 @@ func TestALinkNamesARowOfTheTenantOfItsRow(t *testing.T) {
 			// names the row of that tenant: last_insert_value gives the key,
 			// which equals the key of each tenant.
 			res := cl.batch(t,
-				sqlStep("INSERT INTO customers SELECT 't1', c.id, 'b1' FROM customers AS c WHERE c.tenant_id = 't2' AND c.id = 2"),
+				sqlStep("INSERT INTO customers (tenant_id, id, name) SELECT 't1', c.id, 'b1' FROM customers AS c WHERE c.tenant_id = 't2' AND c.id = 2"),
 				sqlStep("SELECT c.tenant_id, c.name FROM customers AS c WHERE c.id = last_insert_value(customers.id)"),
 			)
 			checkResult(t, "a SELECT of the key of the last insert", res[1], cols("tenant_id", "STRING", "name", "STRING"), []*osmiav1.Row{values(s1("t1"), s1("b1")), values(s1("t2"), s1("b2"))}, false)

@@ -28,7 +28,7 @@ func TestEachRPCSendsOnlyItsClassesOfStatements(t *testing.T) {
 				return got
 			}
 			// The RPC runs these statements.
-			for _, sql := range []string{createAccounts, "INSERT INTO accounts VALUES (1, 'a', NULL)", "SELECT * FROM accounts"} {
+			for _, sql := range []string{createAccounts, "INSERT INTO accounts (id, owner, active) VALUES (1, 'a', NULL)", "SELECT * FROM accounts"} {
 				if got := tx(sql); got.code != 0 {
 					t.Errorf("ExecuteTx of %q = %v, want a response", sql, got)
 				}
@@ -46,7 +46,7 @@ func TestEachRPCSendsOnlyItsClassesOfStatements(t *testing.T) {
 			// The RPC cannot send these statements.
 			for _, got := range []outcome{
 				tx("PAUSE JOB j"),
-				query("INSERT INTO accounts VALUES (2, 'b', NULL)"),
+				query("INSERT INTO accounts (id, owner, active) VALUES (2, 'b', NULL)"),
 				query("CREATE TABLE others (id INT64, PRIMARY KEY (id))"),
 				query("EMIT INTO orders TYPE 'created'"),
 				query("PAUSE JOB j"),

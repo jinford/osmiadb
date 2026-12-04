@@ -25,7 +25,7 @@ import (
 // The table of the tests, its row, and the batches that update the row.
 var (
 	createW = step("CREATE TABLE w (id INT64, n INT64, PRIMARY KEY (id))")
-	insertW = step("INSERT INTO w VALUES (1, 0)")
+	insertW = step("INSERT INTO w (id, n) VALUES (1, 0)")
 	// addOne is the batch A of the tests.
 	addOne = step("UPDATE w SET n = n + 1 WHERE id = 1")
 	// addTen writes into the row that addOne reads.

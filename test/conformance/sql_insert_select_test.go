@@ -20,7 +20,7 @@ import (
 const (
 	createSrc = "CREATE TABLE src (id INT64, name STRING, n Nullable(INT64), PRIMARY KEY (id))"
 	createDst = "CREATE TABLE dst (id INT64, name Nullable(STRING), qty UINT64, ref Nullable(UUID), PRIMARY KEY (id))"
-	insertSrc = "INSERT INTO src VALUES (1, 'a', 10), (2, 'b', NULL), (3, 'c', 30)"
+	insertSrc = "INSERT INTO src (id, name, n) VALUES (1, 'a', 10), (2, 'b', NULL), (3, 'c', 30)"
 )
 
 // srcColumns are the columns of the table src.
@@ -66,7 +66,7 @@ func TestInsertSelectWritesTheRowsOfItsQuery(t *testing.T) {
 				count uint64
 			}{
 				{sqlStep("INSERT INTO dst (id, name, qty) SELECT id, name, 0 FROM src WHERE id < 3"), 2},
-				{sqlStep("INSERT INTO dst SELECT id + 10, NULL, 7, '" + ref + "' FROM src WHERE id = 3"), 1},
+				{sqlStep("INSERT INTO dst (id, name, qty, ref) SELECT id + 10, NULL, 7, '" + ref + "' FROM src WHERE id = 3"), 1},
 				{sqlStep("INSERT INTO dst (qty, id) SELECT ?, s.id + 20 FROM src AS s WHERE EXISTS (SELECT 1 FROM src AS u WHERE u.id = s.id) ORDER BY s.id DESC LIMIT 1", uint64Value(9)), 1},
 				{sqlStep("INSERT INTO dst (id, qty) SELECT id, 1 FROM src WHERE id > 100"), 0},
 				{sqlStep("INSERT INTO dst (id, qty) SELECT 40, 4"), 1},
@@ -101,12 +101,12 @@ func TestInsertSelectFromItsOwnTableReadsTheRowsBeforeTheStatement(t *testing.T)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			copyTables(t, cl)
-			if r := cl.batch(t, sqlStep("INSERT INTO src SELECT id + 3, name, n FROM src"))[0]; r.GetCount() != 3 {
+			if r := cl.batch(t, sqlStep("INSERT INTO src (id, name, n) SELECT id + 3, name, n FROM src"))[0]; r.GetCount() != 3 {
 				t.Errorf("the copy of src into itself has the count %d, want 3", r.GetCount())
 			}
 			res := cl.batch(t,
-				sqlStep("INSERT INTO src VALUES (100, 'x', NULL)"),
-				sqlStep("INSERT INTO src SELECT id + 1000, name, n FROM src WHERE id >= 100"))
+				sqlStep("INSERT INTO src (id, name, n) VALUES (100, 'x', NULL)"),
+				sqlStep("INSERT INTO src (id, name, n) SELECT id + 1000, name, n FROM src WHERE id >= 100"))
 			if res[1].GetCount() != 1 {
 				t.Errorf("the copy of the row of the batch has the count %d, want 1", res[1].GetCount())
 			}
@@ -147,7 +147,7 @@ func TestReturningGivesTheRowsThatTheStatementWrites(t *testing.T) {
 				want    []*osmiav1.Row
 			}{
 				{
-					sql:     "INSERT INTO src VALUES (1, 'a', 5), (2, 'b', NULL) RETURNING *",
+					sql:     "INSERT INTO src (id, name, n) VALUES (1, 'a', 5), (2, 'b', NULL) RETURNING *",
 					columns: srcColumns,
 					want:    []*osmiav1.Row{values(i(1), str("a"), i(5)), values(i(2), str("b"), null)},
 				},
@@ -175,7 +175,7 @@ func TestReturningGivesTheRowsThatTheStatementWrites(t *testing.T) {
 				},
 				{sql: "DELETE FROM src WHERE id = 1 RETURNING id, n", columns: idN},
 				{
-					sql:     "INSERT INTO src SELECT id + 10, name, n FROM src RETURNING id, n",
+					sql:     "INSERT INTO src (id, name, n) SELECT id + 10, name, n FROM src RETURNING id, n",
 					columns: idN,
 					want:    []*osmiav1.Row{values(i(12), i(20)), values(i(113), i(30))},
 				},
@@ -185,7 +185,7 @@ func TestReturningGivesTheRowsThatTheStatementWrites(t *testing.T) {
 			}
 			// The rows of RETURNING of each statement of one batch.
 			res := cl.batch(t,
-				sqlStep("INSERT INTO src VALUES (50, 'x', 1) RETURNING id"),
+				sqlStep("INSERT INTO src (id, name, n) VALUES (50, 'x', 1) RETURNING id"),
 				sqlStep("UPDATE src SET n = n + 1 WHERE id = 50 RETURNING n"),
 				sqlStep("DELETE FROM src WHERE id = 50 RETURNING n"))
 			checkResult(t, "the INSERT of the batch", res[0], cols("id", "INT64"), []*osmiav1.Row{values(i(50))}, false)
@@ -194,8 +194,8 @@ func TestReturningGivesTheRowsThatTheStatementWrites(t *testing.T) {
 
 			notQuery := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
 			for _, sql := range []string{
-				"INSERT INTO src VALUES (60, 'y', NULL) RETURNING id",
-				"INSERT INTO src SELECT id + 60, name, n FROM src",
+				"INSERT INTO src (id, name, n) VALUES (60, 'y', NULL) RETURNING id",
+				"INSERT INTO src (id, name, n) SELECT id + 60, name, n FROM src",
 				"DELETE FROM src RETURNING id",
 			} {
 				got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: sql})
@@ -272,7 +272,7 @@ func TestAnInsertSelectOrAReturningThatBreaksARuleFails(t *testing.T) {
 			}{
 				{"INSERT INTO dst (id, qty) SELECT id FROM src", invalid},
 				{"INSERT INTO dst (id, qty) SELECT id, 1, 2 FROM src", invalid},
-				{"INSERT INTO dst SELECT * FROM src", invalid},
+				{"INSERT INTO dst (id, name, qty, ref) SELECT * FROM src", invalid},
 				{intoUint, mismatch(intoUint, "n FROM")},
 				{intoInt, mismatch(intoInt, "name, 1")},
 				{star, mismatch(star, "*")},
@@ -313,7 +313,7 @@ func TestAnInsertSelectConflictsOnTheRangesOfItsQuery(t *testing.T) {
 			if got := cl.executeTx(t, sqlBatch(
 				"CREATE TABLE t (id INT64, n INT64, PRIMARY KEY (id))",
 				"CREATE TABLE w (id INT64, n INT64, PRIMARY KEY (id))",
-				"INSERT INTO t VALUES (1, 0)",
+				"INSERT INTO t (id, n) VALUES (1, 0)",
 			)); got.code != 0 {
 				t.Fatalf("the batch that creates the tables = %v, want its results", got)
 			}
@@ -338,21 +338,21 @@ func TestAnInsertSelectConflictsOnTheRangesOfItsQuery(t *testing.T) {
 			for _, cc := range []conflictCase{
 				{
 					name:     "a copy of a row, and an update of the row",
-					a:        sqlBatch("INSERT INTO w SELECT id, n FROM t WHERE id = 1"),
+					a:        sqlBatch("INSERT INTO w (id, n) SELECT id, n FROM t WHERE id = 1"),
 					b:        sqlBatch("UPDATE t SET n = 5 WHERE id = 1"),
 					conflict: true,
 					check:    wantW([2]int64{1, 5}),
 				},
 				{
 					name:  "a copy of a row, and an insert of another key of its table",
-					a:     sqlBatch("INSERT INTO w SELECT id + 10, n FROM t WHERE id = 1"),
-					b:     sqlBatch("INSERT INTO t VALUES (2, 0)"),
+					a:     sqlBatch("INSERT INTO w (id, n) SELECT id + 10, n FROM t WHERE id = 1"),
+					b:     sqlBatch("INSERT INTO t (id, n) VALUES (2, 0)"),
 					check: wantW([2]int64{1, 5}, [2]int64{11, 5}),
 				},
 				{
 					name:     "a copy of a row, and an insert of the key that it inserts",
-					a:        sqlBatch("INSERT INTO w SELECT 20, n FROM t WHERE id = 1"),
-					b:        sqlBatch("INSERT INTO w VALUES (20, 7)"),
+					a:        sqlBatch("INSERT INTO w (id, n) SELECT 20, n FROM t WHERE id = 1"),
+					b:        sqlBatch("INSERT INTO w (id, n) VALUES (20, 7)"),
 					conflict: true,
 					check:    wantReasonOf(connect.CodeAlreadyExists, "UNIQUE_VIOLATION"),
 				},
@@ -405,14 +405,14 @@ func TestAnInsertSelectOrAReturningOverTheWorkingMemoryLimitFails(t *testing.T) 
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs), sqlStep("CREATE TABLE copies (id INT64, body STRING, PRIMARY KEY (id))"))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(body)))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (2, ?)", stringValue(body)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(body)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, ?)", stringValue(body)))
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
-			cl.fails(t, want, sqlStep("INSERT INTO copies SELECT id, body FROM blobs"))
+			cl.fails(t, want, sqlStep("INSERT INTO copies (id, body) SELECT id, body FROM blobs"))
 			cl.fails(t, want, sqlStep("DELETE FROM blobs WHERE id = 1 RETURNING body"))
 			idColumn := cols("id", "INT64")
 			cl.checkBoth(t, "SELECT id FROM copies", nil, idColumn, nil, false)
-			if r := cl.batch(t, sqlStep("INSERT INTO copies SELECT id, body FROM blobs WHERE id = 1"))[0]; r.GetCount() != 1 {
+			if r := cl.batch(t, sqlStep("INSERT INTO copies (id, body) SELECT id, body FROM blobs WHERE id = 1"))[0]; r.GetCount() != 1 {
 				t.Errorf("the copy of one row has the count %d, want 1", r.GetCount())
 			}
 			r := cl.batch(t, sqlStep("DELETE FROM blobs WHERE id = 1 RETURNING id"))[0]

@@ -66,7 +66,7 @@ func counterIs(t *testing.T, what string, got outcome, res *osmiav1.ExecuteTxRes
 func startCounter(t *testing.T, s *osmiaServer, e entryPoint) *client {
 	t.Helper()
 	cl := newClient(t, s, e)
-	cl.batch(t, sqlStep(createCounter), sqlStep("INSERT INTO counter VALUES (1, 0)"))
+	cl.batch(t, sqlStep(createCounter), sqlStep("INSERT INTO counter (id, n) VALUES (1, 0)"))
 	return cl
 }
 
@@ -105,7 +105,7 @@ func TestAResendWithARecordedKeyGetsTheFirstResponse(t *testing.T) {
 
 			// A batch that fails records nothing.
 			failing := keyedAdd("order-2", 0)
-			failing.Statements = append(failing.Statements, sqlStep("INSERT INTO counter VALUES (1, 0)"))
+			failing.Statements = append(failing.Statements, sqlStep("INSERT INTO counter (id, n) VALUES (1, 0)"))
 			want := failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.counter", "constraint": "_pkey", "stepIndex": "2"}}
 			checkFailure(t, "a keyed batch that fails", cl.executeTx(t, failing), want)
 			checkFailure(t, "the resend of the batch that failed", cl.executeTx(t, failing), want)
@@ -273,7 +273,7 @@ func TestTheRecordOfTheKeyCountsTowardTheWriteLimit(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			big := strings.Repeat("b", bigValueBytes)
-			setup := sqlSteps(createBig, createSmall, "INSERT INTO big VALUES (1, ?)")
+			setup := sqlSteps(createBig, createSmall, "INSERT INTO big (id, v) VALUES (1, ?)")
 			setup[2].Params = []*osmiav1.Value{stringValue(big)}
 			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: setup}); got.code != 0 {
 				t.Fatalf("ExecuteTx of the setup = %v, want a response", got)

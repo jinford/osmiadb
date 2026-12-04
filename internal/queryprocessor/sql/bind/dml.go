@@ -107,20 +107,10 @@ func (b *binder) fillTenant(t Table, targets []int) ([]int, *Expr, error) {
 }
 
 // insertColumns returns the position in the columns of the table t of each
-// column that an INSERT writes: the columns that names gives, or every
-// column that is not generated when names is nil. A statement does not name
-// a generated column.
+// column that an INSERT writes, in the order of names. A statement does not
+// name a generated column.
 func insertColumns(names []*syntax.Ident, t Table) ([]int, error) {
 	cols := t.Def.Columns
-	if names == nil {
-		var all []int
-		for i, c := range cols {
-			if c.Generated == nil {
-				all = append(all, i)
-			}
-		}
-		return all, nil
-	}
 	targets := make([]int, len(names))
 	for i, n := range names {
 		pos := slices.IndexFunc(cols, func(c catalog.Column) bool { return c.Name == n.Name })

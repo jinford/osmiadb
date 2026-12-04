@@ -100,7 +100,7 @@ func TestATransactionWithATenantIDReadsAndWritesTheRowsOfItsTenant(t *testing.T)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createInvoices), sqlStep(createPlans))
 			cl.batchIn(t, "a", sqlStep("INSERT INTO invoices (id, amount) VALUES (2, 20), (3, 30)"))
-			cl.batchIn(t, "b", sqlStep("INSERT INTO invoices (id, amount) VALUES (1, 10)"), sqlStep("INSERT INTO invoices VALUES ('b', 4, 40)"))
+			cl.batchIn(t, "b", sqlStep("INSERT INTO invoices (id, amount) VALUES (1, 10)"), sqlStep("INSERT INTO invoices (tenant_id, id, amount) VALUES ('b', 4, 40)"))
 
 			// The keys put the rows of a before the rows of b, and ORDER BY
 			// orders the rows of both by id.
@@ -131,7 +131,7 @@ func TestATransactionWithATenantIDReadsAndWritesTheRowsOfItsTenant(t *testing.T)
 			cl.checkIn(t, "", "SELECT * FROM invoices", invoicesColumns, []*osmiav1.Row{invoice("a", 2, 0), invoice("a", 3, 31), invoice("b", 1, 0), invoice("b", 4, 40)}, false)
 
 			// A table without TENANT BY is shared.
-			cl.batchIn(t, "a", sqlStep("INSERT INTO plans VALUES (1, 'basic')"))
+			cl.batchIn(t, "a", sqlStep("INSERT INTO plans (id, name) VALUES (1, 'basic')"))
 			if res := cl.batchIn(t, "b", sqlStep("UPDATE plans SET name = 'pro'")); res[0].GetCount() != 1 {
 				t.Errorf("the UPDATE of the shared table in the tenant b has the count %d, want 1", res[0].GetCount())
 			}
@@ -189,16 +189,16 @@ func TestAStatementThatBreaksARuleOfTenantsFails(t *testing.T) {
 
 			cl.batch(t, sqlStep(createInvoices), sqlStep("CREATE TABLE members (org INT64, id INT64, PRIMARY KEY (id)) TENANT BY org"))
 			cl.batchIn(t, "a", sqlStep("INSERT INTO invoices (id, amount) VALUES (1, 10)"))
-			cl.batchIn(t, "", sqlStep("INSERT INTO invoices VALUES (?, 2, 20)", stringValue(strings.Repeat("x", 128))))
+			cl.batchIn(t, "", sqlStep("INSERT INTO invoices (tenant_id, id, amount) VALUES (?, 2, 20)", stringValue(strings.Repeat("x", 128))))
 
-			cl.failsIn(t, "a", mismatch, sqlStep("INSERT INTO invoices VALUES ('b', 3, 30)"))
-			cl.failsIn(t, "a", mismatch, sqlStep("INSERT INTO invoices VALUES (?, 3, 30)", stringValue("ab")))
+			cl.failsIn(t, "a", mismatch, sqlStep("INSERT INTO invoices (tenant_id, id, amount) VALUES ('b', 3, 30)"))
+			cl.failsIn(t, "a", mismatch, sqlStep("INSERT INTO invoices (tenant_id, id, amount) VALUES (?, 3, 30)", stringValue("ab")))
 			cl.failsIn(t, "007", mismatch, sqlStep("INSERT INTO members (id) VALUES (1)"))
-			cl.failsIn(t, "7", mismatch, sqlStep("INSERT INTO members VALUES (8, 1)"))
+			cl.failsIn(t, "7", mismatch, sqlStep("INSERT INTO members (org, id) VALUES (8, 1)"))
 			cl.failsIn(t, "", failure{code: connect.CodeFailedPrecondition, reason: "NOT_NULL_VIOLATION", metadata: map[string]string{"table": "public.invoices", "column": "tenant_id"}},
 				sqlStep("INSERT INTO invoices (id, amount) VALUES (3, 30)"))
 			for _, bad := range []string{"", "a b", "a/b", "é", strings.Repeat("x", 129)} {
-				cl.failsIn(t, "", invalidValue, sqlStep("INSERT INTO invoices VALUES (?, 3, 30)", stringValue(bad)))
+				cl.failsIn(t, "", invalidValue, sqlStep("INSERT INTO invoices (tenant_id, id, amount) VALUES (?, 3, 30)", stringValue(bad)))
 			}
 
 			for _, tenant := range []string{"a", ""} {
@@ -295,14 +295,14 @@ func TestTransactionsOfDifferentTenantsDoNotConflictOnATableWithTenantBy(t *test
 				},
 				{
 					name:     "a scan with no tenant ID, and an insert of the tenant b",
-					a:        inTenant("", sqlStep("SELECT id FROM t WHERE id = 7"), sqlStep("INSERT INTO u VALUES (1)")),
+					a:        inTenant("", sqlStep("SELECT id FROM t WHERE id = 7"), sqlStep("INSERT INTO u (id) VALUES (1)")),
 					b:        inTenant("b", sqlStep("INSERT INTO t (id, n) VALUES (7, 0)")),
 					conflict: true,
 					check:    wantSelect(7),
 				},
 				{
 					name:     "a scan of the tenant a, and an insert of the tenant a",
-					a:        inTenant("a", sqlStep("SELECT id FROM t WHERE id >= 20"), sqlStep("INSERT INTO u VALUES (2)")),
+					a:        inTenant("a", sqlStep("SELECT id FROM t WHERE id >= 20"), sqlStep("INSERT INTO u (id) VALUES (2)")),
 					b:        inTenant("a", sqlStep("INSERT INTO t (id, n) VALUES (20, 0)")),
 					conflict: true,
 					check:    wantSelect(20),
@@ -310,32 +310,32 @@ func TestTransactionsOfDifferentTenantsDoNotConflictOnATableWithTenantBy(t *test
 				{
 					name:     "a scan of a shared table in the tenant a, and an insert of the tenant b",
 					a:        inTenant("a", sqlStep("SELECT id FROM u"), sqlStep("INSERT INTO t (id, n) VALUES (30, 0)")),
-					b:        inTenant("b", sqlStep("INSERT INTO u VALUES (3)")),
+					b:        inTenant("b", sqlStep("INSERT INTO u (id) VALUES (3)")),
 					conflict: true,
 					check:    wantSelect(1, 2, 3),
 				},
 				{
 					name:  "a scan of the tenant b, and a truncate of the tenant a",
-					a:     inTenant("b", sqlStep("SELECT id FROM t"), sqlStep("INSERT INTO u VALUES (4)")),
+					a:     inTenant("b", sqlStep("SELECT id FROM t"), sqlStep("INSERT INTO u (id) VALUES (4)")),
 					b:     inTenant("a", sqlStep("TRUNCATE TABLE t")),
 					check: wantSelect(1, 2, 5, 7),
 				},
 				{
 					name:  "a scan of the tenant b, and a purge of the tenant a",
-					a:     inTenant("b", sqlStep("SELECT id FROM t"), sqlStep("INSERT INTO u VALUES (5)")),
+					a:     inTenant("b", sqlStep("SELECT id FROM t"), sqlStep("INSERT INTO u (id) VALUES (5)")),
 					b:     inTenant("", sqlStep("PURGE TENANT 'a'")),
 					check: wantSelect(1, 2, 5, 7),
 				},
 				{
 					name:     "a scan of the tenant b by the primary key, and a truncate for the tenant b",
-					a:        inTenant("b", sqlStep("SELECT id FROM t WHERE id = 1"), sqlStep("INSERT INTO u VALUES (6)")),
+					a:        inTenant("b", sqlStep("SELECT id FROM t WHERE id = 1"), sqlStep("INSERT INTO u (id) VALUES (6)")),
 					b:        inTenant("", sqlStep("TRUNCATE TABLE t FOR TENANT 'b'")),
 					conflict: true,
 					check:    wantSelect(),
 				},
 				{
 					name:     "a scan of the tenant c with no row, and a purge of the tenant c",
-					a:        inTenant("c", sqlStep("SELECT id FROM t"), sqlStep("INSERT INTO u VALUES (7)")),
+					a:        inTenant("c", sqlStep("SELECT id FROM t"), sqlStep("INSERT INTO u (id) VALUES (7)")),
 					b:        inTenant("c", sqlStep("PURGE TENANT 'c'")),
 					conflict: true,
 					check:    wantSelect(),
@@ -385,7 +385,7 @@ func TestAUUIDTenantColumnHasTheTenantIDOfItsLowercaseStandardForm(t *testing.T)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep("CREATE TABLE accounts (org UUID, id INT64, PRIMARY KEY (org, id)) TENANT BY org"))
 			cl.batchIn(t, a, sqlStep("INSERT INTO accounts (id) VALUES (1), (2)"))
-			cl.batchIn(t, b, sqlStep("INSERT INTO accounts VALUES (?, 1)", uuidValue(b)))
+			cl.batchIn(t, b, sqlStep("INSERT INTO accounts (org, id) VALUES (?, 1)", uuidValue(b)))
 			accounts := []*osmiav1.Column{{Name: "org", Type: "UUID"}, {Name: "id", Type: "INT64"}}
 			account := func(org string, id int64) *osmiav1.Row { return values(uuidValue(org), int64Value(id)) }
 
@@ -393,7 +393,7 @@ func TestAUUIDTenantColumnHasTheTenantIDOfItsLowercaseStandardForm(t *testing.T)
 			cl.checkIn(t, b, "SELECT * FROM accounts", accounts, []*osmiav1.Row{account(b, 1)}, false)
 			cl.checkIn(t, upperA, "SELECT * FROM accounts", accounts, nil, false)
 			cl.failsIn(t, upperA, failure{code: connect.CodeInvalidArgument, reason: "TENANT_MISMATCH"}, sqlStep("INSERT INTO accounts (id) VALUES (3)"))
-			cl.failsIn(t, a, failure{code: connect.CodeInvalidArgument, reason: "TENANT_MISMATCH"}, sqlStep("INSERT INTO accounts VALUES (?, 3)", uuidValue(b)))
+			cl.failsIn(t, a, failure{code: connect.CodeInvalidArgument, reason: "TENANT_MISMATCH"}, sqlStep("INSERT INTO accounts (org, id) VALUES (?, 3)", uuidValue(b)))
 			if res := cl.batchIn(t, a, sqlStep("UPDATE accounts SET id = id + 10")); res[0].GetCount() != 2 {
 				t.Errorf("the UPDATE of the tenant %s has the count %d, want 2", a, res[0].GetCount())
 			}

@@ -91,11 +91,11 @@ func TestARowOverTheSizeLimitFails(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(at)))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (2, '')"), sqlStep("UPDATE blobs SET body = ? WHERE id = 2", stringValue(at)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(at)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, '')"), sqlStep("UPDATE blobs SET body = ? WHERE id = 2", stringValue(at)))
 
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "row"}}
-			cl.fails(t, want, sqlStep("INSERT INTO blobs VALUES (3, ?)", stringValue(over)))
+			cl.fails(t, want, sqlStep("INSERT INTO blobs (id, body) VALUES (3, ?)", stringValue(over)))
 			cl.fails(t, want, sqlStep("DELETE FROM blobs WHERE id = 2"), sqlStep("UPDATE blobs SET body = ? WHERE id = 1", stringValue(over)))
 			r := cl.batch(t, sqlStep("SELECT id FROM blobs"))[0]
 			if r.GetCount() != 2 {
@@ -128,14 +128,14 @@ func TestASortOverTheWorkingMemoryLimitFails(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(first)))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (2, ?)", stringValue(second)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(first)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, ?)", stringValue(second)))
 
 			const sorted = "SELECT id FROM blobs ORDER BY body"
 			idColumn := []*osmiav1.Column{{Name: "id", Type: "INT64"}}
 			cl.checkBoth(t, sorted, nil, idColumn, []*osmiav1.Row{values(int64Value(1)), values(int64Value(2))}, true)
 
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (3, 'c')"))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (3, 'c')"))
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
 			cl.fails(t, want, sqlStep(sorted))
 			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: sorted})
@@ -185,9 +185,9 @@ func TestTheRowsThatAStatementCollectsCountInTheWorkingMemory(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(first)))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (2, ?)", stringValue(second)))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (3, ?)", stringValue(third)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(first)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, ?)", stringValue(second)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (3, ?)", stringValue(third)))
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
 			idColumn := []*osmiav1.Column{{Name: "id", Type: "INT64"}}
 
@@ -203,14 +203,14 @@ func TestTheRowsThatAStatementCollectsCountInTheWorkingMemory(t *testing.T) {
 			checkResult(t, "ExecuteTx of "+selectAt, r, idColumn, []*osmiav1.Row{values(int64Value(1)), values(int64Value(2))}, true)
 
 			cl.batch(t, sqlStep("DELETE FROM blobs WHERE id >= 2"))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (2, ?)", stringValue(secondDeleted)))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (3, ?)", stringValue(thirdDeleted)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, ?)", stringValue(secondDeleted)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (3, ?)", stringValue(thirdDeleted)))
 			cl.fails(t, want, sqlStep("DELETE FROM blobs WHERE id <> 2"))
 			if r := cl.batch(t, sqlStep("DELETE FROM blobs WHERE id <> 3"))[0]; r.GetCount() != 2 {
 				t.Errorf("DELETE of the rows 1 and 2 has the count %d, want 2", r.GetCount())
 			}
 
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(first)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(first)))
 			cl.fails(t, want, sqlStep("UPDATE blobs SET body = ? WHERE id = 1", stringValue(over)))
 			if r := cl.batch(t, sqlStep("UPDATE blobs SET body = ? WHERE id = 1", stringValue(at)))[0]; r.GetCount() != 1 {
 				t.Errorf("UPDATE of the row 1 has the count %d, want 1", r.GetCount())
