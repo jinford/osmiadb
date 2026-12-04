@@ -21,9 +21,11 @@ const defectFirstTableOnly = "statement_records_first_table_only"
 // key.
 //
 // A read also keeps the statement that read, and the object and the key
-// that it read through: the kind of its keys, and the ID at their start.
+// that it read through: the kind of its keys, and the ID at their start. It
+// keeps the name of its source too, so that a conflict names it.
 type Read struct {
-	// Step is the index of the statement that read, in its batch.
+	// Step is the index of the statement that read, in its batch, or -1 for
+	// a read before the first statement.
 	Step int
 	// Kind is the kind of the keys of the range. The rows of a table are
 	// the keys of its primary key, and a read by a unique constraint or an
@@ -39,6 +41,46 @@ type Read struct {
 	Lower, Upper []byte
 	// point is true for the read of the key Lower alone.
 	point bool
+	// name is the index of the name of the source of the read in the names
+	// of the record of the reads, plus 1, or 0 for a read with no source.
+	name int32
+}
+
+// Source is a read of a statement that makes reads of a transaction, such as
+// the scan of a table. The record of the reads keeps, for each read, the
+// name of its source, so that a conflict names the read that a later commit
+// wrote into. A Source is comparable: the record compares two sources with
+// ==, so the dynamic type of a Source is a pointer, or a struct of
+// comparable fields.
+type Source interface {
+	// ReadName returns the name of the read. The record calls it at the
+	// first read of each statement through the source.
+	ReadName() ReadName
+}
+
+// ReadName names a read of a statement by the items of the row of EXPLAIN
+// that shows the read: the table, the key that the read uses, the columns of
+// the key that narrow its range, and the path. The read of the definition of
+// a table has the name of the table alone.
+type ReadName struct {
+	// Schema is the name of the namespace of the table, and Object the name
+	// of the table.
+	Schema, Object string
+	// KeyType is the kind of the key that the read uses, as EXPLAIN shows
+	// it: PRIMARY KEY, UNIQUE, INDEX, or REF. It is empty for the read of
+	// the definition of a table, which reads no key.
+	KeyType string
+	// KeyName is the name of the unique constraint, of the index, or of the
+	// REF column whose key the read uses. It is empty for the primary key.
+	KeyName string
+	// RangeColumns are the columns of the key, from the first up to the last
+	// column that narrows the range of the read. It is empty when nothing
+	// narrows the range.
+	RangeColumns []string
+	// Path is the alias or the name by which the statement reads the table,
+	// or the path of a read of a path. It is empty for a read that the
+	// statement makes for a check, or for the key of a row that it writes.
+	Path string
 }
 
 // size returns the size of the read in the record of the reads, by the rule
@@ -50,20 +92,21 @@ func (r Read) size() int64 {
 	return account.RangeReadSize(r.Lower, r.Upper)
 }
 
-// pointRead returns the read of key alone by the statement step. Lower and
+// pointRead returns the read of key alone by the statement step, whose
+// source has the name at the index name less 1, or no name for 0. Lower and
 // Upper share one copy of key.
-func pointRead(step int, key []byte) Read {
+func pointRead(step int, name int32, key []byte) Read {
 	kind, object := readObject(key)
 	buf := make([]byte, len(key)+1)
 	copy(buf, key)
-	return Read{Step: step, Kind: kind, Object: object, Lower: buf[:len(key):len(key)], Upper: buf, point: true}
+	return Read{Step: step, Kind: kind, Object: object, Lower: buf[:len(key):len(key)], Upper: buf, point: true, name: name}
 }
 
 // spanRead returns the read of the range from lower up to upper by the
-// statement step.
-func spanRead(step int, lower, upper []byte) Read {
+// statement step, whose source has the name at the index name less 1.
+func spanRead(step int, name int32, lower, upper []byte) Read {
 	kind, object := readObject(lower)
-	r := Read{Step: step, Kind: kind, Object: object, Lower: append([]byte(nil), lower...)}
+	r := Read{Step: step, Kind: kind, Object: object, Lower: append([]byte(nil), lower...), name: name}
 	if upper != nil {
 		r.Upper = append([]byte(nil), upper...)
 	}
@@ -97,9 +140,21 @@ func tableData(kind keys.Kind) bool {
 // of the tables before a table, records the range once: a range that the
 // statement recorded before adds nothing to the record. The account of the
 // transaction counts the reads.
+//
+// The record keeps the name of the source of each read: once for each
+// statement and source, in names, and the index of the name in each read.
+// So the record holds no string for each read, and a statement that reads
+// one source many times, as the inner table of a join is, names it once.
 type readSet struct {
 	acct  *account.Transaction
 	reads []Read
+	// names holds the name of each source that a statement read through,
+	// once for each statement.
+	names []ReadName
+	// sources holds the sources of the statement sourceStep, each with the
+	// index of its name in names, plus 1.
+	sources    []sourced
+	sourceStep int
 	// step is the statement of spans, and spans holds the ranges that the
 	// statement step recorded, each as the key that spanKey gives.
 	step  int
@@ -110,6 +165,43 @@ type readSet struct {
 	// it read, which the defect defectFirstTableOnly keeps.
 	firstStep int
 	first     uint64
+}
+
+// sourced is a source of the reads of a statement, and the index of its name
+// in the names of the record, plus 1.
+type sourced struct {
+	source Source
+	name   int32
+}
+
+// nameOf returns the index of the name of the source src of a read by the
+// statement step, plus 1, or 0 when src is nil. It adds the name at the
+// first read of the statement through src.
+func (s *readSet) nameOf(step int, src Source) int32 {
+	if src == nil {
+		return 0
+	}
+	if s.sourceStep != step {
+		clear(s.sources)
+		s.sources, s.sourceStep = s.sources[:0], step
+	}
+	for _, e := range s.sources {
+		if e.source == src {
+			return e.name
+		}
+	}
+	s.names = append(s.names, src.ReadName())
+	name := int32(len(s.names))
+	s.sources = append(s.sources, sourced{source: src, name: name})
+	return name
+}
+
+// named returns the name of the read r, and false when r has no source.
+func (s *readSet) named(r Read) (ReadName, bool) {
+	if r.name == 0 {
+		return ReadName{}, false
+	}
+	return s.names[r.name-1], true
 }
 
 // laterTable reports whether the defect defectFirstTableOnly drops the read
@@ -131,23 +223,25 @@ func (s *readSet) laterTable(step int, key []byte) bool {
 	return object != s.first
 }
 
-// key records the read of key by the statement step. It fails when the
-// account refuses the read, and then records nothing.
-func (s *readSet) key(step int, key []byte) error {
+// key records the read of key by the statement step through the source src,
+// or with no source for nil. It fails when the account refuses the read,
+// and then records nothing.
+func (s *readSet) key(step int, src Source, key []byte) error {
 	if s.laterTable(step, key) {
 		return nil
 	}
 	if err := s.acct.ReadKey(key); err != nil {
 		return err
 	}
-	s.reads = append(s.reads, pointRead(step, key))
+	s.reads = append(s.reads, pointRead(step, s.nameOf(step, src), key))
 	return nil
 }
 
 // span records the read of the range from lower up to upper by the
-// statement step, unless the statement recorded the same range before. It
-// fails as key does.
-func (s *readSet) span(step int, lower, upper []byte) error {
+// statement step through the source src, unless the statement recorded the
+// same range before: the range keeps the source of its first read. It fails
+// as key does.
+func (s *readSet) span(step int, src Source, lower, upper []byte) error {
 	if s.laterTable(step, lower) {
 		return nil
 	}
@@ -162,7 +256,7 @@ func (s *readSet) span(step int, lower, upper []byte) error {
 		return err
 	}
 	s.spans[string(s.buf)] = struct{}{}
-	s.reads = append(s.reads, spanRead(step, lower, upper))
+	s.reads = append(s.reads, spanRead(step, s.nameOf(step, src), lower, upper))
 	return nil
 }
 

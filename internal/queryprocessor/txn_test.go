@@ -357,7 +357,7 @@ func TestAScanReadsTheWritesOfTheTransactionInTheOrderOfTheKeys(t *testing.T) {
 		if upper != "" {
 			up = []byte(upper)
 		}
-		if err := tx.Scan([]byte(lower), up, func(key, value []byte) error {
+		if err := tx.Scan(nil, []byte(lower), up, func(key, value []byte) error {
 			got = append(got, string(key)+"="+string(value))
 			return nil
 		}); err != nil {
@@ -376,7 +376,7 @@ func TestAScanReadsTheWritesOfTheTransactionInTheOrderOfTheKeys(t *testing.T) {
 		}
 	}
 	for key, want := range map[string]string{"a": "a1", "b": "b0", "d": "d1", "f": "", "x": ""} {
-		value, found, err := tx.Get([]byte(key))
+		value, found, err := tx.Get(nil, []byte(key))
 		if err != nil || found != (want != "") || string(value) != want {
 			t.Errorf("Get(%q) = %q, %t, %v, want %q", key, value, found, err, want)
 		}

@@ -8,6 +8,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
@@ -167,13 +168,13 @@ func keyDefs(def *catalog.Table) []keyDef {
 		}
 		return out
 	}
-	keys := []keyDef{{key: access.Key{Kind: access.PrimaryKey}, kind: "PRIMARY KEY", columns: columns(def.PrimaryKey.Columns...)}}
+	keys := []keyDef{{key: access.Key{Kind: access.PrimaryKey}, kind: access.KeyTypePrimaryKey, columns: columns(def.PrimaryKey.Columns...)}}
 	var uniques, indexes, refs []keyDef
 	for _, u := range def.Uniques {
-		uniques = append(uniques, keyDef{key: access.Key{Kind: access.UniqueKey, ID: uint32(u.ID)}, kind: "UNIQUE", name: u.Name, columns: columns(u.Columns...)})
+		uniques = append(uniques, keyDef{key: access.Key{Kind: access.UniqueKey, ID: uint32(u.ID)}, kind: access.KeyTypeUnique, name: u.Name, columns: columns(u.Columns...)})
 	}
 	for _, ix := range def.Indexes {
-		k := keyDef{key: access.Key{Kind: access.IndexKey, ID: uint32(ix.ID)}, kind: "INDEX", name: ix.Name}
+		k := keyDef{key: access.Key{Kind: access.IndexKey, ID: uint32(ix.ID)}, kind: access.KeyTypeIndex, name: ix.Name}
 		for _, c := range ix.Columns {
 			col := columns(c.ID)[0]
 			col.array = def.Columns[col.pos].Type.Kind() == types.Array
@@ -183,7 +184,7 @@ func keyDefs(def *catalog.Table) []keyDef {
 	}
 	for _, r := range def.RefKeys {
 		col := columns(r.Column)
-		refs = append(refs, keyDef{key: access.Key{Kind: access.RefKey, ID: uint32(r.ID)}, kind: "REF", name: def.Columns[col[0].pos].Name, columns: col})
+		refs = append(refs, keyDef{key: access.Key{Kind: access.RefKey, ID: uint32(r.ID)}, kind: access.KeyTypeRef, name: def.Columns[col[0].pos].Name, columns: col})
 	}
 	byName := func(a, b keyDef) int { return cmp.Compare(a.name, b.name) }
 	slices.SortFunc(uniques, byName)
@@ -193,20 +194,14 @@ func keyDefs(def *catalog.Table) []keyDef {
 }
 
 // read returns the read of s, as EXPLAIN shows it.
-func (s *Scan) read() Read {
-	def := s.Table.Def
-	r := Read{ObjectType: "TABLE", Schema: s.Table.Schema, Object: s.Table.Object, Path: s.Table.As}
-	for _, k := range keyDefs(def) {
-		if k.key != s.Range.Key {
-			continue
-		}
-		r.KeyType, r.KeyName = k.kind, k.name
-		r.RangeColumns = make([]string, len(s.Range.Columns))
-		for i := range r.RangeColumns {
-			r.RangeColumns[i] = def.Columns[k.columns[i].pos].Name
-		}
-	}
-	return r
+func (s *Scan) read() Read { return Read{ObjectType: "TABLE", ReadName: s.ReadName()} }
+
+// ReadName returns the name of the read of s, as EXPLAIN shows it. A scan
+// is the source of its reads.
+func (s *Scan) ReadName() txn.ReadName {
+	n := txn.ReadName{Schema: s.Table.Schema, Object: s.Table.Object, Path: s.Table.As}
+	n.KeyType, n.KeyName, n.RangeColumns = access.KeyName(s.Table.Def, s.Range.Key, len(s.Range.Columns))
+	return n
 }
 
 // flipped holds the operator that compares b with a, for each operator that

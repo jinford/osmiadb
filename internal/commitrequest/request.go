@@ -179,6 +179,11 @@ type Answer struct {
 	LSN logentry.LSN
 	// Reason is the reason of Aborted.
 	Reason Reason
+	// Read is, for Aborted with the reason Conflict, the index in the Reads
+	// of the request of the first read that an entry after the snapshot
+	// wrote into. Several entries can have written into reads of the
+	// request, and Read is the first read that any of them wrote into.
+	Read int
 	// Catalog is the catalog version that BuildAgain asks for: the LSN of
 	// the last entry that changed the catalog.
 	Catalog logentry.LSN

@@ -83,7 +83,7 @@ func CreateIndex(tx Txn, acct *account.Statement, t Table, id catalog.IndexID) e
 		return err
 	}
 	all := Table{Def: t.Def, Name: t.Name}
-	return Scan(tx, acct, all, Range{}, func(row Row, _ int) (bool, error) {
+	return Scan(tx, acct, all, Range{}, nil, func(row Row, _ int) (bool, error) {
 		r, err := entryRowOf(all, row.Values)
 		if err != nil {
 			return false, err

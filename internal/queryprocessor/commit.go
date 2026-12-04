@@ -3,9 +3,14 @@ package queryprocessor
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
+	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 )
 
@@ -28,6 +33,70 @@ type conflictError struct {
 	last logentry.LSN
 	// reason is the reason of the abort.
 	reason commitrequest.Reason
+	// read is the first read of the transaction that a commit after its
+	// snapshot wrote into, for the reason Conflict. It is the zero
+	// Conflicted when the conflict is on no read, as for the reasons of the
+	// history.
+	read txn.Conflicted
+}
+
+// conflictFields returns the fields of the metadata of TX_CONFLICT that name
+// the read r: the table and the key of the read, the columns that narrow its
+// range, and its path, and stepIndex when batch is true. A batch sends its
+// statements in one request, so the index of the statement of the read
+// tells the client which statement it is. An interactive transaction sends
+// one statement at a time, and its errors have no stepIndex.
+func conflictFields(r txn.Conflicted, batch bool) []dberr.FieldValue {
+	var fields []dberr.FieldValue
+	if batch && r.InStep {
+		//msgcheck:allow the value is the decimal digits of the position of the statement in its batch
+		fields = append(fields, dberr.Field(reasons.MetadataStepIndex, strconv.Itoa(r.Step)))
+	}
+	if !r.Named {
+		return fields
+	}
+	n := r.Name
+	fields = append(fields, dberr.Field(reasons.MetadataObjectType, "table"),
+		//msgcheck:allow the name of a table is allowed in an error
+		dberr.Field(reasons.MetadataObjectName, n.Schema+"."+n.Object))
+	if n.KeyType == "" {
+		return fields
+	}
+	//msgcheck:allow the kind of a key is a constant of the list of the kinds that EXPLAIN shows
+	fields = append(fields, dberr.Field(reasons.MetadataKeyType, n.KeyType))
+	if n.KeyName != "" {
+		//msgcheck:allow the name of a constraint, an index, or a column is allowed in an error
+		fields = append(fields, dberr.Field(reasons.MetadataKeyName, n.KeyName))
+	}
+	//msgcheck:allow the names of columns are allowed in an error
+	fields = append(fields, dberr.Field(reasons.MetadataRangeColumns, strings.Join(n.RangeColumns, ",")))
+	if n.Path != "" {
+		//msgcheck:allow a path is an alias or a name of a table and names of columns, which an error can hold
+		fields = append(fields, dberr.Field(reasons.MetadataPath, n.Path))
+	}
+	return fields
+}
+
+// conflictRead returns the words that name the read r in the message of
+// TX_CONFLICT, such as "the read of the table public.t by its primary key",
+// or "" when r has no name.
+func conflictRead(r txn.Conflicted) string {
+	if !r.Named {
+		return ""
+	}
+	n := r.Name
+	table := "the table " + n.Schema + "." + n.Object
+	switch n.KeyType {
+	case "":
+		return "the definition of " + table
+	case access.KeyTypePrimaryKey:
+		return "the read of " + table + " by its primary key"
+	case access.KeyTypeUnique:
+		return "the read of " + table + " by the unique constraint " + n.KeyName
+	case access.KeyTypeIndex:
+		return "the read of " + table + " by the index " + n.KeyName
+	}
+	return "the read of " + table + " by the key of the REF column " + n.KeyName
 }
 
 func (e conflictError) Error() string { return e.Unwrap().Error() }
@@ -88,7 +157,11 @@ func (p *Processor) commit(ctx context.Context, tx *txn.Tx, send send) error {
 		}
 		switch ans.Kind {
 		case commitrequest.Aborted:
-			return conflictError{last: ans.LSN, reason: ans.Reason}
+			c := conflictError{last: ans.LSN, reason: ans.Reason}
+			if ans.Reason == commitrequest.Conflict {
+				c.read = tx.Conflicted(ans.Read)
+			}
+			return c
 		case commitrequest.BuildAgain:
 			if req, err = p.buildAgain(ctx, tx, req, ans.Catalog); err != nil {
 				return err

@@ -2,10 +2,8 @@ package plan
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
-	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 )
 
 // setsKey reports whether SET of a statement that changes rows of t, with
@@ -47,34 +45,18 @@ func checkReads(p Plan) []Read {
 	}
 	var reads []Read
 	if writes {
-		for _, target := range t.Links.Targets {
+		for i := range t.Links.Targets {
+			target := &t.Links.Targets[i]
 			if p, ok := p.(*Update); ok && !slices.Contains(p.Targets, target.Column) {
 				continue
 			}
-			pos, _ := target.Def.ColumnIndex(target.Def.PrimaryKey.Columns[0])
-			reads = append(reads, checkRead(target.Name, "PRIMARY KEY", "", target.Def.Columns[pos].Name))
+			reads = append(reads, Read{ObjectType: "TABLE", ReadName: target.ReadName(), Check: true})
 		}
 	}
 	if removes {
-		for _, in := range t.Links.Incoming {
-			col := in.Def.Columns[in.Column]
-			kind, name := "REF", col.Name
-			if in.Def.KeyLeads(col.ID) {
-				kind, name = "PRIMARY KEY", ""
-			}
-			reads = append(reads, checkRead(in.Name, kind, name, col.Name))
+		for i := range t.Links.Incoming {
+			reads = append(reads, Read{ObjectType: "TABLE", ReadName: t.Links.Incoming[i].ReadName(), Check: true})
 		}
 	}
 	return reads
-}
-
-// checkRead returns the read of a check of a link in the table full, whose
-// name has its namespace, by the key of the kind kind with the name name,
-// whose range the column column narrows.
-func checkRead(full, kind, name, column string) Read {
-	schema, object := catalog.PublicName, full
-	if i := strings.LastIndexByte(full, '.'); i >= 0 {
-		schema, object = full[:i], full[i+1:]
-	}
-	return Read{ObjectType: "TABLE", Schema: schema, Object: object, KeyType: kind, KeyName: name, RangeColumns: []string{column}, Check: true}
 }

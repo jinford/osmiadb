@@ -80,11 +80,12 @@ type Checks struct {
 }
 
 // targetCheck is the check of the row that a value of the link at Column
-// of t names: the row at key.
+// of t names: the row at key. target is in the Links of t, so the reads of
+// the checks of one target have one source.
 type targetCheck struct {
 	t      Table
 	column int
-	target Target
+	target *Target
 	key    []byte
 }
 
@@ -130,12 +131,13 @@ func (c *Checks) add(acct *account.Statement, t Table, ch Change) error {
 		if err != nil {
 			return err
 		}
-		for _, target := range t.Links.Targets {
+		for i := range t.Links.Targets {
+			target := &t.Links.Targets[i]
 			v := ch.New.Values[target.Column]
 			if v.IsNull() || ch.Old != nil && types.Equal(ch.Old.Values[target.Column], v) {
 				continue
 			}
-			key, err := targetKey(target, id, v)
+			key, err := targetKey(*target, id, v)
 			if err != nil {
 				return err
 			}
@@ -184,10 +186,14 @@ func targetKey(target Target, id tenant.ID, v types.Value) ([]byte, error) {
 
 // Finish runs the checks that c keeps, on the state at the end of the
 // statement: after the last call of Apply. It reads through tx, and passes
-// each key that it reads through acct.
+// each key that it reads through acct. The read of the key of a target has
+// the target as its source, and the read of the rows that point to a key
+// has the link. The read of a key that the statement took away has the
+// primary key of its table: a row that a later commit puts at the key
+// meets it.
 func (c *Checks) Finish(tx Txn, acct *account.Statement) error {
 	for _, ch := range c.targets {
-		_, found, err := tx.Get(ch.key)
+		_, found, err := tx.Get(ch.target, ch.key)
 		if err != nil {
 			return err
 		}
@@ -199,7 +205,7 @@ func (c *Checks) Finish(tx Txn, acct *account.Statement) error {
 		}
 	}
 	for _, r := range c.removed {
-		_, found, err := tx.Get(r.key)
+		_, found, err := tx.Get(keyOf(r.t, Key{Kind: PrimaryKey}), r.key)
 		if err != nil {
 			return err
 		}
@@ -209,8 +215,8 @@ func (c *Checks) Finish(tx Txn, acct *account.Statement) error {
 		if found {
 			continue
 		}
-		for _, in := range r.t.Links.Incoming {
-			if err := checkNoLink(tx, acct, r, in); err != nil {
+		for i := range r.t.Links.Incoming {
+			if err := checkNoLink(tx, acct, r, &r.t.Links.Incoming[i]); err != nil {
 				return err
 			}
 		}
@@ -221,19 +227,19 @@ func (c *Checks) Finish(tx Txn, acct *account.Statement) error {
 // checkNoLink fails with DEPENDENTS_EXIST when a row of the table of the
 // link in points to the key that r took away: when the key of the link
 // holds a row with the value of the key of r, in the tenant of r.
-func checkNoLink(tx Txn, acct *account.Statement, r removedKey, in Incoming) error {
-	span, err := linkSpan(in, r.id, r.value)
+func checkNoLink(tx Txn, acct *account.Statement, r removedKey, in *Incoming) error {
+	span, err := linkSpan(*in, r.id, r.value)
 	if err != nil {
 		return err
 	}
-	err = tx.Scan(span.Start, span.End, func(key, _ []byte) error {
+	err = tx.Scan(in, span.Start, span.End, func(key, _ []byte) error {
 		if err := acct.Pass(len(key)); err != nil {
 			return err
 		}
 		return errLinked
 	})
 	if errors.Is(err, errLinked) {
-		return linkedRow(r.t.Name, in)
+		return linkedRow(r.t.Name, *in)
 	}
 	return err
 }

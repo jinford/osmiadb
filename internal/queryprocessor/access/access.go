@@ -43,14 +43,16 @@ import (
 // keys of the tables.
 type Txn interface {
 	// Get returns the value at key, and adds key to the reads of the
-	// transaction.
-	Get(key []byte) (value []byte, found bool, err error)
+	// transaction, as a read through the source src, or with no source for
+	// nil.
+	Get(src txn.Source, key []byte) (value []byte, found bool, err error)
 	// Scan calls fn with each key from lower up to upper and its value, in
 	// the order of the keys, and adds the range to the reads of the
-	// transaction. lower is in the range, and upper is not. A nil upper is
-	// after every key. fn must not keep key or value after it returns. Scan
-	// stops at the first error of fn, and returns it.
-	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	// transaction, as a read through the source src, or with no source for
+	// nil. lower is in the range, and upper is not. A nil upper is after
+	// every key. fn must not keep key or value after it returns. Scan stops
+	// at the first error of fn, and returns it.
+	Scan(src txn.Source, lower, upper []byte, fn func(key, value []byte) error) error
 	// Put writes value at key. The transaction keeps key and value, so the
 	// caller does not change them after the call.
 	Put(key, value []byte)
@@ -305,7 +307,7 @@ func apply(tx Txn, acct *account.Statement, t *Table, of string, sets []entrySet
 			continue
 		}
 		if free {
-			_, found, err := tx.Get(put.key)
+			_, found, err := tx.Get(keyOf(*t, Key{Kind: PrimaryKey}), put.key)
 			if err != nil {
 				return err
 			}

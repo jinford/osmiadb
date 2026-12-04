@@ -84,6 +84,44 @@ func TestARequestThatTheJournalDoesNotConfirmIsUnknown(t *testing.T) {
 	}
 }
 
+// The answer to a request that conflicts names the first of its reads, in
+// the order of the reads of the request, that an entry after its snapshot
+// wrote into: also when the first entry that conflicts wrote only into a
+// later read, and also in a run alone. A read that no entry wrote into
+// before it does not count.
+func TestTheAnswerToAConflictNamesTheFirstReadThatAnEntryWroteInto(t *testing.T) {
+	j := newJournal(0)
+	a := Start(Config{Journal: j, Clock: fixedClock{}})
+	for _, keys := range [][]string{{"c"}, {"b"}, {"a"}} {
+		if ans := commit(t, a, write(j.last, keys...)); ans.Kind != Committed {
+			t.Fatalf("the write of %v got %+v, want Committed", keys, ans)
+		}
+	}
+	reads := append(points("x", "c"), Range{Lower: []byte("a"), Upper: []byte("b")}, Point([]byte("b")))
+	for _, c := range []struct {
+		snapshot logentry.LSN
+		want     int
+	}{
+		// The entry 1 wrote c, the entry 2 wrote b, and the entry 3 wrote a.
+		{0, 1},
+		{1, 2},
+		{2, 2},
+	} {
+		ans := commit(t, a, Request{Snapshot: c.snapshot, Reads: reads, Writes: points("y"), Mutations: puts("y")})
+		if ans.Kind != Aborted || ans.Reason != Conflict || ans.Read != c.want {
+			t.Errorf("a request on the snapshot %d got %+v, want an abort on the conflict of the read %d", c.snapshot, ans, c.want)
+		}
+	}
+	alone, err := a.Alone(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ans, err := alone.Commit(t.Context(), Request{Snapshot: 0, Reads: reads[1:], Writes: points("y"), Mutations: puts("y")})
+	if err != nil || ans.Kind != Aborted || ans.Reason != Conflict || ans.Read != 0 {
+		t.Errorf("a run alone on the snapshot 0 got %+v, %v, want an abort on the conflict of the read 0", ans, err)
+	}
+}
+
 // commitKey is the key of the name of a commit in its context.
 type commitKey struct{}
 

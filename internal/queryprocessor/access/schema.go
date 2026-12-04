@@ -39,7 +39,7 @@ func DropNamespace(tx Txn, acct *account.Statement, id catalog.ObjectID, name st
 	}
 	var objects []object
 	span := catalog.NameSpan(id)
-	err := tx.Scan(span.Start, span.End, func(key, value []byte) error {
+	err := tx.Scan(nil, span.Start, span.End, func(key, value []byte) error {
 		_, n, err := catalog.DecodeNameKey(key)
 		if err != nil {
 			return err
@@ -65,7 +65,7 @@ func DropNamespace(tx Txn, acct *account.Statement, id catalog.ObjectID, name st
 		if o.target.Kind != catalog.KindTable {
 			return fmt.Errorf("drop the namespace %d: the name %q in it names a %s, and DROP SCHEMA drops only tables", id, o.name, o.target.Kind)
 		}
-		d, found, err := catalog.Get(tx.Get).Descriptor(o.target.ID)
+		d, found, err := catalog.Get(unnamed(tx)).Descriptor(o.target.ID)
 		if err != nil {
 			return err
 		}

@@ -111,9 +111,11 @@ func (p *Processor) countConflict(kind string, limited bool) {
 }
 
 // failLong fails the batch b with TX_CONFLICT. b conflicted in each of its
-// runs, and its last run took limit or longer. When a precondition of that
-// run does not hold on the last committed state, failLong fails with the
-// error of the precondition instead, as a run after the conflict would.
+// runs, and its last run took limit or longer. The metadata names the read
+// of the last run that conflicted, with the index of its statement. When a
+// precondition of that run does not hold on the last committed state,
+// failLong fails with the error of the precondition instead, as a run after
+// the conflict would.
 func (p *Processor) failLong(ctx context.Context, b *batchRun, limit time.Duration) error {
 	s, err := p.snapshot(ctx, b.seen, false)
 	if err != nil {
@@ -123,5 +125,10 @@ func (p *Processor) failLong(ctx context.Context, b *batchRun, limit time.Durati
 	if err := p.again(s, *b); err != nil {
 		return abort(tx, err)
 	}
-	return abort(tx, dberr.New(reasons.TxConflict, fmt.Sprintf("the batch conflicted with other transactions in each of its %d runs, and its last run took %s, at or over the limit of %s for a batch that the server runs alone", b.runs, b.took, limit)))
+	message := fmt.Sprintf("the batch conflicted with other transactions in each of its %d runs, and its last run took %s, at or over the limit of %s for a batch that the server runs alone", b.runs, b.took, limit)
+	if read := conflictRead(b.read); read != "" {
+		message += fmt.Sprintf("; in the last run, a transaction that committed after its snapshot wrote into %s of the statement %d", read, b.read.Step+1)
+	}
+	//msgcheck:allow the message holds numbers, durations, and the words that name a table, a key, and columns, which an error can hold
+	return abort(tx, dberr.New(reasons.TxConflict, message, conflictFields(b.read, true)...))
 }

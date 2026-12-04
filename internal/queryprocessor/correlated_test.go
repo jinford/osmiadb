@@ -195,7 +195,7 @@ func TestAQueryWithUnnestCountsTheRowsThatItHolds(t *testing.T) {
 	// stores them, and ids the size of their ids in a result.
 	var held, ids int64
 	span := access.RowSpan(tbl.ID)
-	err := tx.Scan(span.Start, span.End, func(key, value []byte) error {
+	err := tx.Scan(nil, span.Start, span.End, func(key, value []byte) error {
 		row, err := access.Table{Def: tbl}.DecodeRow(key, value)
 		if err == nil && row[0].AsInt64() <= 25 {
 			held += int64(len(key) + len(value))

@@ -85,8 +85,16 @@ type Tx struct {
 	reads         readSet
 	preconditions []Required
 	// used holds the IDs of the tables whose definitions the statements of
-	// tx used.
-	used map[catalog.ObjectID]struct{}
+	// tx used, and definitions the read of each of those definitions, in
+	// the order of their first uses. The account does not count them: a
+	// statement that only uses a definition does not read it.
+	used        map[catalog.ObjectID]struct{}
+	definitions []Read
+	// checked holds the reads of the checks of the preconditions of tx at
+	// its last request, and onlyRecord is true when that request read the
+	// record of the idempotency key of tx alone.
+	checked    []Read
+	onlyRecord bool
 	// truncated holds the tables whose rows a statement of tx truncated,
 	// and of which tx wrote no row after that, with the tenants of the rows
 	// that it truncated.
@@ -109,7 +117,8 @@ type Tx struct {
 	// record is the mark of the record of the idempotency key of tx, or
 	// nil when tx has no key.
 	record *commitrequest.Mark
-	// step is the index of the statement that runs, in its batch.
+	// step is the index of the statement that runs, in its batch, or -1
+	// before the first statement.
 	step int
 	// closed is true after Close.
 	closed bool
@@ -121,7 +130,7 @@ type Tx struct {
 // caller closes it.
 func New(s Snapshot, lead Leader, req *account.Request) *Tx {
 	acct := req.Transaction(s.Check)
-	return &Tx{snapshot: s, acct: acct, writes: newBuffer(acct), reads: readSet{acct: acct}, lead: lead}
+	return &Tx{snapshot: s, acct: acct, writes: newBuffer(acct), reads: readSet{acct: acct}, lead: lead, step: -1}
 }
 
 // Tenant returns the tenant ID of the request of t, or the zero ID when it
@@ -195,9 +204,10 @@ func (t *Tx) Preconditions() []Required { return t.preconditions }
 // canceled, and that t has not held its snapshot past the limit.
 func (t *Tx) Failed() error { return t.acct.Check() }
 
-// Get returns the value at key, and records the read of key.
-func (t *Tx) Get(key []byte) ([]byte, bool, error) {
-	if err := t.reads.key(t.step, key); err != nil {
+// Get returns the value at key, and records the read of key through the
+// source src, or with no source for nil.
+func (t *Tx) Get(src Source, key []byte) ([]byte, bool, error) {
+	if err := t.reads.key(t.step, src, key); err != nil {
 		return nil, false, err
 	}
 	return t.Lookup(key)
@@ -270,14 +280,15 @@ func (o writesOver) Get(key []byte) ([]byte, bool, error) {
 }
 
 // Scan calls fn with each key from lower up to upper and its value, as t
-// reads them, and records the read of the range. It fails at once when t
-// failed before, or held its snapshot past the limit. The statement passes
-// each key through its account, which stops the scan when t fails.
-func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+// reads them, and records the read of the range through the source src, or
+// with no source for nil. It fails at once when t failed before, or held its
+// snapshot past the limit. The statement passes each key through its
+// account, which stops the scan when t fails.
+func (t *Tx) Scan(src Source, lower, upper []byte, fn func(key, value []byte) error) error {
 	if err := t.Failed(); err != nil {
 		return err
 	}
-	if err := t.reads.span(t.step, lower, upper); err != nil {
+	if err := t.reads.span(t.step, src, lower, upper); err != nil {
 		return err
 	}
 	return writesOver{t: t, state: t.snapshot}.Scan(lower, upper, fn)
@@ -507,13 +518,20 @@ func (t *Tx) Require(p Precondition) {
 }
 
 // UseTable records that a statement of t used the definition of the table
-// id. The commit of t conflicts when an entry after the snapshot of t
-// dropped the table, and t wrote.
-func (t *Tx) UseTable(id catalog.ObjectID) {
+// id, whose namespace has the name schema, and which has the name object.
+// The commit of t conflicts when an entry after the snapshot of t dropped
+// the table, or changed its definition, and t wrote. The conflict names the
+// table.
+func (t *Tx) UseTable(id catalog.ObjectID, schema, object string) {
+	if _, ok := t.used[id]; ok {
+		return
+	}
 	if t.used == nil {
 		t.used = map[catalog.ObjectID]struct{}{}
 	}
 	t.used[id] = struct{}{}
+	t.reads.names = append(t.reads.names, ReadName{Schema: schema, Object: object})
+	t.definitions = append(t.definitions, pointRead(t.step, int32(len(t.reads.names)), catalog.DescriptorKey(id)))
 }
 
 // NewObjectID returns an object ID that the instance never gave. It is not a

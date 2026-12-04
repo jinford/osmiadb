@@ -66,23 +66,32 @@ func (h *history) add(lsn logentry.LSN, writes *rangeSet) {
 }
 
 // check returns the reason of the abort of a request that read reads on the
-// state at snapshot, and false when the request does not abort.
-func (h *history) check(snapshot logentry.LSN, reads *rangeSet) (commitrequest.Reason, bool) {
+// state at snapshot, and false when the request does not abort. For the
+// reason Conflict, it also returns the writes of the entries from the first
+// entry after snapshot that wrote into reads up to the last entry, in a new
+// slice: every entry that wrote into reads is among them. A set of ranges
+// does not change after the history takes it, so the caller reads them
+// after it gives back the token of serial.
+func (h *history) check(snapshot logentry.LSN, reads *rangeSet) (commitrequest.Reason, []*rangeSet, bool) {
 	if snapshot < h.floor {
-		return commitrequest.BeforeFloor, true
+		return commitrequest.BeforeFloor, nil, true
 	}
 	if snapshot < h.limited {
-		return commitrequest.HistoryLimit, true
+		return commitrequest.HistoryLimit, nil, true
 	}
 	i, _ := slices.BinarySearchFunc(h.entries, snapshot+1, func(e historyEntry, lsn logentry.LSN) int {
 		return cmp.Compare(e.lsn, lsn)
 	})
-	for _, e := range h.entries[i:] {
+	for j, e := range h.entries[i:] {
 		if reads.overlaps(e.writes) {
-			return commitrequest.Conflict, true
+			later := make([]*rangeSet, 0, len(h.entries)-i-j)
+			for _, e := range h.entries[i+j:] {
+				later = append(later, e.writes)
+			}
+			return commitrequest.Conflict, later, true
 		}
 	}
-	return 0, false
+	return 0, nil, false
 }
 
 // point reports whether r is the range of the key Lower alone.
@@ -106,7 +115,8 @@ func rangeSize(r commitrequest.Range) int64 {
 }
 
 // rangeSet holds ranges in the order of their first keys, so that a check
-// finds the ranges that overlap a range with a binary search.
+// finds the ranges that overlap a range with a binary search. A set does not
+// change after newRangeSet returns it.
 type rangeSet struct {
 	ranges []commitrequest.Range
 	// reach holds, for each i, the largest Upper of ranges[:i+1], and nil

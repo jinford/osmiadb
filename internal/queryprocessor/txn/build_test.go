@@ -106,7 +106,7 @@ func TestBuildAgainBuildsTheWritesOfTheRowsWithTheNewCatalog(t *testing.T) {
 			s.catalog = catalog.NewVersions().Take(2)
 			tx := New(s, &counter{}, request(t))
 			read := []byte("\x7fread")
-			if _, _, err := tx.Get(read); err != nil {
+			if _, _, err := tx.Get(nil, read); err != nil {
 				t.Fatal(err)
 			}
 			if c.created {

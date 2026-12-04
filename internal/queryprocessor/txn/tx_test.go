@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -151,7 +152,7 @@ func TestTheSizesOfTheWritesAndTheReadsHaveLimits(t *testing.T) {
 		tx := New(newSnapshot(1), &counter{}, request(t))
 		tx.Put(key, make([]byte, account.WritesMax-len(key)+over))
 		recount(t, fmt.Sprintf("writes of %d bytes", account.WritesMax+over), tx)
-		_, _, err := tx.Get(probe)
+		_, _, err := tx.Get(nil, probe)
 		if over == 0 && (err != nil || tx.Failed() != nil) {
 			t.Errorf("a read after writes of %d bytes = %v, want nil", account.WritesMax, err)
 		}
@@ -175,12 +176,12 @@ func TestTheSizesOfTheWritesAndTheReadsHaveLimits(t *testing.T) {
 		// One range, and then reads of one key up to the limit. A second
 		// read of a key counts again.
 		lower, upper := catalog.NamePrefix(catalog.PublicID), catalog.NamePrefix(catalog.PublicID+1)
-		err := tx.Scan(lower, upper, func(_, _ []byte) error { return nil })
+		err := tx.Scan(nil, lower, upper, func(_, _ []byte) error { return nil })
 		size := len(lower) + len(upper)
 		empty := len(catalog.NameKey(catalog.PublicID, ""))
 		for err == nil && size < account.ReadRecordMax+over {
 			k := catalog.NameKey(catalog.PublicID, strings.Repeat("a", min(1000, account.ReadRecordMax+over-size-empty)))
-			_, _, err = tx.Get(k)
+			_, _, err = tx.Get(nil, k)
 			size += len(k)
 		}
 		if size != account.ReadRecordMax+over {
@@ -192,7 +193,7 @@ func TestTheSizesOfTheWritesAndTheReadsHaveLimits(t *testing.T) {
 		}
 		if over == 1 {
 			wantReason(t, "reads of one byte over the limit", err, reasons.TxTooLarge)
-			err = tx.Scan(lower, upper, func(_, _ []byte) error { return nil })
+			err = tx.Scan(nil, lower, upper, func(_, _ []byte) error { return nil })
 			wantReason(t, "a scan after reads of one byte over the limit", err, reasons.TxTooLarge)
 		}
 	}
@@ -205,17 +206,17 @@ func TestATransactionStopsWhenItsSnapshotPassesTheLimit(t *testing.T) {
 	expired := dberr.New(reasons.SnapshotExpired, "the transaction held its snapshot past the limit")
 	s := newSnapshot(1, "k1", "v")
 	tx := New(s, &counter{}, request(t))
-	if err := tx.Scan([]byte("k"), []byte("l"), func(_, _ []byte) error { return nil }); err != nil || tx.Failed() != nil {
+	if err := tx.Scan(nil, []byte("k"), []byte("l"), func(_, _ []byte) error { return nil }); err != nil || tx.Failed() != nil {
 		t.Fatalf("a scan within the limit = %v, and the check after it = %v, want nil", err, tx.Failed())
 	}
 	s.expired = expired
-	if _, _, err := tx.Get([]byte("k1")); err != nil {
+	if _, _, err := tx.Get(nil, []byte("k1")); err != nil {
 		t.Errorf("a Get before the next check = %v, want the value", err)
 	}
 	wantReason(t, "the check after the statement", tx.Failed(), reasons.SnapshotExpired)
-	_, _, err := tx.Get([]byte("k1"))
+	_, _, err := tx.Get(nil, []byte("k1"))
 	wantReason(t, "a Get after the check", err, reasons.SnapshotExpired)
-	err = tx.Scan([]byte("k"), []byte("l"), func(_, _ []byte) error { return nil })
+	err = tx.Scan(nil, []byte("k"), []byte("l"), func(_, _ []byte) error { return nil })
 	wantReason(t, "a scan after the check", err, reasons.SnapshotExpired)
 }
 
@@ -259,11 +260,11 @@ func TestTheAccountCountsTheContentOfTheWritesAndTheReads(t *testing.T) {
 			what = fmt.Sprintf("DeleteRange(%q, %q)", lower, upper)
 		case 3:
 			k := key()
-			_, _, _ = tx.Get(k)
+			_, _, _ = tx.Get(nil, k)
 			what = fmt.Sprintf("Get(%q)", k)
 		case 4:
 			lower := key()
-			_ = tx.Scan(lower, nil, func(_, _ []byte) error { return nil })
+			_ = tx.Scan(nil, lower, nil, func(_, _ []byte) error { return nil })
 			what = fmt.Sprintf("Scan(%q)", lower)
 		}
 		recount(t, fmt.Sprintf("operation %d, %s", i, what), tx)
@@ -302,9 +303,12 @@ func points(keys ...[]byte) []commitrequest.Range {
 	return rs
 }
 
-// The request of a transaction reads what its statements read, what the
-// checks of its preconditions read on the snapshot, and the definition of
-// each table that it used. It writes each range that it deleted, and the
+// The request of a transaction reads what its statements read and the
+// definition of each table that they used, in the order of the statements,
+// and then what the checks of its preconditions read on the snapshot. The
+// answer to a conflict gives the index of a read of the request, which
+// gives the statement of the read, and its name. It writes each range that
+// it deleted, and the
 // point of each key that it wrote. It marks the counter of the object IDs
 // when it took an ID, and changes the catalog when it wrote a name or a
 // definition. A precondition that does not hold makes the request one with
@@ -329,10 +333,12 @@ func TestTheRequestHoldsTheReadsTheWritesAndTheMarks(t *testing.T) {
 			s := newSnapshot(7, string(checked), "yes")
 			s.catalog = catalog.NewVersions().Take(5)
 			tx := New(s, &counter{highest: 40}, request(t))
-			if _, _, err := tx.Get(read); err != nil {
+			tx.Statement(0)
+			if _, _, err := tx.Get(nil, read); err != nil {
 				t.Fatal(err)
 			}
-			tx.UseTable(9)
+			tx.Statement(1)
+			tx.UseTable(9, "public", "t")
 			want := []byte("yes")
 			if !c.holds {
 				want = []byte("no")
@@ -353,9 +359,19 @@ func TestTheRequestHoldsTheReadsTheWritesAndTheMarks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantReads := points(read, checked, catalog.DescriptorKey(9))
+			wantReads := points(read, catalog.DescriptorKey(9), checked)
 			if !slices.EqualFunc(req.Reads, wantReads, sameRange) || req.Snapshot != 7 || req.Catalog != 5 {
 				t.Errorf("the request reads %v at LSN %d with the catalog version %d, want %v at LSN 7 with the catalog version of the snapshot, 5", req.Reads, req.Snapshot, req.Catalog, wantReads)
+			}
+			for i, want := range []Conflicted{
+				{Step: 0, InStep: true},
+				{Step: 1, InStep: true, Name: ReadName{Schema: "public", Object: "t"}, Named: true},
+				{Step: 1, InStep: true},
+				{},
+			} {
+				if got := tx.Conflicted(i); !reflect.DeepEqual(got, want) {
+					t.Errorf("the read %d of the request is %+v, want %+v", i, got, want)
+				}
 			}
 			if !c.holds {
 				if !errors.Is(failure, errPreconditionFailed) || !req.NoWrite() || len(req.Writes) != 0 {
@@ -409,7 +425,7 @@ func TestTheRequestOfATransactionWithARecordWritesTheRecord(t *testing.T) {
 	mark := commitrequest.Mark{Key: key, Prefix: []byte("p"), Value: commitrequest.LeaderTime, Plus: []uint64{1}, Suffix: []byte("response")}
 	for _, writes := range []bool{true, false} {
 		tx := New(newSnapshot(7, string(read), "v"), &counter{}, request(t))
-		if _, _, err := tx.Get(read); err != nil {
+		if _, _, err := tx.Get(nil, read); err != nil {
 			t.Fatal(err)
 		}
 		if writes {
@@ -480,7 +496,7 @@ func TestAStatementRecordsARangeThatItReadsAgainOnce(t *testing.T) {
 	tx := New(newSnapshot(1, "b", "1"), &counter{}, request(t))
 	scan := func(lower string, upper []byte) {
 		t.Helper()
-		if err := tx.Scan([]byte(lower), upper, func(_, _ []byte) error { return nil }); err != nil {
+		if err := tx.Scan(nil, []byte(lower), upper, func(_, _ []byte) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -498,7 +514,7 @@ func TestAStatementRecordsARangeThatItReadsAgainOnce(t *testing.T) {
 	for range 2 {
 		scan("ab", []byte("c"))
 		scan("a", nil)
-		if _, _, err := tx.Get([]byte("a")); err != nil {
+		if _, _, err := tx.Get(nil, []byte("a")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -524,7 +540,7 @@ func TestAStatementRecordsARangeThatItReadsAgainOnce(t *testing.T) {
 	recount(t, "the reads", tx)
 	lower, upper := []byte("a"), []byte("c")
 	if n := testing.AllocsPerRun(100, func() {
-		if err := tx.reads.span(1, lower, upper); err != nil {
+		if err := tx.reads.span(1, nil, lower, upper); err != nil {
 			t.Fatal(err)
 		}
 	}); n != 0 {
@@ -560,7 +576,10 @@ func TestLookupRangeReadsAsScanAndRecordsNoRead(t *testing.T) {
 	if len(tx.Reads()) != 0 || tx.acct.ReadRecord() != 0 {
 		t.Errorf("after LookupRange, the transaction records %d reads of %d bytes, want none", len(tx.Reads()), tx.acct.ReadRecord())
 	}
-	if scanned := read(tx.Scan); !slices.Equal(scanned, got) {
+	scan := func(lower, upper []byte, fn func(key, value []byte) error) error {
+		return tx.Scan(nil, lower, upper, fn)
+	}
+	if scanned := read(scan); !slices.Equal(scanned, got) {
 		t.Errorf("Scan reads %q, and LookupRange %q, want the same keys", scanned, got)
 	}
 	s.expired = dberr.New(reasons.SnapshotExpired, "the transaction held its snapshot past the limit")
@@ -569,4 +588,82 @@ func TestLookupRangeReadsAsScanAndRecordsNoRead(t *testing.T) {
 	}
 	err := tx.LookupRange([]byte("a"), nil, func(_, _ []byte) error { return nil })
 	wantReason(t, "a LookupRange after the check", err, reasons.SnapshotExpired)
+}
+
+// namedSource is a source of reads whose name is the name of a table. It
+// counts the calls of ReadName.
+type namedSource struct {
+	table string
+	calls int
+}
+
+func (s *namedSource) ReadName() ReadName {
+	s.calls++
+	return ReadName{Schema: "public", Object: s.table, KeyType: "PRIMARY KEY", RangeColumns: []string{"id"}}
+}
+
+// The record of the reads names each read by its source, and asks a source
+// for its name once for each statement that reads through it. A range that
+// a statement read before keeps the name of its first source, and a read
+// with no source has no name. The names do not count in the account of the
+// transaction. A request that reads only the record of an idempotency key
+// names no read.
+func TestTheRecordNamesEachReadByItsSource(t *testing.T) {
+	tx := New(newSnapshot(3, "a", "1", "b", "2"), &counter{}, request(t))
+	first, second := &namedSource{table: "first"}, &namedSource{table: "second"}
+	scan := func(src Source, lower, upper string) {
+		t.Helper()
+		if err := tx.Scan(src, []byte(lower), []byte(upper), func(_, _ []byte) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx.Statement(0)
+	scan(first, "a", "b")
+	if _, _, err := tx.Get(first, []byte("b")); err != nil {
+		t.Fatal(err)
+	}
+	scan(second, "a", "b")
+	scan(second, "c", "d")
+	if _, _, err := tx.Get(nil, []byte("e")); err != nil {
+		t.Fatal(err)
+	}
+	tx.Statement(1)
+	scan(first, "f", "g")
+	recount(t, "the reads with sources", tx)
+	if first.calls != 2 || second.calls != 1 {
+		t.Errorf("the record asked the first source %d times and the second %d times for their names, want 2 and 1", first.calls, second.calls)
+	}
+	tx.Put([]byte("w"), []byte("1"))
+	if _, _, err := tx.Request(); err != nil {
+		t.Fatal(err)
+	}
+	named := func(table string) ReadName {
+		return ReadName{Schema: "public", Object: table, KeyType: "PRIMARY KEY", RangeColumns: []string{"id"}}
+	}
+	for i, want := range []Conflicted{
+		{Step: 0, InStep: true, Name: named("first"), Named: true},
+		{Step: 0, InStep: true, Name: named("first"), Named: true},
+		{Step: 0, InStep: true, Name: named("second"), Named: true},
+		{Step: 0, InStep: true},
+		{Step: 1, InStep: true, Name: named("first"), Named: true},
+	} {
+		if got := tx.Conflicted(i); !reflect.DeepEqual(got, want) {
+			t.Errorf("the read %d of the request is %+v, want %+v", i, got, want)
+		}
+	}
+
+	keyed := New(newSnapshot(3), &counter{}, request(t))
+	if _, _, err := keyed.Get(first, []byte("k")); err != nil {
+		t.Fatal(err)
+	}
+	if err := keyed.Record(commitrequest.Mark{Key: []byte("r"), Value: commitrequest.LeaderTime}); err != nil {
+		t.Fatal(err)
+	}
+	req, _, err := keyed.Request()
+	if err != nil || len(req.Reads) != 1 {
+		t.Fatalf("the request of a transaction with a record alone = %+v, %v, want one read", req, err)
+	}
+	if got := keyed.Conflicted(0); !reflect.DeepEqual(got, Conflicted{}) {
+		t.Errorf("the read of the record of the idempotency key is %+v, want no statement and no name", got)
+	}
 }

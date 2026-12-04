@@ -32,7 +32,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 )
 
 // Plan is the plan of a statement: *Select, *Explain, *Insert, *Update,
@@ -207,27 +209,15 @@ func Build(s bind.Statement) Plan {
 	panic("plan: a bound statement of an unknown kind")
 }
 
-// Read is a read of a table by a statement, as EXPLAIN shows it.
+// Read is a read of a table by a statement, as EXPLAIN shows it: the kind
+// of its object, and its name, which a conflict on the read gives too. The
+// Path of a read is the name by which the statement reads the table: its
+// alias, or its name, or the path of a read of a path, such as
+// e.manager.manager. It is empty for the read of a check of a link.
 type Read struct {
 	// ObjectType is TABLE.
 	ObjectType string
-	// Schema is the name of the namespace of the table, and Object the name
-	// of the table.
-	Schema, Object string
-	// KeyType is the kind of the key that the read uses: PRIMARY KEY,
-	// UNIQUE, INDEX, or REF, the key of a REF column.
-	KeyType string
-	// KeyName is the name of the unique constraint, of the index, or of the
-	// REF column whose key the read uses. It is empty for the primary key.
-	KeyName string
-	// RangeColumns are the columns of the key, from the first, up to the
-	// last column that a condition narrows. It is empty when no condition
-	// narrows the range.
-	RangeColumns []string
-	// Path is the name by which the statement reads the table: its alias,
-	// or its name, or the path of a read of a path, such as
-	// e.manager.manager. It is empty for the read of a check of a link.
-	Path string
+	txn.ReadName
 	// Check is true for the read of a check of a link, which reads the key
 	// of the row that a link names, or the range of the rows that point to
 	// a row that the statement removes.
@@ -279,9 +269,21 @@ func Reads(p Plan) []Read {
 // pathRead returns the read of the path p, as EXPLAIN shows it: a read of
 // one key of the primary key of its target.
 func pathRead(p *bind.Path) Read {
-	def := p.Target.Def
-	pos, _ := def.ColumnIndex(def.PrimaryKey.Columns[0])
-	return Read{ObjectType: "TABLE", Schema: p.Target.Schema, Object: p.Target.Object, KeyType: "PRIMARY KEY", RangeColumns: []string{def.Columns[pos].Name}, Path: p.Name}
+	return Read{ObjectType: "TABLE", ReadName: (*pathSource)(p).ReadName()}
+}
+
+// PathSource returns the source of the reads of the path p: the reads of the
+// rows that its values name.
+func PathSource(p *bind.Path) txn.Source { return (*pathSource)(p) }
+
+// pathSource is a path, as the source of its reads.
+type pathSource bind.Path
+
+// ReadName returns the name of the read of the path, as EXPLAIN shows it.
+func (p *pathSource) ReadName() txn.ReadName {
+	n := txn.ReadName{Schema: p.Target.Schema, Object: p.Target.Object, Path: p.Name}
+	n.KeyType, n.KeyName, n.RangeColumns = access.KeyName(p.Target.Def, access.Key{Kind: access.PrimaryKey}, 1)
+	return n
 }
 
 // Scans returns the scans of the plan p, in the order in which their tables
