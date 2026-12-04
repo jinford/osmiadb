@@ -218,7 +218,7 @@ func (b *binder) pathTable(def *catalog.Table, schema, object string) Table {
 	if testport.Enabled && testport.Defect(defectIgnoresTenant) {
 		tn = tenant.ID{}
 	}
-	return Table{Table: access.Table{Def: def, Name: schema + "." + object, Tenant: tn}, Schema: schema, Object: object, As: object}
+	return Table{Table: access.Table{Def: def, Name: schema + "." + object, Tenant: tn}.Prepare(), Schema: schema, Object: object, As: object}
 }
 
 // path returns the Path of the statement that follows the value of the
