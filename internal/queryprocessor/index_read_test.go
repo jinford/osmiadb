@@ -3,6 +3,7 @@ package queryprocessor
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -72,6 +73,34 @@ func TestAReadByAnIndexReturnsTheRowsOfAReadWithoutIt(t *testing.T) {
 		explained := query(t, l, "EXPLAIN SELECT id FROM idx WHERE "+where)
 		if len(explained.Rows) != 1 || !types.Equal(explained.Rows[0][3], str("INDEX")) {
 			t.Errorf("EXPLAIN of the read of idx WHERE %s = %v, want a read by an index", where, explained.Rows)
+		}
+	}
+}
+
+// A read by an index gives its rows in the order of the index, and then of
+// the primary key, so a query in that order needs no sort: it returns the
+// rows of the same query on the table without the index, in the same
+// order. A column with one value in the ranges orders no row, a column in
+// descending order has NULL first, and a column in ascending order has NULL
+// last. A correlated subquery reads so for each row around it.
+func TestAReadByAnIndexInTheOrderOfOrderByReturnsTheRowsInThatOrder(t *testing.T) {
+	l := newEnv(t, true).start(t, &fixedClock{t0})
+	batch(t, l, createTwins...)
+	for _, q := range []string{
+		"SELECT id FROM %s WHERE n > 1 ORDER BY n DESC, s, id",
+		"SELECT id FROM %s WHERE n = 2 ORDER BY s, id",
+		"SELECT id FROM %s WHERE n = 2 ORDER BY s NULLS FIRST, id",
+		"SELECT id FROM %s WHERE n = 2 ORDER BY s DESC, id",
+		"SELECT id FROM %s WHERE n = 2 AND s > 'a' ORDER BY s",
+		"SELECT id FROM %s WHERE s > 'a' ORDER BY s, id",
+		"SELECT id FROM %s WHERE s IS NULL ORDER BY id",
+		"SELECT id FROM %s WHERE s IS NULL ORDER BY s, id DESC",
+		"SELECT t.id, ARRAY(SELECT u.id FROM %[1]s AS u WHERE u.n = t.n ORDER BY u.s, u.id) AS same FROM %[1]s AS t ORDER BY t.id",
+	} {
+		want := query(t, l, fmt.Sprintf(q, "plain"))
+		got := query(t, l, fmt.Sprintf(q, "idx"))
+		if len(want.Rows) == 0 || !reflect.DeepEqual(got.Rows, want.Rows) {
+			t.Errorf("the rows of %s = %v, want the rows of plain %v", fmt.Sprintf(q, "idx"), got.Rows, want.Rows)
 		}
 	}
 }

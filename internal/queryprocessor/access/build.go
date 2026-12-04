@@ -49,7 +49,7 @@ func (t *rows) BuildDelete(c catalog.Reader, key []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	values, err := decodeKey(old.Def, key)
+	values, err := old.rowDecoder().decodeKey(old.Def, key)
 	if err != nil {
 		return nil, err
 	}

@@ -328,8 +328,12 @@ func (b *binder) compileArrayQuery(e *syntax.ArrayQuery, sc *scope) (*Expr, erro
 			var elems []types.Value
 			size := 0
 			err := env.Queries.Run(q, row, env, func(r []types.Value, _ int) (bool, error) {
-				if err := hold(access.ValuesSize(r)); err != nil {
-					return false, err
+				// The run of a subquery that is not fixed counts the row
+				// itself, and hold counts nothing.
+				if q.Fixed() {
+					if err := hold(access.ValuesSize(r)); err != nil {
+						return false, err
+					}
 				}
 				v := r[0]
 				if !one {

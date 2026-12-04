@@ -161,30 +161,97 @@ func TestTheRangesOfAnArrayTakeTheFirstConditionOnItsElements(t *testing.T) {
 	}
 }
 
-// A sort by the columns of the primary key is left out only for a scan by
-// the primary key: a scan by another key gives the rows in the order of
-// that key.
-func TestOnlyAScanByThePrimaryKeyGivesTheOrderOfTheKey(t *testing.T) {
+// A query leaves out its sort when the scan of its first table gives the
+// rows in the order of ORDER BY: a scan by the primary key in the order of
+// its columns, and a scan by another key in the order of the columns of the
+// key, and then of the primary key. A column that a condition of the ranges
+// fixes to one value orders no row, so ORDER BY can leave it out, or name
+// it anywhere. An item in the other direction of the key, or with NULL on
+// the other side of a column that allows NULL, needs the sort. A
+// multi-valued index orders its rows by no column from its Array column on.
+// A correlated subquery leaves out its sort as a query does.
+func TestAQueryLeavesOutTheSortWhenItsScanGivesTheOrder(t *testing.T) {
 	tbl := keyed(t)
-	for where, sorted := range map[string]bool{
-		"a = 1":     false,
-		"c = 1":     true,
-		"d IS NULL": true,
+	desc := catalog.NewTable(7)
+	for _, c := range []catalog.Column{
+		{Name: "a", Type: types.Of(types.Int64)},
+		{Name: "g", Type: nullable(t, types.Of(types.Int64))},
+		{Name: "h", Type: types.Of(types.Int64)},
 	} {
-		p := planOf(t, tbl, "SELECT * FROM t WHERE "+where+" ORDER BY a, b", nil)
-		var sorts []Node
-		var walk func(n Node)
-		walk = func(n Node) {
-			if _, ok := n.(*Sort); ok {
-				sorts = append(sorts, n)
-			}
-			for _, in := range n.Inputs() {
-				walk(in)
-			}
-		}
-		walk(p.(*Select).Root)
-		if got := len(sorts) > 0; got != sorted {
-			t.Errorf("the plan of WHERE %s ORDER BY a, b sorts: %t, want %t", where, got, sorted)
+		if _, err := desc.AddColumn(c.Name, c.Type); err != nil {
+			t.Fatal(err)
 		}
 	}
+	if err := desc.SetPrimaryKey("_pkey", []catalog.ColumnID{1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := desc.AddIndex("ix_gh", []catalog.IndexColumn{{ID: 2, Descending: true}, {ID: 3}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		tbl    *catalog.Table
+		where  string
+		order  string
+		sorted bool
+	}{
+		{tbl, "TRUE", "a, b", false},
+		{tbl, "TRUE", "b", true},
+		{tbl, "a = 1", "a, b", false},
+		{tbl, "a = 1", "b", false},
+		{tbl, "a = 1", "b, a", false},
+		{tbl, "a IN (1)", "b", false},
+		{tbl, "a = 1", "b DESC", true},
+		{tbl, "a IN (1, 2)", "b", true},
+		{tbl, "a > 1", "b", true},
+		{tbl, "c = 1", "a, b", false},
+		{tbl, "c = 1", "b", true},
+		{tbl, "c > 1", "a, b", true},
+		{tbl, "c > 1", "c, a, b", false},
+		{tbl, "d IS NULL", "a, b", false},
+		{tbl, "f = 1 AND c > 2", "c, a", false},
+		{tbl, "f = 1 AND c > 2", "c DESC", true},
+		{tbl, "f = 1 AND c > 2", "a", true},
+		{tbl, "c = 1 AND d > 2", "d, a, b", false},
+		{tbl, "c = 1 AND d > 2", "d NULLS FIRST", true},
+		{tbl, "c = 1 AND d > 2", "d DESC", true},
+		{tbl, "has(e, 'x') AND c = 1", "c", false},
+		{tbl, "has(e, 'x') AND c = 1", "a, b", true},
+		{desc, "g > 1", "g DESC, h, a", false},
+		{desc, "g > 1", "g DESC NULLS LAST", true},
+		{desc, "g > 1", "g", true},
+		{desc, "g > 1", "g DESC, a", true},
+	} {
+		sql := "SELECT * FROM t WHERE " + c.where + " ORDER BY " + c.order
+		if got := sorts(planOf(t, c.tbl, sql, nil)); got != c.sorted {
+			t.Errorf("the plan of %s sorts: %t, want %t", sql, got, c.sorted)
+		}
+	}
+	for sql, sorted := range map[string]bool{
+		"SELECT ARRAY(SELECT x.b FROM t AS x WHERE x.a = t.a ORDER BY x.b) AS bs FROM t":      false,
+		"SELECT ARRAY(SELECT x.b FROM t AS x WHERE x.a = t.a ORDER BY x.b DESC) AS bs FROM t": true,
+	} {
+		if got := sorts(planOf(t, tbl, sql, nil)); got != sorted {
+			t.Errorf("the plan of %s sorts: %t, want %t", sql, got, sorted)
+		}
+	}
+}
+
+// sorts reports whether a node of the plan p or of its subqueries is a
+// Sort.
+func sorts(p Plan) bool {
+	found := false
+	var walk func(n Node)
+	walk = func(n Node) {
+		if _, ok := n.(*Sort); ok {
+			found = true
+		}
+		for _, in := range n.Inputs() {
+			walk(in)
+		}
+	}
+	walk(p.(*Select).Root)
+	for _, n := range Subqueries(p) {
+		walk(n)
+	}
+	return found
 }

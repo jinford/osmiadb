@@ -5,6 +5,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // A statement reads the ranges of each scan and of each path through a
@@ -17,13 +18,21 @@ import (
 // read ranges, and the working memory of each run are those of a read
 // without it.
 
-// cursor is the cursor of one scan or path of a statement.
+// cursor is the cursor of one scan or path of a statement, which the first
+// read of the scan or the path opens, and the slices in which the reads of
+// a scan build their ranges.
 type cursor struct {
-	// tx is the transaction of the statement, whose Scan reads through the
-	// cursor.
-	tx cursorTxn
-	// busy is true while a read of the cursor runs. A read of the same scan
-	// or path inside it, which no plan makes, reads without the cursor.
+	// tx is the Txn whose Scan reads through the cursor c, or nil before
+	// the first read.
+	tx access.Txn
+	c  txn.ReadCursor
+	// ranges holds the slices of the ranges of a read of a scan. A read
+	// reuses the slices of the read before it.
+	ranges rangeBuffer
+	// busy is true while a read of the scan or the path runs. A read of the
+	// same scan or path inside it, such as a scan of the query of a WITH
+	// that a join reads twice, reads without the cursor, and builds its
+	// ranges in slices of its own.
 	busy bool
 }
 
@@ -35,7 +44,7 @@ type cursorTxn struct {
 
 // Scan calls fn with each key from lower up to upper and its value, as the
 // Scan of the Txn does, through the cursor.
-func (t cursorTxn) Scan(src txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+func (t *cursorTxn) Scan(src txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
 	return t.c.Scan(src, lower, upper, fn)
 }
 
@@ -43,24 +52,46 @@ func (t cursorTxn) Scan(src txn.Source, lower, upper []byte, fn func(key, value 
 // cursors of a statement.
 type pathCursor int
 
-// through returns the Txn through which a read of the scan or the path key
-// reads, and the function that ends the read. The first read of key opens
-// its cursor.
-func (r *run) through(key any) (access.Txn, func(), error) {
+// claim starts a read of the scan or the path key, and returns its cursor,
+// or nil when a read of key runs: the read inside it reads without the
+// cursor. release ends the read.
+func (r *run) claim(key any) *cursor {
 	c := r.cursors[key]
-	if c == nil {
-		tc, err := r.tx.Cursor()
-		if err != nil {
-			return nil, nil, err
-		}
-		c = &cursor{tx: cursorTxn{Txn: r.tx, c: tc}}
+	switch {
+	case c == nil:
+		c = &cursor{}
 		r.cursors[key] = c
-	}
-	if c.busy {
-		return r.tx, func() {}, nil
+	case c.busy:
+		return nil
 	}
 	c.busy = true
-	return c.tx, func() { c.busy = false }, nil
+	return c
+}
+
+// release ends the read that claimed c, which is nil for a read without a
+// cursor: c keeps no value of the ranges of the read.
+func (c *cursor) release() {
+	if c != nil {
+		c.ranges.reset()
+		c.busy = false
+	}
+}
+
+// reader returns the Txn through which the read that claimed c reads: the
+// cursor, which the first read opens, or the Txn of the statement when c is
+// nil.
+func (r *run) reader(c *cursor) (access.Txn, error) {
+	if c == nil {
+		return r.tx, nil
+	}
+	if c.tx == nil {
+		tc, err := r.tx.Cursor()
+		if err != nil {
+			return nil, err
+		}
+		c.c, c.tx = tc, &cursorTxn{Txn: r.tx, c: tc}
+	}
+	return c.tx, nil
 }
 
 // closeCursors closes the cursors of the statement of r, and returns the
@@ -68,8 +99,37 @@ func (r *run) through(key any) (access.Txn, func(), error) {
 func (r *run) closeCursors() error {
 	var errs []error
 	for key, c := range r.cursors {
-		errs = append(errs, c.tx.c.Close())
+		if c.c != nil {
+			errs = append(errs, c.c.Close())
+		}
 		delete(r.cursors, key)
 	}
 	return errors.Join(errs...)
+}
+
+// rangeBuffer holds the slices in which values builds the ranges of a scan:
+// the columns, the lists of the values of their conditions of equality, and
+// those values. A read of the scan reuses them, unless they grew over
+// rangeBufferValues values: they are not in the working memory of the
+// statement after the read.
+type rangeBuffer struct {
+	columns []access.Column
+	equal   [][]types.Value
+	values  []types.Value
+}
+
+// rangeBufferValues is the most values for which a rangeBuffer keeps its
+// slices for the next read.
+const rangeBufferValues = 64
+
+// reset empties b for the next read.
+func (b *rangeBuffer) reset() {
+	if cap(b.values) > rangeBufferValues {
+		*b = rangeBuffer{}
+		return
+	}
+	clear(b.columns)
+	clear(b.equal)
+	clear(b.values)
+	b.columns, b.equal, b.values = b.columns[:0], b.equal[:0], b.values[:0]
 }

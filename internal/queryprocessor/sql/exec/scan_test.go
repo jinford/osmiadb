@@ -83,7 +83,7 @@ func TestTheValuesOfAnInCountInTheWorkingMemoryOfTheScan(t *testing.T) {
 			t.Fatal(err)
 		}
 		scope := acct.Scope()
-		_, ok, err := values(r, nil, &bind.Env{Work: acct}, func() *account.Statement { return scope })
+		_, ok, err := values(r, nil, &bind.Env{Work: acct}, func() *account.Statement { return scope }, &rangeBuffer{})
 		var e *dberr.Error
 		switch {
 		case c.ok && (err != nil || !ok || scope.Memory() != int64(size)):
@@ -99,7 +99,7 @@ func TestTheValuesOfAnInCountInTheWorkingMemoryOfTheScan(t *testing.T) {
 	_, ok, err := values(rangeOf(t, "a = 1 AND b IN (2)"), nil, &bind.Env{}, func() *account.Statement {
 		t.Fatal("the values of conditions of one value count in the working memory")
 		return nil
-	})
+	}, &rangeBuffer{})
 	if err != nil || !ok {
 		t.Errorf("the values of conditions of one value = %v, %v; want the range", ok, err)
 	}
@@ -169,7 +169,7 @@ func TestTheValuesOfARangeFollowTheirConditions(t *testing.T) {
 	} {
 		r, ok, err := values(indexedRangeOf(t, c.where), nil, &bind.Env{}, func() *account.Statement {
 			return account.NewRequest(t.Context(), tenant.ID{}, account.User).Transaction(func() error { return nil }).Statement()
-		})
+		}, &rangeBuffer{})
 		var got [][]types.Value
 		for _, col := range r.Columns {
 			got = append(got, col.Equal...)
@@ -199,7 +199,7 @@ func TestTheElementsOfHasAnyCountInTheWorkingMemoryOfTheScan(t *testing.T) {
 			t.Fatal(err)
 		}
 		scope := acct.Scope()
-		_, ok, err := values(r, nil, &bind.Env{Work: acct}, func() *account.Statement { return scope })
+		_, ok, err := values(r, nil, &bind.Env{Work: acct}, func() *account.Statement { return scope }, &rangeBuffer{})
 		var e *dberr.Error
 		switch {
 		case c.ok && (err != nil || !ok || scope.Memory() != int64(size)):

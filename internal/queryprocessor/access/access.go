@@ -111,6 +111,9 @@ type Table struct {
 	// read, or nil for a statement that only reads the table, or whose
 	// table has no link and is the target of none.
 	Links *Links
+	// decoder is the decoder of the rows of the table that Prepare made,
+	// or nil.
+	decoder *rowDecoder
 }
 
 // EveryTenant reports whether the statement reads the rows of every tenant

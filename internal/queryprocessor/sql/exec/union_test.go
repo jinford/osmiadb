@@ -165,10 +165,10 @@ func TestAWithScanRunsItsQueryAgainAtEachRun(t *testing.T) {
 		if err != nil || !slices.Equal(got, []string{"5", "6"}) || r.acct.Memory() != 0 {
 			t.Fatalf("the WithScan %d levels up = %v with %q, and holds %d bytes after it; want 5 and 6, and 0 bytes", up, err, got, r.acct.Memory())
 		}
-		e := query.envs[len(query.envs)-1]
+		e, f := query.envs[len(query.envs)-1], query.frames[len(query.frames)-1]
 		switch {
-		case up == 0 && (e.Outer == nil || e.Outer.Row != nil || e.Outer.Outer != near):
-			t.Errorf("the query of a WithScan in the level of the WITH has the frames %+v, want a frame with no row, and then the frames of the level", e.Outer)
+		case up == 0 && (e.Outer == nil || f.Row != nil || f.Outer != near):
+			t.Errorf("the query of a WithScan in the level of the WITH has the frame %+v, want a frame with no row, and then the frames of the level", f)
 		case up > 0 && e.Outer != want:
 			t.Errorf("the query of a WithScan %d levels up has the frame %+v, want %+v", up, e.Outer, want)
 		}
