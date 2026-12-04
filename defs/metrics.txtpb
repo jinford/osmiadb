@@ -334,7 +334,7 @@ metrics {
   type: METRIC_TYPE_COUNTER
   labels: "action"
   labels: "reason"
-  description: "The number of operations that failed in `Settle`. `action` is `ACK`, `NAK`, `TERM`, or `EXTEND`. When the whole RPC is refused, `osmia_rpc_requests_total` counts it"
+  description: "The number of operations that failed in `Settle`. `action` is `ACK`, `NAK`, `TERM`, `CANCEL`, or `EXTEND`. When the whole RPC is refused, `osmia_rpc_requests_total` counts it"
   nodes: METRIC_NODES_LEADER
 }
 metrics {

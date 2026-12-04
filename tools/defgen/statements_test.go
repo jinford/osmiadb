@@ -20,11 +20,10 @@ func TestRendersTheStatements(t *testing.T) {
 		"| Operational control | × | × | ○ | × |\n",
 		// The statements with the same count and rows share a row.
 		"| `SELECT`, `EXPLAIN` | The number of the rows that it returns | The rows of the result |\n",
-		"| `CANCEL` | The number of the events that it canceled (0 or 1) | None |\n",
 		"| `CREATE TOKEN` | None (returns `0`) | One row with the column `token` (`STRING`) |\n",
 		// The statements that return neither a count nor rows are the last
 		// row.
-		"| `TRUNCATE TABLE`, `ACK`, `NAK`, `TERM`, `SEEK CONSUMER`,",
+		"| `TRUNCATE TABLE`, `CANCEL`, `ACK`, `NAK`, `TERM`, `SEEK CONSUMER`,",
 		"`BEGIN`, `COMMIT`, `ROLLBACK` | None (returns `0`) | None |\n<!-- defgen end: defs/statements.txtpb#results -->\n",
 	} {
 		if !strings.Contains(doc, row) {

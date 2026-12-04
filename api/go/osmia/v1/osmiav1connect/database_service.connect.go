@@ -104,7 +104,7 @@ type DatabaseServiceClient interface {
 	Transaction(context.Context) (DatabaseServiceTransactionClientStream, error)
 	// Consumer subscription. Delivery is a pull with credits, and it has backpressure.
 	Consume(context.Context) (DatabaseServiceConsumeClientStream, error)
-	// Settlement outside a transaction. It sends one or more Ack, Nak, Term, or Extend actions.
+	// Settlement outside a transaction. It sends one or more Ack, Nak, Term, Cancel, or Extend actions.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
 	// Statement for operational control. It is not a transaction. It sends exactly one statement.
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
@@ -221,7 +221,7 @@ type DatabaseServiceHandler interface {
 	Transaction(context.Context, DatabaseServiceTransactionServerStream) error
 	// Consumer subscription. Delivery is a pull with credits, and it has backpressure.
 	Consume(context.Context, DatabaseServiceConsumeServerStream) error
-	// Settlement outside a transaction. It sends one or more Ack, Nak, Term, or Extend actions.
+	// Settlement outside a transaction. It sends one or more Ack, Nak, Term, Cancel, or Extend actions.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
 	// Statement for operational control. It is not a transaction. It sends exactly one statement.
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)

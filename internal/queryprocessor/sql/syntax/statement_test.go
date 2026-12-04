@@ -238,7 +238,7 @@ func TestStatementKinds(t *testing.T) {
 		{"DELETE FROM t", statements.Delete},
 		{"TRUNCATE TABLE t", statements.TruncateTable},
 		{"EMIT INTO s TYPE 'a'", statements.Emit},
-		{"CANCEL FROM s NAMED 'n'", statements.Cancel},
+		{"CANCEL ?", statements.Cancel},
 		{"ACK ?", statements.Ack},
 		{"NAK ? DELAY INTERVAL '10 minutes'", statements.Nak},
 		{"TERM ? REASON 'invalid order'", statements.Term},

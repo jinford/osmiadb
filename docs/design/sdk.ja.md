@@ -24,6 +24,7 @@ OsmiaDB の公式 SDK（パッケージ名 `osmiadb`）は、対応するすべ�
 
 * **対話型トランザクション（主な入り口）：** コールバック関数を受け取る API（例：`db.Transaction(ctx, opts, func(tx) error)`）を提供する。競合（`ABORTED`）や一時的な接続断（`UNAVAILABLE`）が発生した場合は、コールバック関数ごと自動でやり直す。コールバックがエラーを返した場合やパニックした場合はロールバックする。
 * **一括トランザクション：** 複数の SQL 文、`assert`、構造化 `AppendBatch`、構造化 `EmitMutation`、`Settlement` を 1 回の `ExecuteTx` に束ねて送る API を提供する。
+* **未可視イベントのリース延長：** `VISIBLE AFTER` で発行された `receipt` について、処理の実行中に期限が切れる前に自動で `Settle`（`Extend`）を送り続けるヘルパーを提供する（[未可視イベントの `receipt` と `EXTEND`](streams.ja.md#未可視イベントの-receipt-と-extend)）。
 * **読み取り専用クエリ：** `Query` ストリームをイテレータまたはカーソルとして提供する。
 * **運用制御の文とジョブ待機：** 運用制御の文を 1 つ、`Control` で送る API を提供する。冪等キーは付けない。やり直しの規則は、[文の送り方](sql.ja.md#文の送り方)にある。また、DDL / DML ジョブの登録後に `system.jobs` を監視して完了（`SUCCEEDED` / `FAILED` / `KILLED`）まで待つヘルパー（例：`db.WaitJob(ctx, jobID)`）を提供する。
 * テナント ID は各トランザクションやクエリの呼び出しオプションで指定する。接続オブジェクトに可変のテナント状態は持たせない（[対話型トランザクションでの指定](tenants.ja.md#対話型トランザクションでの指定)）。テナント ID を、認証情報から補わない（[テナント ID を指定できる認証情報](tenants.ja.md#テナント-id-を指定できる認証情報)）。

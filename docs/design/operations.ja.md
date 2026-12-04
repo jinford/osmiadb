@@ -191,7 +191,7 @@
 | `osmia_consumer_blocked_ordering_keys` | gauge | `schema_name`, `consumer_name` | The number of ordering keys that are stopped while they wait for a settlement | leader |
 | `osmia_consumer_delivered_events_total` | counter | `schema_name`, `consumer_name` | The number of deliveries. Redeliveries are included | leader |
 | `osmia_consumer_settled_events_total` | counter | `schema_name`, `consumer_name`, `action` | The number of settlements. `action` is `ACK`, `NAK`, or `TERM` | leader |
-| `osmia_settle_failures_total` | counter | `action`, `reason` | The number of operations that failed in `Settle`. `action` is `ACK`, `NAK`, `TERM`, or `EXTEND`. When the whole RPC is refused, `osmia_rpc_requests_total` counts it | leader |
+| `osmia_settle_failures_total` | counter | `action`, `reason` | The number of operations that failed in `Settle`. `action` is `ACK`, `NAK`, `TERM`, `CANCEL`, or `EXTEND`. When the whole RPC is refused, `osmia_rpc_requests_total` counts it | leader |
 | `osmia_consumer_expired_deliveries_total` | counter | `schema_name`, `consumer_name` | The number of deliveries that passed `ack_wait` | leader |
 | `osmia_consumer_dropped_unconsumed_events_total` | counter | `schema_name`, `consumer_name` | The number of events that were deleted before they were consumed | leader |
 | `osmia_consumer_dead_letter_events` | gauge | `schema_name`, `consumer_name` | The number of events in the DLQ | leader |

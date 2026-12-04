@@ -297,8 +297,8 @@ Table・セカンダリ索引・Stream セグメント・Consumer の状態・St
 | EV-1 | `event_id` はインスタンス全体で一意であり、変わらない。`seq` は同じ Stream かつ同じテナントのイベントの中、およびテナントなしのイベントの中で一意であり、コミット順に増える | [識別子](streams.ja.md#識別子) |
 | EV-2 | コミットしたイベントは、フィルタが一致する各 Consumer で、完了か DLQ になるまで、配信の対象であり続ける。その前になくなるのは、仕様が定めた削除のときだけである | [イベントの状態](consumers.ja.md#イベントの状態) |
 | EV-3 | `ACK` をコミットしたイベントは、`SEEK` をしない限り、その Consumer に再び配信しない。DLQ のイベントは、`REDRIVE` をしない限り、配信しない | [イベントの状態](consumers.ja.md#イベントの状態) |
-| EV-4 | 1 つの Consumer で、1 つのイベントの有効な `receipt` は、同時に 1 つまでである。無効な `receipt` による決着と `EXTEND` は、成功しない | [`receipt`](consumers.ja.md#receipt) |
-| EV-5 | イベントは、`visible_at` より前に、配信されず、`FROM <stream>` に現れない。`CANCEL` をコミットしたイベントは、配信されない。同じ Stream、同じテナント、同じ名前の、まだ見えていないイベントは、1 つまでである | [時刻指定のイベント](streams.ja.md#時刻指定のイベント) |
+| EV-4 | 1 つの Consumer で、1 つのイベントの有効な `receipt` は、同時に 1 つまでである。無効な `receipt` による決着、`CANCEL`、`EXTEND` は、成功しない | [`receipt`](consumers.ja.md#receipt)、[未可視イベントの `receipt` と `EXTEND`](streams.ja.md#未可視イベントの-receipt-と-extend) |
+| EV-5 | イベントは、`visible_at` より前に、配信されず、`FROM <stream>` に現れない。`CANCEL` をコミットしたイベントは、配信されない。まだ見えていないイベントの `receipt` は、見えるようになった後と `CANCEL` の後は無効である。同じ Stream、同じテナント、同じ名前の、まだ見えていないイベントは、1 つまでである | [時刻指定のイベント](streams.ja.md#時刻指定のイベント)、[`CANCEL`](streams.ja.md#cancel) |
 | EV-6 | 1 つの Consumer で、同じ順序キーのイベントが、同時に 2 件以上、処理中にならない。同じ順序キーのイベントは、見えるようになった順に配信する | [順序キーによる直列配信](consumers.ja.md#順序キーによる直列配信) |
 | EV-7 | テナントごとの処理中のイベントの数は、`max_inflight_per_tenant` を超えない | [配信と順序](consumers.ja.md#配信と順序) |
 | EV-8 | 同じ Data Shard に属し、配信できるイベントを持ち続けている 2 つのテナントについて、その間に配信した件数の差は、1 を超えない | [配信と順序](consumers.ja.md#配信と順序) |
