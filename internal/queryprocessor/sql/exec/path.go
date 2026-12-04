@@ -50,10 +50,15 @@ func (r *run) Follow(p *bind.Path, v types.Value) ([]types.Value, bool, error) {
 	key := access.Range{Key: access.Key{Kind: access.PrimaryKey}, Columns: []access.Column{{Equal: [][]types.Value{{v}}}}}
 	var row []types.Value
 	size, found := 0, false
-	err := access.Scan(r.tx, r.acct, t, key, plan.PathSource(p), func(read access.Row, n int) (bool, error) {
+	tx, done, err := r.through(pathCursor(p.Index))
+	if err != nil {
+		return nil, false, err
+	}
+	err = access.Scan(tx, r.acct, t, key, plan.PathSource(p), func(read access.Row, n int) (bool, error) {
 		row, size, found = read.Values, n, true
 		return false, nil
 	})
+	done()
 	if err != nil {
 		return nil, false, err
 	}

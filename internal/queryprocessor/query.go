@@ -3,6 +3,7 @@ package queryprocessor
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -98,8 +99,12 @@ type queryRead struct {
 	// err is the error of each read after the view closed:
 	// SNAPSHOT_EXPIRED, or errQueryEnded.
 	err error
-	// closeErr is the error of the close of the view.
+	// closeErr is the error of the close of the view, and of the cursors
+	// that were open then.
 	closeErr error
+	// cursors holds the cursors of the query that are open. The close of
+	// the view closes them first.
+	cursors []*queryCursor
 	// write is the error of a write of the executor, which a query does
 	// not make.
 	write error
@@ -157,6 +162,18 @@ func (q *queryRead) LookupRange(lower, upper []byte, fn func(key, value []byte) 
 // read the chunk. A query records no read, so it has no use for the source
 // of the read.
 func (q *queryRead) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return q.chunks(lower, upper, fn, func(v View) scanner { return v })
+}
+
+// scanner scans the keys of a range.
+type scanner interface {
+	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+}
+
+// chunks calls fn with each key from lower up to upper and its value, as
+// Scan does, and reads each chunk through the scanner that by gives for
+// the view.
+func (q *queryRead) chunks(lower, upper []byte, fn func(key, value []byte) error, by func(v View) scanner) error {
 	for {
 		var (
 			// buf holds the keys and the values of the chunk, and ends
@@ -166,7 +183,7 @@ func (q *queryRead) Scan(_ txn.Source, lower, upper []byte, fn func(key, value [
 			next []byte
 		)
 		err := q.read(func(v View) error {
-			err := v.Scan(lower, upper, func(key, value []byte) error {
+			err := by(v).Scan(lower, upper, func(key, value []byte) error {
 				if len(ends) > 0 && (len(ends) == 2*queryChunkKeys || len(buf) >= queryChunkBytes) {
 					next = append([]byte(nil), key...)
 					return errChunkFull
@@ -198,6 +215,55 @@ func (q *queryRead) Scan(_ txn.Source, lower, upper []byte, fn func(key, value [
 		}
 		lower = next
 	}
+}
+
+// Cursor returns a cursor that reads its ranges in chunks, as Scan does,
+// through one cursor of the view. The close of the view closes it, so a
+// read after that fails as Scan does.
+func (q *queryRead) Cursor() (txn.ReadCursor, error) {
+	var c *queryCursor
+	err := q.read(func(v View) error {
+		vc, err := v.Cursor()
+		if err != nil {
+			return err
+		}
+		c = &queryCursor{q: q, c: vc}
+		q.cursors = append(q.cursors, c)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// queryCursor is a cursor of a query.
+type queryCursor struct {
+	q *queryRead
+	// c is the cursor of the view, or nil after it closed. The mutex of q
+	// guards it.
+	c txn.Cursor
+}
+
+// Scan calls fn with each key from lower up to upper and its value, as
+// queryRead.Scan does.
+func (c *queryCursor) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return c.q.chunks(lower, upper, fn, func(View) scanner { return c.c })
+}
+
+// Close closes the cursor of the view, unless the close of the view closed
+// it, and returns the error of its close.
+func (c *queryCursor) Close() error {
+	q := c.q
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if c.c == nil {
+		return nil
+	}
+	err := c.c.Close()
+	c.c = nil
+	q.cursors = slices.DeleteFunc(q.cursors, func(o *queryCursor) bool { return o == c })
+	return err
 }
 
 // Put does not write, because a query only reads. Check refuses the
@@ -328,6 +394,12 @@ var errQueryEnded = errors.New("the query read its view after its end")
 // its catalog, and closes its view. Each later read fails with err. The
 // caller holds mu.
 func (q *queryRead) closeView(err error) {
-	q.closeErr = q.snapshot.Close()
+	var errs []error
+	for _, c := range q.cursors {
+		errs = append(errs, c.c.Close())
+		c.c = nil
+	}
+	q.cursors = nil
+	q.closeErr = errors.Join(append(errs, q.snapshot.Close())...)
 	q.view, q.err = nil, err
 }

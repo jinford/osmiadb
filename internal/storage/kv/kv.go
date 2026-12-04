@@ -60,11 +60,26 @@ type Reader interface {
 // deleted on the disk, so the caller closes it when it no longer reads.
 type View interface {
 	Reader
+	// Cursor returns a Cursor of the View. The caller closes the Cursor
+	// before the View.
+	Cursor() (Cursor, error)
 	// Applied returns the applied record of the last batch that had one
 	// before the View, or nil when no batch had one.
 	Applied() ([]byte, error)
 	// Close releases the View. After Close, every method of the View returns
 	// ErrClosed.
+	Close() error
+}
+
+// Cursor reads ranges of a View one after another, each as Reader.Scan
+// reads it. It keeps what it read open between the reads, so a read of a
+// range near the range before it reads less: the reads of ranges in the
+// order of their keys move forward through the data. A Cursor is for one
+// goroutine. Close releases it, and returns the first error of a read of
+// the data. The type is an alias of an interface with no name, so that
+// another package declares the same type without an import of this one.
+type Cursor = interface {
+	Scan(lower, upper []byte, fn func(key, value []byte) error) error
 	Close() error
 }
 

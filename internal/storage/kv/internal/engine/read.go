@@ -90,10 +90,29 @@ func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) erro
 		}
 	}()
 	w := &walker{e: e, state: s.state, fn: fn}
+	srcs, w.dels = e.sources(s, r)
+	m := &merge{srcs: srcs, items: make([]base.Item, len(srcs))}
+	for i, src := range srcs {
+		if src.First() {
+			m.items[i] = src.Item()
+			m.h = append(m.h, i)
+			continue
+		}
+		if err := src.Err(); err != nil {
+			return err
+		}
+	}
+	return w.walk(m, r.Upper)
+}
+
+// sources returns the sources of a walk of the snapshot s over the range r:
+// each memtable, from the newest, and each run, from the newest, with the
+// range deletions of each memtable in r. The caller closes the sources.
+func (e *Engine) sources(s *Snapshot, r base.Range) (srcs []base.Iterator, dels []*memtable.Deletions) {
 	for _, m := range s.mems {
-		src, dels := m.walk(s.readSeq(), r)
+		src, d := m.walk(s.readSeq(), r)
 		srcs = append(srcs, src)
-		w.dels = append(w.dels, dels)
+		dels = append(dels, d)
 	}
 	runs := s.state.Runs(0)
 	for i := len(runs) - 1; i >= 0; i-- {
@@ -104,20 +123,7 @@ func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) erro
 			srcs = append(srcs, &runIter{e: e, run: run, bounds: r})
 		}
 	}
-	m := &merge{srcs: srcs}
-	for i, src := range srcs {
-		if src.First() {
-			m.h = append(m.h, i)
-			continue
-		}
-		if err := src.Err(); err != nil {
-			return err
-		}
-	}
-	if len(m.h) == 1 {
-		return w.walkOne(m.h[0], srcs[m.h[0]])
-	}
-	return w.walkMerged(m)
+	return srcs, dels
 }
 
 // walker gives the items of the sources of a walk to fn.
@@ -151,28 +157,40 @@ func (w *walker) hidden(i int, key []byte) bool {
 	return false
 }
 
-// walkOne calls fn with each item of src, the source i, that has a value
-// and that no newer range deletion hides, from the item at which src is.
-func (w *walker) walkOne(i int, src base.Iterator) error {
+// walk calls fn with the items of the sources of m before upper, from the
+// items at which the sources in its heap are, which m.items holds. A source
+// that has an item at upper or after it stays at that item.
+func (w *walker) walk(m *merge, upper base.Upper) error {
+	if len(m.h) == 1 {
+		i := m.h[0]
+		return w.walkOne(i, m.srcs[i], upper)
+	}
+	return w.walkMerged(m, upper)
+}
+
+// walkOne calls fn with each item of src, the source i, before upper that
+// has a value and that no newer range deletion hides, from the item at which
+// src is.
+func (w *walker) walkOne(i int, src base.Iterator, upper base.Upper) error {
 	for ok := true; ok; ok = src.Next() {
-		if err := w.emit(i, src.Item()); err != nil {
+		it := src.Item()
+		if !upper.After(it.Key) {
+			return nil
+		}
+		if err := w.emit(i, it); err != nil {
 			return err
 		}
 	}
 	return src.Err()
 }
 
-// walkMerged calls fn with the newest item of each key of the sources of m,
-// in the order of the keys, when it has a value and no newer range deletion
-// hides it.
-func (w *walker) walkMerged(m *merge) error {
-	m.items = make([]base.Item, len(m.srcs))
-	for _, i := range m.h {
-		m.items[i] = m.srcs[i].Item()
-	}
+// walkMerged calls fn with the newest item of each key of the sources of m
+// before upper, in the order of the keys, when it has a value and no newer
+// range deletion hides it.
+func (w *walker) walkMerged(m *merge, upper base.Upper) error {
 	heap.Init(m)
 	var key []byte
-	for m.Len() > 0 {
+	for m.Len() > 0 && upper.After(m.items[m.h[0]].Key) {
 		top := m.h[0]
 		if err := w.emit(top, m.items[top]); err != nil {
 			return err
@@ -269,7 +287,9 @@ var _ base.Iterator = (*runIter)(nil)
 // First moves to the first item.
 func (r *runIter) First() bool { return r.SeekGE(r.bounds.Lower) }
 
-// SeekGE moves to the first item whose key is not before key.
+// SeekGE moves to the first item whose key is not before key. When key is
+// in the slice whose iterator is open, it seeks that iterator, which keeps
+// the blocks that it holds.
 func (r *runIter) SeekGE(key []byte) bool {
 	if r.err != nil {
 		return false
@@ -280,8 +300,39 @@ func (r *runIter) SeekGE(key []byte) bool {
 	// The upper bounds of the slices grow, so the slices that end after key
 	// are the last ones.
 	ss := r.run.Slices()
-	r.i = sort.Search(len(ss), func(i int) bool { return ss[i].Range.Upper.After(key) })
-	return r.settle(key)
+	i := sort.Search(len(ss), func(i int) bool { return ss[i].Range.Upper.After(key) })
+	if r.it == nil || i != r.i {
+		r.i = i
+		return r.settle(key)
+	}
+	if r.it.SeekGE(key) {
+		return true
+	}
+	if err := r.it.Err(); err != nil {
+		return r.fail(err)
+	}
+	if r.endsAtUpper() {
+		return false
+	}
+	r.i++
+	return r.settle(nil)
+}
+
+// SetUpper makes u the upper bound of the items of r, so that a walk to the
+// end of a range loads no block after it. The iterator is at no item until
+// the next seek.
+func (r *runIter) SetUpper(u base.Upper) {
+	r.bounds.Upper = u
+	if r.it == nil || r.err != nil {
+		return
+	}
+	if rng, ok := intersect(r.run.Slices()[r.i].Range, r.bounds); ok {
+		r.it.SetUpper(rng.Upper)
+		return
+	}
+	if err := r.closeIter(); err != nil {
+		r.fail(err)
+	}
 }
 
 // Next moves to the next item.
@@ -295,8 +346,19 @@ func (r *runIter) Next() bool {
 	if err := r.it.Err(); err != nil {
 		return r.fail(err)
 	}
+	if r.endsAtUpper() {
+		return false
+	}
 	r.i++
 	return r.settle(nil)
+}
+
+// endsAtUpper reports whether the slice i ends after the upper bound of r.
+// Then its iterator stopped at the bound, and every slice after it starts
+// past the bound, so r keeps the iterator, and the blocks that it holds,
+// for a later seek.
+func (r *runIter) endsAtUpper() bool {
+	return base.CompareUpper(r.bounds.Upper, r.run.Slices()[r.i].Range.Upper) < 0
 }
 
 // settle opens the slice i, and the slices after it, until one of them has
@@ -334,6 +396,9 @@ func (r *runIter) settle(key []byte) bool {
 		}
 		if err := r.it.Err(); err != nil {
 			return r.fail(err)
+		}
+		if r.endsAtUpper() {
+			return false
 		}
 		key = nil
 	}

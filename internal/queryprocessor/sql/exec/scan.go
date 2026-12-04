@@ -195,7 +195,12 @@ func (r *run) scan(s *plan.Scan, env *bind.Env, left []types.Value, fn func(row 
 	if err != nil || !ok {
 		return err
 	}
-	return access.Scan(r.tx, r.acct, s.Table.Table, rng, s, func(row access.Row, size int) (bool, error) {
+	tx, done, err := r.through(s)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return access.Scan(tx, r.acct, s.Table.Table, rng, s, func(row access.Row, size int) (bool, error) {
 		more, err := fn(row, size)
 		if err != nil || !more {
 			return false, err

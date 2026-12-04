@@ -47,6 +47,9 @@ type frame struct {
 	// hasAfter is false, the block is the first of its level.
 	after    []byte
 	hasAfter bool
+	// child is the position in idx of the child that the frame below, or
+	// the data block, holds, or -1 when it holds none.
+	child int
 }
 
 var _ base.Iterator = (*Iter)(nil)
@@ -54,7 +57,10 @@ var _ base.Iterator = (*Iter)(nil)
 // Iter returns an iterator over the items whose keys are in rng.
 func (r *Reader) Iter(rng base.Range) *Iter {
 	it := &Iter{r: r, rng: rng, frames: make([]frame, r.tail.Height)}
-	it.frames[0] = frame{idx: r.root, off: r.tail.Root.Offset}
+	for l := range it.frames {
+		it.frames[l].child = -1
+	}
+	it.frames[0].idx, it.frames[0].off = r.root, r.tail.Root.Offset
 	return it
 }
 
@@ -62,6 +68,9 @@ func (r *Reader) Iter(rng base.Range) *Iter {
 func (it *Iter) First() bool { return it.SeekGE(it.rng.Lower) }
 
 // SeekGE moves to the first item in the range whose key is not before key.
+// It loads a block only when the search leads to a child other than the one
+// that the iterator holds, so a seek near the last one reads, decodes, and
+// checks no block again.
 func (it *Iter) SeekGE(key []byte) bool {
 	if it.err != nil {
 		return false
@@ -87,7 +96,7 @@ func (it *Iter) SeekGE(key []byte) bool {
 		return false
 	}
 	for l := range it.frames {
-		if !it.load(l) {
+		if f := &it.frames[l]; f.child != f.pos && !it.load(l) {
 			return false
 		}
 		if l+1 < len(it.frames) {
@@ -100,6 +109,14 @@ func (it *Iter) SeekGE(key []byte) bool {
 		return it.nextBlock()
 	}
 	return it.inRange()
+}
+
+// SetUpper makes u the upper bound of the range. u is not after the upper
+// bound of the range that Iter gave. The iterator is at no item until the
+// next seek.
+func (it *Iter) SetUpper(u base.Upper) {
+	it.rng.Upper = u
+	it.at = false
 }
 
 // Next moves to the next item in the range.
@@ -154,6 +171,7 @@ func (it *Iter) inRange() bool {
 // smallest key of the child is after the separator before it.
 func (it *Iter) load(level int) bool {
 	f := &it.frames[level]
+	f.child = -1
 	h := f.idx.Handle(f.pos)
 	it.sep = f.idx.AppendSeparator(it.sep[:0], f.pos)
 	after, hasAfter := f.after, f.hasAfter
@@ -167,7 +185,7 @@ func (it *Iter) load(level int) bool {
 			return it.fail(h, err)
 		}
 		c.blk.Release()
-		c.blk, c.idx = blk, idx
+		c.blk, c.idx, c.child = blk, idx, -1
 		c.off, c.after, c.hasAfter = h.Offset, after, hasAfter
 		last := c.idx.AppendSeparator(it.kbuf[:0], c.idx.Len()-1)
 		if !bytes.Equal(last, it.sep) {
@@ -179,6 +197,7 @@ func (it *Iter) load(level int) bool {
 				return it.fail(h, corrupted("the first separator of an index block is not after the separator before its handle"))
 			}
 		}
+		f.child = f.pos
 		return true
 	}
 	data, blk, err := it.r.readData(h, f.off)
@@ -198,6 +217,7 @@ func (it *Iter) load(level int) bool {
 	if !hasAfter && !bytes.Equal(first, it.r.props.Smallest) {
 		return it.fail(h, corrupted("the first key of the first data block is not the smallest key of the properties"))
 	}
+	f.child = f.pos
 	return true
 }
 

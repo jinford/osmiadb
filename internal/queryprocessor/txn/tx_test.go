@@ -74,6 +74,26 @@ func (s *memSnapshot) Taken() time.Time  { return time.Time{} }
 func (s *memSnapshot) Check() error      { return s.expired }
 func (s *memSnapshot) Close() error      { return nil }
 
+// Cursor returns a Cursor whose reads are the scans of s, and which counts
+// its reads and its closes.
+func (s *memSnapshot) Cursor() (Cursor, error) { return &memCursor{s: s}, nil }
+
+// memCursor is the Cursor of a memSnapshot.
+type memCursor struct {
+	s             *memSnapshot
+	scans, closes int
+}
+
+func (c *memCursor) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	c.scans++
+	return c.s.Scan(lower, upper, fn)
+}
+
+func (c *memCursor) Close() error {
+	c.closes++
+	return nil
+}
+
 // counter gives the object IDs after the highest one, and the numbers of
 // the counters after the highest number of each.
 type counter struct {
@@ -588,6 +608,61 @@ func TestLookupRangeReadsAsScanAndRecordsNoRead(t *testing.T) {
 	}
 	err := tx.LookupRange([]byte("a"), nil, func(_, _ []byte) error { return nil })
 	wantReason(t, "a LookupRange after the check", err, reasons.SnapshotExpired)
+}
+
+// A Cursor of a transaction reads each range as Scan reads it: the writes of
+// the transaction over its snapshot, and the record of the read of the
+// range with its source. It reads the snapshot through one Cursor of the snapshot, which
+// its Close closes. After the transaction held its snapshot past the limit,
+// it fails as Scan does.
+func TestACursorReadsAsScan(t *testing.T) {
+	s := newSnapshot(1, "a", "1", "b", "2", "c", "3", "d", "4")
+	scanned := New(s, &counter{}, request(t))
+	cursed := New(s, &counter{}, request(t))
+	for _, tx := range []*Tx{scanned, cursed} {
+		tx.Put([]byte("bb"), []byte("5"))
+		tx.Delete([]byte("c"))
+		tx.Put([]byte("a"), []byte("6"))
+	}
+	c, err := cursed.Cursor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &namedSource{table: "t"}
+	ranges := [][2]string{{"a", "c"}, {"c", "e"}, {"a", "b"}, {"bb", ""}}
+	for _, r := range ranges {
+		read := func(scan func(src Source, lower, upper []byte, fn func(key, value []byte) error) error) []string {
+			t.Helper()
+			var upper []byte
+			if r[1] != "" {
+				upper = []byte(r[1])
+			}
+			var got []string
+			if err := scan(src, []byte(r[0]), upper, func(key, value []byte) error {
+				got = append(got, string(key)+"="+string(value))
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		if got, want := read(c.Scan), read(scanned.Scan); !slices.Equal(got, want) {
+			t.Errorf("the cursor reads %q in [%q, %q), want %q as Scan", got, r[0], r[1], want)
+		}
+	}
+	if !reflect.DeepEqual(cursed.Reads(), scanned.Reads()) {
+		t.Errorf("the cursor records the reads %v, want %v as Scan", cursed.Reads(), scanned.Reads())
+	}
+	s.expired = dberr.New(reasons.SnapshotExpired, "the transaction held its snapshot past the limit")
+	err = c.Scan(src, []byte("a"), nil, func(_, _ []byte) error { return nil })
+	wantReason(t, "a read of the cursor after the expiry", err, reasons.SnapshotExpired)
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sc := c.(*txCursor).state.c.(*memCursor)
+	if sc.scans != len(ranges) || sc.closes != 1 {
+		t.Errorf("the cursor of the snapshot read %d ranges and closed %d times, want %d and 1", sc.scans, sc.closes, len(ranges))
+	}
 }
 
 // namedSource is a source of reads whose name is the name of a table. It
