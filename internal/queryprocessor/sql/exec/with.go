@@ -16,20 +16,19 @@ func init() { register((*run).withScan) }
 // nodes hold in the working memory of the statement until it ends, and
 // then releases them, as the run of a subquery does.
 func (r *run) withScan(n *plan.WithScan, env *bind.Env, _ []types.Value, out emit) error {
-	// The frame of the level that has the WITH: the query binds as a
-	// subquery of that level.
-	outer := &bind.Frame{Outer: env.Outer}
+	s := r.enter(n.Query)
+	defer s.exit()
+	s.env = *env
 	if n.Up > 0 {
-		outer = env.Outer
 		for range n.Up - 1 {
-			outer = outer.Outer
+			s.env.Outer = s.env.Outer.Outer
 		}
+	} else {
+		// The frame of the level that has the WITH: the query binds as a
+		// subquery of that level.
+		s.frame = bind.Frame{Outer: env.Outer}
+		s.env.Outer = &s.frame
 	}
-	sub := *r
-	sub.acct = r.acct.Scope()
-	defer sub.acct.Release()
-	inner := *env
-	inner.Outer = outer
-	inner.Queries = &sub
-	return sub.rows(r.subqueries[n.Query], &inner, nil, out)
+	s.env.Queries = &s.run
+	return s.run.rows(r.subqueries[n.Query], &s.env, nil, out)
 }

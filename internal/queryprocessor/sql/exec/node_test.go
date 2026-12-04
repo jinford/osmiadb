@@ -31,11 +31,14 @@ type probe struct {
 	query *bind.Subquery
 	// starts counts the runs, and passed the rows that the runs passed.
 	starts, passed int
-	// envs holds the Env of each run, and lefts a copy of its left row,
-	// when trace is true.
-	trace bool
-	envs  []*bind.Env
-	lefts [][]types.Value
+	// envs holds a copy of the Env of each run, frames a copy of its first
+	// outer frame, or the zero Frame, and lefts a copy of its left row,
+	// when trace is true. The run of a subquery resets its Env and its
+	// frame for the next run, so a copy shows them as the run had them.
+	trace  bool
+	envs   []bind.Env
+	frames []bind.Frame
+	lefts  [][]types.Value
 	// err is the error of each run after its rows, or nil.
 	err error
 }
@@ -57,7 +60,12 @@ func init() {
 	register(func(r *run, n *probe, env *bind.Env, left []types.Value, out emit) error {
 		n.starts++
 		if n.trace {
-			n.envs = append(n.envs, env)
+			n.envs = append(n.envs, *env)
+			var f bind.Frame
+			if env.Outer != nil {
+				f = *env.Outer
+			}
+			n.frames = append(n.frames, f)
 			// The left row is the row of the node only while the node runs.
 			n.lefts = append(n.lefts, slices.Clone(left))
 		}
@@ -85,7 +93,7 @@ func slot(k int) *bind.Expr { return new(bind.Expr).Stored(k) }
 // newRunOf returns a statement with the nodes subqueries of its subqueries.
 func newRunOf(t *testing.T, subqueries ...plan.Node) *run {
 	r := sortRun(t, func() error { return nil })
-	r.subqueries = subqueries
+	r.statement = newStatement(nil, nil, subqueries)
 	return r
 }
 
@@ -488,14 +496,14 @@ func TestTheExecutorRunsASubqueryForARowInARunOfItsOwn(t *testing.T) {
 	if outer.starts != 3 || inner.starts != 3 {
 		t.Errorf("the nodes of the subqueries ran %d and %d times, want 3 each", outer.starts, inner.starts)
 	}
-	e := outer.envs[0]
-	if e == env || e.Outer == nil || text(e.Outer.Row) != "11" || e.Outer.Outer != far || e.Params[0].AsInt64() != 42 || e.Work != env.Work || e.Queries == bind.QueryRunner(r) || outer.lefts[0] != nil {
-		t.Errorf("the Env of the run is %+v, want the row 11, then the frames of the Env of the expression, and its parameters and its account of the work", e)
+	e, f := outer.envs[0], outer.frames[0]
+	if e.Outer == nil || e.Outer == env.Outer || text(f.Row) != "11" || f.Outer != far || e.Params[0].AsInt64() != 42 || e.Work != env.Work || e.Queries == bind.QueryRunner(r) || outer.lefts[0] != nil {
+		t.Errorf("the Env of the run is %+v with the frame %+v, want the row 11, then the frames of the Env of the expression, and its parameters and its account of the work", e, f)
 	}
 	// The run of the subquery 1 has the left row of the node that ran it as
 	// its first frame, and then the frames of the run around it.
-	if in := inner.envs[0]; in.Outer == nil || in.Outer.Row != nil || in.Outer.Outer != e.Outer {
-		t.Errorf("the Env of the run inside a run has the frames %+v, want the frames of the run around it after its own", in.Outer)
+	if in := inner.frames[0]; inner.envs[0].Outer == nil || in.Row != nil || in.Outer != e.Outer {
+		t.Errorf("the Env of the run inside a run has the frame %+v, want the frames of the run around it after its own", in)
 	}
 	failed := errors.New("the receiver failed")
 	if err := r.Run(&bind.Subquery{Index: 0}, row, env, func([]types.Value, int) (bool, error) { return false, failed }); !errors.Is(err, failed) || r.acct.Memory() != 7 {
