@@ -53,7 +53,7 @@ func TestACheckConstraintRejectsARowThatMakesItFalse(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t,
 				sqlStep(createCheckedOrders),
-				sqlStep("INSERT INTO orders VALUES (1, 0, NULL, 1, 1), (2, 10, 49, 1, 2)"),
+				sqlStep("INSERT INTO orders (id, amount, discount, lo, hi) VALUES (1, 0, NULL, 1, 1), (2, 10, 49, 1, 2)"),
 			)
 			amount := wantCheckViolation("public.orders", "_amount_check")
 			discount := wantCheckViolation("public.orders", "_discount_check")
@@ -62,14 +62,14 @@ func TestACheckConstraintRejectsARowThatMakesItFalse(t *testing.T) {
 				sql  string
 				want failure
 			}{
-				{"INSERT INTO orders VALUES (3, -1, NULL, 1, 1)", amount},
-				{"INSERT INTO orders VALUES (3, 1, 50, 1, 1)", discount},
-				{"INSERT INTO orders VALUES (3, 1, NULL, 2, 1)", ordered},
-				{"INSERT INTO orders VALUES (3, 1, NULL, 1, 1), (4, -1, NULL, 1, 1)", amount},
+				{"INSERT INTO orders (id, amount, discount, lo, hi) VALUES (3, -1, NULL, 1, 1)", amount},
+				{"INSERT INTO orders (id, amount, discount, lo, hi) VALUES (3, 1, 50, 1, 1)", discount},
+				{"INSERT INTO orders (id, amount, discount, lo, hi) VALUES (3, 1, NULL, 2, 1)", ordered},
+				{"INSERT INTO orders (id, amount, discount, lo, hi) VALUES (3, 1, NULL, 1, 1), (4, -1, NULL, 1, 1)", amount},
 				{"UPDATE orders SET amount = amount - 5", amount},
 				{"UPDATE orders SET discount = 50 WHERE id = 1", discount},
 				{"UPDATE orders SET lo = hi + 1 WHERE id = 2", ordered},
-				{"INSERT INTO orders SELECT id + 10, amount - 10, discount, lo, hi FROM orders", amount},
+				{"INSERT INTO orders (id, amount, discount, lo, hi) SELECT id + 10, amount - 10, discount, lo, hi FROM orders", amount},
 				{"INSERT INTO orders (id, amount, lo, hi) VALUES (3, 1, 1, 0)", ordered},
 			} {
 				cl.fails(t, tc.want, sqlStep(tc.sql))
@@ -80,7 +80,7 @@ func TestACheckConstraintRejectsARowThatMakesItFalse(t *testing.T) {
 			cl.batch(t,
 				sqlStep("INSERT INTO orders (id, amount, lo, hi) VALUES (3, 5, 2, 2)"),
 				sqlStep("UPDATE orders SET discount = NULL, lo = 0"),
-				sqlStep("INSERT INTO orders SELECT id + 10, amount, 0, lo, hi FROM orders"),
+				sqlStep("INSERT INTO orders (id, amount, discount, lo, hi) SELECT id + 10, amount, 0, lo, hi FROM orders"),
 			)
 			want = []*osmiav1.Row{
 				checkedOrder(1, 0, -1, 0, 1), checkedOrder(2, 10, -1, 0, 2), checkedOrder(3, 5, -1, 0, 2),
@@ -92,13 +92,13 @@ func TestACheckConstraintRejectsARowThatMakesItFalse(t *testing.T) {
 				cl = newClient(t, s, c.entryPoint)
 				cl.checkBoth(t, "SELECT * FROM orders", nil, checkedOrdersColumns, want, false)
 			}
-			cl.fails(t, amount, sqlStep("INSERT INTO orders VALUES (4, -1, NULL, 1, 1)"))
+			cl.fails(t, amount, sqlStep("INSERT INTO orders (id, amount, discount, lo, hi) VALUES (4, -1, NULL, 1, 1)"))
 			cl.fails(t, ordered, sqlStep("UPDATE orders SET hi = -1 WHERE id = 3"))
 
 			cl.batch(t, sqlStep("CREATE TABLE ratios (id INT64, d INT64, PRIMARY KEY (id), CHECK (10 / d > 1))"))
-			cl.fails(t, failure{code: connect.CodeOutOfRange, reason: "DIVISION_BY_ZERO"}, sqlStep("INSERT INTO ratios VALUES (1, 0)"))
-			cl.fails(t, wantCheckViolation("public.ratios", "_d_check"), sqlStep("INSERT INTO ratios VALUES (1, 10)"))
-			cl.batch(t, sqlStep("INSERT INTO ratios VALUES (1, 2)"))
+			cl.fails(t, failure{code: connect.CodeOutOfRange, reason: "DIVISION_BY_ZERO"}, sqlStep("INSERT INTO ratios (id, d) VALUES (1, 0)"))
+			cl.fails(t, wantCheckViolation("public.ratios", "_d_check"), sqlStep("INSERT INTO ratios (id, d) VALUES (1, 10)"))
+			cl.batch(t, sqlStep("INSERT INTO ratios (id, d) VALUES (1, 2)"))
 		},
 	})
 }
@@ -140,18 +140,18 @@ func TestCreateTableNamesItsCheckConstraints(t *testing.T) {
 			// The condition reads b before a, and the name has the order of
 			// the table. The second constraint on the same columns gets 1.
 			cl.batch(t, sqlStep("CREATE TABLE pairs (id INT64, a INT64, b INT64, PRIMARY KEY (id), CHECK (b > a), CHECK (a + b > 0))"))
-			cl.batch(t, sqlStep("INSERT INTO pairs VALUES (1, 1, 2)"))
-			cl.fails(t, wantCheckViolation("public.pairs", "_a_b_check"), sqlStep("INSERT INTO pairs VALUES (2, 2, 1)"))
-			cl.fails(t, wantCheckViolation("public.pairs", "_a_b_check1"), sqlStep("INSERT INTO pairs VALUES (2, -2, -1)"))
+			cl.batch(t, sqlStep("INSERT INTO pairs (id, a, b) VALUES (1, 1, 2)"))
+			cl.fails(t, wantCheckViolation("public.pairs", "_a_b_check"), sqlStep("INSERT INTO pairs (id, a, b) VALUES (2, 2, 1)"))
+			cl.fails(t, wantCheckViolation("public.pairs", "_a_b_check1"), sqlStep("INSERT INTO pairs (id, a, b) VALUES (2, -2, -1)"))
 
 			cl.batch(t, sqlStep("CREATE TABLE closed (id INT64, PRIMARY KEY (id), CHECK (1 > 2), CHECK (id > 0))"))
-			cl.fails(t, wantCheckViolation("public.closed", "_check"), sqlStep("INSERT INTO closed VALUES (1)"))
+			cl.fails(t, wantCheckViolation("public.closed", "_check"), sqlStep("INSERT INTO closed (id) VALUES (1)"))
 
 			// The name _<56 letters>_check has 63 bytes, and a second
 			// constraint on the column would be _<56 letters>_check1.
 			long := strings.Repeat("c", 56)
 			cl.batch(t, sqlStep(fmt.Sprintf("CREATE TABLE edge (id INT64, %s INT64, PRIMARY KEY (id), CHECK (%s > 0))", long, long)))
-			cl.fails(t, wantCheckViolation("public.edge", "_"+long+"_check"), sqlStep("INSERT INTO edge VALUES (1, 0)"))
+			cl.fails(t, wantCheckViolation("public.edge", "_"+long+"_check"), sqlStep("INSERT INTO edge (id, "+long+") VALUES (1, 0)"))
 			invalidValue := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
 			cl.fails(t, invalidValue, sqlStep(fmt.Sprintf("CREATE TABLE over (id INT64, %s INT64, PRIMARY KEY (id), CHECK (%s > 0), CHECK (%s < 9))", long, long, long)))
 			cl.fails(t, invalidValue, sqlStep("CREATE TABLE over (id INT64, "+strings.Repeat("d", 31)+" INT64, "+strings.Repeat("e", 31)+" INT64, PRIMARY KEY (id), CHECK ("+strings.Repeat("d", 31)+" < "+strings.Repeat("e", 31)+"))"))
@@ -159,7 +159,7 @@ func TestCreateTableNamesItsCheckConstraints(t *testing.T) {
 			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "constraint", "objectName": "over.k"}},
 				sqlStep("CREATE TABLE over (id INT64, n INT64, PRIMARY KEY (id), CONSTRAINT k UNIQUE (n), CONSTRAINT k CHECK (n > 0))"))
 			cl.batch(t, sqlStep(fmt.Sprintf("CREATE TABLE over (id INT64, %s INT64, PRIMARY KEY (id), CHECK (%s > 0), CONSTRAINT second CHECK (%s < 9))", long, long, long)))
-			cl.fails(t, wantCheckViolation("public.over", "second"), sqlStep("INSERT INTO over VALUES (1, 9)"))
+			cl.fails(t, wantCheckViolation("public.over", "second"), sqlStep("INSERT INTO over (id, "+long+") VALUES (1, 9)"))
 		},
 	})
 }
@@ -230,9 +230,9 @@ func TestATableHasAtMost64CheckConstraints(t *testing.T) {
 				return b.String() + ")"
 			}
 			cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}, sqlStep(create(65)))
-			cl.batch(t, sqlStep(create(64)), sqlStep("INSERT INTO many VALUES (1, 64)"))
-			cl.fails(t, wantCheckViolation("public.many", "_n_check"), sqlStep("INSERT INTO many VALUES (2, 0)"))
-			cl.fails(t, wantCheckViolation("public.many", "_n_check63"), sqlStep("INSERT INTO many VALUES (2, 63)"))
+			cl.batch(t, sqlStep(create(64)), sqlStep("INSERT INTO many (id, n) VALUES (1, 64)"))
+			cl.fails(t, wantCheckViolation("public.many", "_n_check"), sqlStep("INSERT INTO many (id, n) VALUES (2, 0)"))
+			cl.fails(t, wantCheckViolation("public.many", "_n_check63"), sqlStep("INSERT INTO many (id, n) VALUES (2, 63)"))
 		},
 	})
 }
@@ -256,8 +256,8 @@ func TestACheckConditionOverTheComputedValueLimitFails(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep("CREATE TABLE doubled (id INT64, body STRING, PRIMARY KEY (id), CHECK (byte_length(body || body) > 0))"))
 			over := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "computed_value"}}
-			cl.fails(t, over, sqlStep("INSERT INTO doubled VALUES (1, ?)", stringValue(body)))
-			cl.batch(t, sqlStep("INSERT INTO doubled VALUES (1, 'a')"))
+			cl.fails(t, over, sqlStep("INSERT INTO doubled (id, body) VALUES (1, ?)", stringValue(body)))
+			cl.batch(t, sqlStep("INSERT INTO doubled (id, body) VALUES (1, 'a')"))
 			cl.fails(t, over, sqlStep("UPDATE doubled SET body = ?", stringValue(body)))
 			columns := []*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "body", Type: "STRING"}}
 			cl.checkBoth(t, "SELECT * FROM doubled", nil, columns, []*osmiav1.Row{values(int64Value(1), stringValue("a"))}, false)

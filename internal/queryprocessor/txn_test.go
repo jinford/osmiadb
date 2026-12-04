@@ -286,7 +286,7 @@ func TestABatchReadsItsOwnWritesAndLaterReadersReadTheCommit(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
 	res := batch(t, l,
 		step(createT),
-		step("INSERT INTO t VALUES (?, ?, ?), (1, 'a', NULL)", i64(2), str("b"), types.BoolValue(true)),
+		step("INSERT INTO t (id, name, ok) VALUES (?, ?, ?), (1, 'a', NULL)", i64(2), str("b"), types.BoolValue(true)),
 		step("SELECT * FROM t"))
 	want := [][]types.Value{row(i64(1), str("a"), types.Null()), row(i64(2), str("b"), types.BoolValue(true))}
 	if r := res[0]; r.Count != 0 || r.Columns != nil {
@@ -492,7 +492,7 @@ func TestTheLeaderTimeDoesNotGoBackFromTheLastEntry(t *testing.T) {
 func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 	e := newEnv(t, true)
 	l := e.start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	for _, c := range []struct {
 		name  string
 		steps []Step
@@ -502,7 +502,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"too many values of parameters", []Step{step("SELECT * FROM t", i64(1))}, reasons.InvalidRequest},
 		{"a statement of operational control", []Step{step("PAUSE JOB j")}, reasons.InvalidRequest},
 		{"BEGIN", []Step{step("BEGIN")}, reasons.InvalidRequest},
-		{"an upsert that changes its row twice", []Step{step("INSERT INTO t VALUES (2, 'b', NULL), (2, 'c', NULL) ON CONFLICT (id) DO UPDATE SET name = excluded.name")}, reasons.InvalidRequest},
+		{"an upsert that changes its row twice", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL), (2, 'c', NULL) ON CONFLICT (id) DO UPDATE SET name = excluded.name")}, reasons.InvalidRequest},
 		{"UPDATE IN BACKGROUND", []Step{step("UPDATE t SET name = 'b' IN BACKGROUND")}, reasons.Unimplemented},
 		{"a RETURNING that fails", []Step{step("DELETE FROM t RETURNING 1 / (id - 1)")}, reasons.DivisionByZero},
 		{"a read of a table that the batch dropped", []Step{step("DROP TABLE t"), step("SELECT * FROM t")}, reasons.ObjectNotFound},
@@ -517,16 +517,16 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"a DEFAULT that reads a column", []Step{step("CREATE TABLE u (id INT64, n INT64 DEFAULT id, PRIMARY KEY (id))")}, reasons.InvalidRequest},
 		{"a primary key of JSON", []Step{step("CREATE TABLE u (id JSON, PRIMARY KEY (id))")}, reasons.InvalidRequest},
 		{"two columns with one name", []Step{step("CREATE TABLE u (id INT64, id STRING, PRIMARY KEY (id))")}, reasons.ObjectAlreadyExists},
-		{"NULL in a column without NULL", []Step{step("INSERT INTO t VALUES (2, NULL, NULL)")}, reasons.NotNullViolation},
+		{"NULL in a column without NULL", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, NULL, NULL)")}, reasons.NotNullViolation},
 		{"a missing column", []Step{step("INSERT INTO t (id, nope) VALUES (2, 1)")}, reasons.ObjectNotFound},
 		{"a column without a value", []Step{step("INSERT INTO t (id) VALUES (2)")}, reasons.NotNullViolation},
-		{"a literal of another type", []Step{step("INSERT INTO t VALUES (TRUE, 'a', NULL)")}, reasons.TypeMismatch},
-		{"a parameter of another type", []Step{step("INSERT INTO t VALUES (?, 'a', NULL)", str("2"))}, reasons.TypeMismatch},
-		{"an integer out of range", []Step{step("INSERT INTO t VALUES (99999999999999999999, 'a', NULL)")}, reasons.ValueOutOfRange},
-		{"a row with too few values", []Step{step("INSERT INTO t VALUES (2, 'a')")}, reasons.InvalidRequest},
-		{"a primary key that exists", []Step{step("INSERT INTO t VALUES (2, 'a', NULL)"), step("INSERT INTO t VALUES (1, 'b', NULL)")}, reasons.UniqueViolation},
-		{"a primary key twice in one statement", []Step{step("INSERT INTO t VALUES (2, 'a', NULL), (2, 'b', NULL)")}, reasons.UniqueViolation},
-		{"a failure after DDL", []Step{step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO u VALUES (NULL)")}, reasons.NotNullViolation},
+		{"a literal of another type", []Step{step("INSERT INTO t (id, name, ok) VALUES (TRUE, 'a', NULL)")}, reasons.TypeMismatch},
+		{"a parameter of another type", []Step{step("INSERT INTO t (id, name, ok) VALUES (?, 'a', NULL)", str("2"))}, reasons.TypeMismatch},
+		{"an integer out of range", []Step{step("INSERT INTO t (id, name, ok) VALUES (99999999999999999999, 'a', NULL)")}, reasons.ValueOutOfRange},
+		{"a row with too few values", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'a')")}, reasons.InvalidRequest},
+		{"a primary key that exists", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'a', NULL)"), step("INSERT INTO t (id, name, ok) VALUES (1, 'b', NULL)")}, reasons.UniqueViolation},
+		{"a primary key twice in one statement", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'a', NULL), (2, 'b', NULL)")}, reasons.UniqueViolation},
+		{"a failure after DDL", []Step{step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO u (id) VALUES (NULL)")}, reasons.NotNullViolation},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := e.log.CommittedLSN()
@@ -541,7 +541,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		name, sql string
 		want      reasons.Error
 	}{
-		{"INSERT", "INSERT INTO t VALUES (2, 'a', NULL)", reasons.InvalidRequest},
+		{"INSERT", "INSERT INTO t (id, name, ok) VALUES (2, 'a', NULL)", reasons.InvalidRequest},
 		{"CREATE TABLE", "CREATE TABLE u (id INT64, PRIMARY KEY (id))", reasons.InvalidRequest},
 		{"EXPLAIN of CREATE TABLE", "EXPLAIN CREATE TABLE u (id INT64, PRIMARY KEY (id))", reasons.InvalidRequest},
 	} {

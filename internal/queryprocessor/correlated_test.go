@@ -80,8 +80,8 @@ func ordersAndLines(t *testing.T, l *Processor) {
 		step("CREATE TABLE o (id INT64, x INT64, PRIMARY KEY (id))"),
 		step("CREATE TABLE l (oid INT64, n INT64, PRIMARY KEY (oid, n))"),
 		step("CREATE TABLE log (id INT64, PRIMARY KEY (id))"),
-		step("INSERT INTO o VALUES (1, 1), (2, 0), (3, 1), (4, 0)"),
-		step("INSERT INTO l VALUES (1, 1), (1, 2), (3, 1), (4, 1)"),
+		step("INSERT INTO o (id, x) VALUES (1, 1), (2, 0), (3, 1), (4, 0)"),
+		step("INSERT INTO l (oid, n) VALUES (1, 1), (1, 2), (3, 1), (4, 1)"),
 	)
 }
 
@@ -124,18 +124,18 @@ func TestASubqueryDoesNotConflictOnTheRangesOfARowThatWhereRemoves(t *testing.T)
 		a, b     string
 		conflict bool
 	}{
-		{"a term of the orders, and a line of an order that it removes", lines + " WHERE o.x <> 0", "INSERT INTO l VALUES (4, 2)", false},
-		{"a term of the orders, and a line of an order with no line that it removes", lines + " WHERE o.x <> 0", "INSERT INTO l VALUES (2, 1)", false},
-		{"a term of the orders, and a line of an order that it keeps", lines + " WHERE o.x <> 0", "INSERT INTO l VALUES (3, 2)", true},
-		{"no WHERE, and a line of an order", lines, "INSERT INTO l VALUES (4, 2)", true},
-		{"a term of the orders, and an order", lines + " WHERE o.x <> 0", "INSERT INTO o VALUES (5, 0)", true},
+		{"a term of the orders, and a line of an order that it removes", lines + " WHERE o.x <> 0", "INSERT INTO l (oid, n) VALUES (4, 2)", false},
+		{"a term of the orders, and a line of an order with no line that it removes", lines + " WHERE o.x <> 0", "INSERT INTO l (oid, n) VALUES (2, 1)", false},
+		{"a term of the orders, and a line of an order that it keeps", lines + " WHERE o.x <> 0", "INSERT INTO l (oid, n) VALUES (3, 2)", true},
+		{"no WHERE, and a line of an order", lines, "INSERT INTO l (oid, n) VALUES (4, 2)", true},
+		{"a term of the orders, and an order", lines + " WHERE o.x <> 0", "INSERT INTO o (id, x) VALUES (5, 0)", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l := newEnv(t, true).start(t, &fixedClock{t0})
 			ordersAndLines(t, l)
 			a := begin(t, l)
 			// A writes a row, so that its commit checks its reads.
-			runIn(t, a, step(c.a), step("INSERT INTO log VALUES (1)"))
+			runIn(t, a, step(c.a), step("INSERT INTO log (id) VALUES (1)"))
 			batch(t, l, step(c.b))
 			err := l.commit(t.Context(), a, l.adj.Commit)
 			switch {
@@ -236,7 +236,7 @@ func TestAQueryWithUnnestCountsTheRowsThatItHolds(t *testing.T) {
 	batch(t, l, step("CREATE TABLE wide (id INT64, s STRING, PRIMARY KEY (id))"))
 	var steps []Step
 	for id := range 20 {
-		steps = append(steps, step("INSERT INTO wide VALUES (?, ?)", i64(int64(id)), str(strings.Repeat("w", 16<<10))))
+		steps = append(steps, step("INSERT INTO wide (id, s) VALUES (?, ?)", i64(int64(id)), str(strings.Repeat("w", 16<<10))))
 	}
 	batch(t, l, steps...)
 	if rows := int64(20 * 400); rows*(16<<10) <= account.MemoryMax {

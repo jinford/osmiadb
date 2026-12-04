@@ -20,7 +20,7 @@ func TestAStoredCheckThatDoesNotBindIsADefect(t *testing.T) {
 		}
 		var reads int
 		c := oneTable{t: tbl, reads: &reads}
-		for _, sql := range []string{"INSERT INTO t VALUES (1, 'a')", "UPDATE t SET name = 'b'"} {
+		for _, sql := range []string{"INSERT INTO t (id) VALUES (1, 'a')", "UPDATE t SET name = 'b'"} {
 			_, err := bindIn(t, sql, c, c)
 			if err == nil || reasonOf(err) != (reasons.Error{}) {
 				t.Errorf("bind %q with the condition %q = %v, want an error that is no error of a request", sql, cond, err)

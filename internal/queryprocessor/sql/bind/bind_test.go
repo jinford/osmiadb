@@ -106,7 +106,7 @@ func TestBindReadsTheNamesThatDDLChangesFromReads(t *testing.T) {
 		uses bool
 	}{
 		{sql: "SELECT * FROM t", uses: true},
-		{sql: "INSERT INTO t VALUES (1, 'a')", uses: true},
+		{sql: "INSERT INTO t (id, name) VALUES (1, 'a')", uses: true},
 		{sql: "UPDATE t SET name = 'b'", uses: true},
 		{sql: "DELETE FROM t", uses: true},
 		{sql: "TRUNCATE TABLE t", uses: true},

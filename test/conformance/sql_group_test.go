@@ -16,7 +16,7 @@ import (
 const (
 	createSales = `CREATE TABLE sales (id INT64, region STRING, item Nullable(STRING), qty INT64,
 		price DECIMAL(10, 2), weight FLOAT64, tags Array(STRING), info JSON, PRIMARY KEY (id))`
-	insertSales = `INSERT INTO sales VALUES
+	insertSales = `INSERT INTO sales (id, region, item, qty, price, weight, tags, info) VALUES
 		(1, 'east', 'pen', 2, 1.50, 0.5, ARRAY['a'], JSON '{"k":1}'),
 		(2, 'east', 'ink', 3, 2.25, 1.5, ARRAY['a'], JSON '{"k":1.0}'),
 		(3, 'west', 'pen', 5, 1.50, 2.0, ARRAY[], JSON '[1]'),
@@ -25,7 +25,7 @@ const (
 	// The table of the values at the ends of the ranges of UINT64 and
 	// DECIMAL(38, 0), which a literal does not write.
 	createExtremes = "CREATE TABLE extremes (id INT64, u UINT64, d DECIMAL(38, 0), PRIMARY KEY (id))"
-	insertExtremes = "INSERT INTO extremes VALUES (1, ?, ?), (2, 1, 1)"
+	insertExtremes = "INSERT INTO extremes (id, u, d) VALUES (1, ?, ?), (2, 1, 1)"
 )
 
 // extremesTable creates the table extremes with its rows: the largest UINT64 and
@@ -372,7 +372,7 @@ func TestAGroupOverTheWorkingMemoryLimitFails(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
 			for k, body := range bodies {
-				cl.batch(t, sqlStep("INSERT INTO blobs VALUES (?, ?)", int64Value(int64(k+1)), stringValue(body)))
+				cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (?, ?)", int64Value(int64(k+1)), stringValue(body)))
 			}
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
 			one, two := values(int64Value(1)), values(int64Value(2))

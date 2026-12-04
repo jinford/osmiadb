@@ -180,12 +180,12 @@ func TestAnInteractiveTransactionReadsItsOwnWritesAndCommits(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, name STRING, PRIMARY KEY (id))"), sqlStep("INSERT INTO t VALUES (1, 'a')"))
+		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, name STRING, PRIMARY KEY (id))"), sqlStep("INSERT INTO t (id, name) VALUES (1, 'a')"))
 		columns := []*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "name", Type: "STRING"}}
 
 		tx := cl.begin(t, &osmiav1.BeginTx{})
 		checkResult(t, "the first SELECT", tx.run(t, sqlStep("SELECT * FROM t")), columns, []*osmiav1.Row{values(int64Value(1), stringValue("a"))}, true)
-		if res := tx.run(t, sqlStep("INSERT INTO t VALUES (?, ?)", int64Value(2), stringValue("b"))); res.GetCount() != 1 {
+		if res := tx.run(t, sqlStep("INSERT INTO t (id, name) VALUES (?, ?)", int64Value(2), stringValue("b"))); res.GetCount() != 1 {
 			t.Errorf("INSERT has the count %d, want 1", res.GetCount())
 		}
 		if res := tx.run(t, &osmiav1.SqlStep{Sql: "UPDATE t SET name = 'c' WHERE id = 1", Assert: countEq(1)}); res.GetCount() != 1 {
@@ -234,14 +234,14 @@ func TestAFailedStatementAbortsTheInteractiveTransaction(t *testing.T) {
 			step *osmiav1.SqlStep
 			want failure
 		}{
-			{&osmiav1.SqlStep{Sql: "INSERT INTO t VALUES (2)", Assert: countEq(2)}, failure{connect.CodeFailedPrecondition, "ASSERTION_FAILED", nil}},
+			{&osmiav1.SqlStep{Sql: "INSERT INTO t (id) VALUES (2)", Assert: countEq(2)}, failure{connect.CodeFailedPrecondition, "ASSERTION_FAILED", nil}},
 			{sqlStep("SELEC id FROM t"), failure{connect.CodeInvalidArgument, "SQL_SYNTAX", map[string]string{"sqlOffset": "0"}}},
 			{sqlStep("COMMIT"), failure{connect.CodeInvalidArgument, "INVALID_REQUEST", nil}},
 			{sqlStep("SELECT id FROM t WHERE id = ?", &osmiav1.Value{}), failure{connect.CodeInvalidArgument, "INVALID_REQUEST", nil}},
 			{sqlStep("SELECT * FROM missing"), missingTable("missing")},
 		} {
 			tx := cl.begin(t, &osmiav1.BeginTx{})
-			tx.run(t, sqlStep("INSERT INTO t VALUES (1)"))
+			tx.run(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
 			got, _ := tx.execute(t, f.step)
 			checkFailure(t, "the statement "+f.step.GetSql(), got, f.want)
 			if got := tx.commit(t); got.code == 0 {
@@ -269,12 +269,12 @@ func TestAConflictAbortsAnInteractiveTransactionWithTxConflict(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"), sqlStep("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO t VALUES (1)"))
+		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"), sqlStep("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO t (id) VALUES (1)"))
 
 		a := cl.begin(t, &osmiav1.BeginTx{})
 		a.run(t, sqlStep("SELECT * FROM t WHERE id = 1"))
 		cl.batch(t, sqlStep("DELETE FROM t WHERE id = 1"))
-		a.run(t, sqlStep("INSERT INTO t VALUES (2)"))
+		a.run(t, sqlStep("INSERT INTO t (id) VALUES (2)"))
 		wantError(t, "CommitTx after a conflicting commit", a.commit(t), connect.CodeAborted, "TX_CONFLICT", readMetadata("public.t", "PRIMARY KEY", "", "id", "t"))
 		wantIDs(t, "after the conflict", cl)
 		if n := interactiveCount(t, s, "osmia_tx_conflicts_total"); n != 1 {
@@ -283,13 +283,13 @@ func TestAConflictAbortsAnInteractiveTransactionWithTxConflict(t *testing.T) {
 
 		reader := cl.begin(t, &osmiav1.BeginTx{})
 		reader.run(t, sqlStep("SELECT * FROM t"))
-		cl.batch(t, sqlStep("INSERT INTO t VALUES (3)"))
+		cl.batch(t, sqlStep("INSERT INTO t (id) VALUES (3)"))
 		if got := reader.commit(t); got.code != 0 {
 			t.Errorf("CommitTx of a transaction that only read = %v, want committed", got)
 		}
 
 		writer := cl.begin(t, &osmiav1.BeginTx{})
-		writer.run(t, sqlStep("INSERT INTO u VALUES (1)"))
+		writer.run(t, sqlStep("INSERT INTO u (id) VALUES (1)"))
 		cl.batch(t, sqlStep("DROP TABLE u"))
 		got := writer.commit(t)
 		checkFailure(t, "CommitTx of a write into a dropped table", got, missingTable("u"))
@@ -318,14 +318,14 @@ func TestTheMessagesOfAStreamOfTransactionComeInOrder(t *testing.T) {
 		invalid := failure{connect.CodeInvalidArgument, "INVALID_REQUEST", map[string]string{}}
 
 		tx := cl.begin(t, &osmiav1.BeginTx{})
-		tx.run(t, sqlStep("INSERT INTO t VALUES (1)"))
+		tx.run(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
 		if got, _ := tx.call(t, "RollbackTx", rollbackMessage); got.code != 0 || got.response != endOfStream {
 			t.Errorf("RollbackTx = %v, want the end of the stream with no error and no answer", got)
 		}
 		wantIDs(t, "after RollbackTx", cl)
 
 		for _, first := range []*osmiav1.TransactionRequest{
-			executeMessage(sqlStep("INSERT INTO t VALUES (2)")),
+			executeMessage(sqlStep("INSERT INTO t (id) VALUES (2)")),
 			commitMessage,
 			rollbackMessage,
 			{},
@@ -342,12 +342,12 @@ func TestTheMessagesOfAStreamOfTransactionComeInOrder(t *testing.T) {
 
 		for _, after := range []*osmiav1.TransactionRequest{beginMessage(&osmiav1.BeginTx{}), {}} {
 			tx := cl.begin(t, &osmiav1.BeginTx{})
-			tx.run(t, sqlStep("INSERT INTO t VALUES (3)"))
+			tx.run(t, sqlStep("INSERT INTO t (id) VALUES (3)"))
 			got, _ := tx.call(t, "after a statement", after)
 			checkFailure(t, "the message "+after.String()+" after a statement", got, invalid)
 		}
 		tx = cl.begin(t, &osmiav1.BeginTx{})
-		tx.run(t, sqlStep("INSERT INTO t VALUES (4)"))
+		tx.run(t, sqlStep("INSERT INTO t (id) VALUES (4)"))
 		if err := tx.stream.CloseSend(); err != nil {
 			t.Fatalf("close the sending side of a stream: %v", err)
 		}
@@ -425,7 +425,7 @@ func TestAnInteractiveTransactionAbortsWhenTheClientLeaves(t *testing.T) {
 		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 
 		tx := cl.begin(t, &osmiav1.BeginTx{})
-		tx.run(t, sqlStep("INSERT INTO t VALUES (1)"))
+		tx.run(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
 		// The client resets the stream when it closes the stream before its
 		// end.
 		if err := tx.stream.Close(); err != nil {
@@ -436,7 +436,7 @@ func TestAnInteractiveTransactionAbortsWhenTheClientLeaves(t *testing.T) {
 
 		leaving, closeConns := closableClient(t, s)
 		tx = leaving.begin(t, &osmiav1.BeginTx{})
-		tx.run(t, sqlStep("INSERT INTO t VALUES (2)"))
+		tx.run(t, sqlStep("INSERT INTO t (id) VALUES (2)"))
 		if n := interactiveCount(t, s, "osmia_queries_active"); n != 1 {
 			t.Errorf("osmia_queries_active{kind=\"INTERACTIVE_TX\"} = %v before the client closed its connection, want 1", n)
 		}
@@ -444,7 +444,7 @@ func TestAnInteractiveTransactionAbortsWhenTheClientLeaves(t *testing.T) {
 		awaitNoInteractive(t, s)
 		wantIDs(t, "after the client closed its connection", cl)
 
-		cl.begin(t, &osmiav1.BeginTx{}).run(t, sqlStep("INSERT INTO t VALUES (1), (2)"))
+		cl.begin(t, &osmiav1.BeginTx{}).run(t, sqlStep("INSERT INTO t (id) VALUES (1), (2)"))
 	}))
 }
 
@@ -473,7 +473,7 @@ func TestAnInteractiveTransactionAbortsAtTheDeadlineOfItsStream(t *testing.T) {
 		late := &client{db: osmiav1connect.NewDatabaseServiceClient(newConnectClient(t, connecthttp.NewTransport(hc, s.baseURL(), connecthttp.WithGRPC())))}
 
 		tx := late.begin(t, &osmiav1.BeginTx{})
-		tx.run(t, sqlStep("INSERT INTO t VALUES (1)"))
+		tx.run(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
 		awaitNoInteractive(t, s)
 		got, _ := tx.execute(t, sqlStep("SELECT * FROM t"))
 		if got.code != connect.CodeDeadlineExceeded || got.reason != "" {
@@ -499,17 +499,17 @@ func TestAnIdleInteractiveTransactionGetsSnapshotExpiredPastTheLimit(t *testing.
 		expired := failure{connect.CodeResourceExhausted, "SNAPSHOT_EXPIRED", map[string]string{}}
 
 		atLimit := cl.begin(t, &osmiav1.BeginTx{})
-		atLimit.run(t, sqlStep("INSERT INTO t VALUES (1)"))
+		atLimit.run(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
 		advance(snapshotHoldMax)
-		cl.batch(t, sqlStep("INSERT INTO t VALUES (100)"))
+		cl.batch(t, sqlStep("INSERT INTO t (id) VALUES (100)"))
 		if got := atLimit.commit(t); got.code != 0 {
 			t.Fatalf("CommitTx of a transaction that held its snapshot for the limit = %v, want committed", got)
 		}
 
 		past := cl.begin(t, &osmiav1.BeginTx{})
-		past.run(t, sqlStep("INSERT INTO t VALUES (2)"))
+		past.run(t, sqlStep("INSERT INTO t (id) VALUES (2)"))
 		advance(snapshotHoldMax + time.Nanosecond)
-		cl.batch(t, sqlStep("INSERT INTO t VALUES (101)"))
+		cl.batch(t, sqlStep("INSERT INTO t (id) VALUES (101)"))
 		if n := interactiveCount(t, s, "osmia_queries_active"); n != 0 {
 			t.Errorf("osmia_queries_active{kind=\"INTERACTIVE_TX\"} = %v after a commit past the limit of the waiting transaction, want 0", n)
 		}
@@ -520,7 +520,7 @@ func TestAnIdleInteractiveTransactionGetsSnapshotExpiredPastTheLimit(t *testing.
 		checkFailure(t, "a statement of the transaction past the limit", got, expired)
 
 		late := cl.begin(t, &osmiav1.BeginTx{})
-		late.run(t, sqlStep("INSERT INTO t VALUES (3)"))
+		late.run(t, sqlStep("INSERT INTO t (id) VALUES (3)"))
 		advance(snapshotHoldMax + time.Nanosecond)
 		checkFailure(t, "CommitTx past the limit", late.commit(t), expired)
 		wantIDs(t, "after the transactions", cl, 1, 100, 101)
@@ -548,7 +548,7 @@ func TestInteractiveTransactionsCountInTheLimitOfTransactionsInProgress(t *testi
 		busy := failure{connect.CodeResourceExhausted, "SERVER_BUSY", map[string]string{"limit": "transactions_in_progress"}}
 		got, _ := cl.transaction(t).call(t, "BeginTx", beginMessage(&osmiav1.BeginTx{}))
 		checkFailure(t, "BeginTx at the limit", got, busy)
-		checkFailure(t, "ExecuteTx at the limit", cl.executeTx(t, sqlBatch("INSERT INTO t VALUES (1)")), busy)
+		checkFailure(t, "ExecuteTx at the limit", cl.executeTx(t, sqlBatch("INSERT INTO t (id) VALUES (1)")), busy)
 		got, _ = cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM t"})
 		checkFailure(t, "Query at the limit", got, busy)
 
@@ -556,7 +556,7 @@ func TestInteractiveTransactionsCountInTheLimitOfTransactionsInProgress(t *testi
 			t.Fatalf("RollbackTx = %v, want the end of the stream", got)
 		}
 		next := cl.begin(t, &osmiav1.BeginTx{})
-		next.run(t, sqlStep("INSERT INTO t VALUES (1)"))
+		next.run(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
 		if got := next.commit(t); got.code != 0 {
 			t.Fatalf("CommitTx of the transaction after one ended = %v, want committed", got)
 		}
@@ -576,7 +576,7 @@ func TestStopWaitLetsAnInteractiveTransactionInProgressCommit(t *testing.T) {
 		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 		later := connectedClient(t, s, c.entryPoint)
 		tx := cl.begin(t, &osmiav1.BeginTx{})
-		tx.run(t, sqlStep("INSERT INTO t VALUES (1)"))
+		tx.run(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
 
 		sigterm(t, s)
 		got, _ := later.transaction(t).call(t, "BeginTx", beginMessage(&osmiav1.BeginTx{}))
@@ -615,7 +615,7 @@ func TestTheSizeLimitHoldsForEachResponseOfTheStream(t *testing.T) {
 		quarter := strings.Repeat("q", responseMaxBytes/4-4)
 		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, v STRING, PRIMARY KEY (id))"))
 		for id := int64(1); id <= 4; id++ {
-			cl.batch(t, sqlStep("INSERT INTO t VALUES (?, ?)", int64Value(id), stringValue(quarter)))
+			cl.batch(t, sqlStep("INSERT INTO t (id, v) VALUES (?, ?)", int64Value(id), stringValue(quarter)))
 		}
 		var each []*osmiav1.SqlStep
 		for id := int64(1); id <= 4; id++ {
@@ -625,7 +625,7 @@ func TestTheSizeLimitHoldsForEachResponseOfTheStream(t *testing.T) {
 		wantError(t, "ExecuteTx of the four statements", got, connect.CodeResourceExhausted, "SIZE_LIMIT_EXCEEDED", map[string]string{"limit": "response"})
 
 		tx := cl.begin(t, &osmiav1.BeginTx{})
-		tx.run(t, sqlStep("INSERT INTO t VALUES (5, 'five')"))
+		tx.run(t, sqlStep("INSERT INTO t (id, v) VALUES (5, 'five')"))
 		for _, st := range each {
 			if res := tx.run(t, st); res.GetCount() != 1 {
 				t.Fatalf("the statement %q has the count %d, want 1", st.GetSql(), res.GetCount())

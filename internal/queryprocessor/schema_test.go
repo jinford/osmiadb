@@ -20,8 +20,8 @@ func TestTheEntryOfADropOfANamespaceDeletesTheRangesOfItsTables(t *testing.T) {
 		step("CREATE SCHEMA s"),
 		step("CREATE TABLE s.a (id INT64, PRIMARY KEY (id))"),
 		step("CREATE TABLE s.b (id INT64, PRIMARY KEY (id))"),
-		step("INSERT INTO s.a VALUES (1), (2), (3)"),
-		step("INSERT INTO s.b VALUES (1), (2), (3)"),
+		step("INSERT INTO s.a (id) VALUES (1), (2), (3)"),
+		step("INSERT INTO s.b (id) VALUES (1), (2), (3)"),
 	)
 	state := lastState(t, e)
 	ns := nameIn(t, state, catalog.NoNamespace, "s")

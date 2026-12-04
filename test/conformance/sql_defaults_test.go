@@ -77,7 +77,7 @@ func TestDefaultsFillTheColumnsThatAnInsertDoesNotWrite(t *testing.T) {
 				sqlStep("INSERT INTO invoices (n, status, note, tags) VALUES (3, 'PAID', ?, ARRAY['x']), (4, 'OPEN', NULL, ARRAY['new'])", stringValue(paid)),
 				sqlStep("INSERT INTO invoices (n) SELECT n + 10 FROM invoices WHERE n <= 2"),
 				sqlStep("INSERT INTO invoices (n) VALUES (5) RETURNING n, status, note, amount, tags, at"),
-				sqlStep("INSERT INTO fails VALUES (1, 7)"),
+				sqlStep("INSERT INTO fails (id, n) VALUES (1, 7)"),
 			)
 			none := "none"
 			checkResult(t, "INSERT ... RETURNING", r[3], defaultInvoiceColumns, []*osmiav1.Row{defaultInvoice(5, "OPEN", &none, "7.50", "new", clockT0)}, true)
@@ -161,8 +161,7 @@ func generatedOrder(id int64, customer string, tags []string, city, color string
 // INSERT computes it from the values of the row, also of DEFAULTs, and an
 // UPDATE from the row after SET. The expression can take a value out of a
 // JSON document, a Struct, and a Map, and an index can cover the column.
-// An INSERT without a list of columns writes the columns that are not
-// generated. RETURNING returns the generated values. A NULL in a generated
+// RETURNING returns the generated values. A NULL in a generated
 // column that does not allow NULL fails with NOT_NULL_VIOLATION, an error
 // of the expression fails the statement, and the failed batches write
 // nothing. The table keeps its expressions after a restart, and so its
@@ -181,7 +180,7 @@ func TestGeneratedColumnsHoldTheValuesOfTheirExpressions(t *testing.T) {
 				sqlStep("CREATE INDEX orders_by_customer ON orders (customer)"),
 				sqlStep("CREATE INDEX orders_by_tag ON orders (tags)"),
 				sqlStep("CREATE INDEX orders_by_city ON orders (city, color DESC)"),
-				sqlStep(`INSERT INTO orders VALUES (1, '{"customer_id": "c1", "tags": ["a", "b"]}', STRUCT('Tokyo', NULL), MAP['color' => 'red'], 10, 2)`),
+				sqlStep(`INSERT INTO orders (id, body, addr, attrs, total, items) VALUES (1, '{"customer_id": "c1", "tags": ["a", "b"]}', STRUCT('Tokyo', NULL), MAP['color' => 'red'], 10, 2)`),
 				sqlStep(`INSERT INTO orders (items, total, attrs, addr, body, id) VALUES (3, 9, MAP[], STRUCT('Osaka', '530'), '{"customer_id": "c2"}', 2) RETURNING id, customer, tags, city, color, per`),
 			)
 			checkResult(t, "INSERT ... RETURNING", r[5], generatedOrderColumns, []*osmiav1.Row{generatedOrder(2, "c2", nil, "OSAKA", "", 3)}, true)
@@ -262,9 +261,8 @@ func TestAUniqueConstraintCoversAGeneratedColumn(t *testing.T) {
 	})
 }
 
-// A statement does not write a generated column: an INSERT that names one,
-// an INSERT without a list of columns that gives a value for one, and an
-// UPDATE that sets one fail with INVALID_REQUEST.
+// A statement does not write a generated column: an INSERT that names one
+// and an UPDATE that sets one fail with INVALID_REQUEST.
 func TestAStatementDoesNotWriteAGeneratedColumn(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -276,12 +274,11 @@ func TestAStatementDoesNotWriteAGeneratedColumn(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t,
 				sqlStep("CREATE TABLE g (id INT64, a INT64, twice INT64 AS (a * 2) STORED, PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO g VALUES (1, 4)"))
+				sqlStep("INSERT INTO g (id, a) VALUES (1, 4)"))
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
 			for _, sql := range []string{
 				"INSERT INTO g (id, a, twice) VALUES (2, 1, 2)",
 				"INSERT INTO g (twice, id) SELECT 2, 3",
-				"INSERT INTO g VALUES (2, 1, 2)",
 				"UPDATE g SET twice = 3 WHERE id = 1",
 				"UPDATE g SET a = 1, twice = a * 2",
 			} {

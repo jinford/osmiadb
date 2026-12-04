@@ -28,10 +28,10 @@ func TestStatements(t *testing.T) {
 		{`SELECT "select" FROM "from"`, `(query (select ["select"] (from "from")))`},
 
 		// INSERT.
-		{"INSERT INTO t VALUES (1, 'a')", "(insert t (values 1 'a'))"},
+		{"INSERT INTO t (a, n) VALUES (1, 'a')", "(insert t (columns a n) (values 1 'a'))"},
 		{"INSERT INTO t (a, b) VALUES (1, 2), (?, ?)", "(insert t (columns a b) (values 1 2) (values ?0 ?1))"},
 		{"INSERT INTO s.t (a) SELECT a FROM u", "(insert s.t (columns a) (query (select [a] (from u))))"},
-		{"INSERT INTO t SELECT * FROM u", "(insert t (query (select [*] (from u))))"},
+		{"INSERT INTO t (a, n) SELECT * FROM u", "(insert t (columns a n) (query (select [*] (from u))))"},
 		{"INSERT INTO t (a) VALUES (1) ON CONFLICT DO NOTHING", "(insert t (columns a) (values 1) (on-conflict nothing))"},
 		{"INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = excluded.b, c = 1 WHERE t.c < 5 RETURNING b, *", "(insert t (columns a) (values 1) (on-conflict (a) (set b = excluded.b, c = 1) (where (< t.c 5))) (returning [b, *]))"},
 		{"INSERT INTO t (a) SELECT a FROM u ON CONFLICT (a) DO NOTHING IN BACKGROUND", "(insert t (columns a) (query (select [a] (from u))) (on-conflict (a) nothing) in-background)"},
@@ -174,9 +174,12 @@ func TestStatementErrors(t *testing.T) {
 		{"SELECT * FROM (SELECT 1)", 14, "expected the name of a table, found '('"},
 		{"WITH x AS (SELECT 1)", 20, "expected SELECT, found the end of the statement"},
 		{"INSERT t VALUES (1)", 7, "expected INTO, found a name"},
+		{"INSERT INTO t VALUES (1)", 14, "expected the list of the columns that the INSERT writes, found a name; an INSERT names its columns after the name of the table"},
+		{"INSERT INTO t SELECT 1", 14, "expected the list of the columns that the INSERT writes, found a reserved word; an INSERT names its columns after the name of the table"},
+		{"INSERT INTO t (SELECT 1)", 14, "expected the list of the columns that the INSERT writes, found '('; an INSERT names its columns after the name of the table"},
 		{"INSERT INTO t (a)", 17, "expected VALUES or a query, found the end of the statement"},
-		{"INSERT INTO t VALUES (1) ON CONFLICT DO SOMETHING", 40, "expected NOTHING or UPDATE, found a name"},
-		{"INSERT INTO t VALUES (1) ON DUPLICATE", 28, "expected CONFLICT, found a name"},
+		{"INSERT INTO t (a) VALUES (1) ON CONFLICT DO SOMETHING", 44, "expected NOTHING or UPDATE, found a name"},
+		{"INSERT INTO t (a) VALUES (1) ON DUPLICATE", 32, "expected CONFLICT, found a name"},
 		{"UPDATE t a = 1", 9, "expected SET, found a name"},
 		{"UPDATE t SET a == 1", 16, "expected an expression, found '='"},
 		{"DELETE t", 7, "expected FROM, found a name"},
@@ -230,7 +233,7 @@ func TestStatementKinds(t *testing.T) {
 		{"SELECT 1", statements.Select},
 		{"WITH a AS (SELECT 1) SELECT * FROM a", statements.Select},
 		{"EXPLAIN SELECT 1", statements.Explain},
-		{"INSERT INTO t VALUES (1)", statements.Insert},
+		{"INSERT INTO t (a) VALUES (1)", statements.Insert},
 		{"UPDATE t SET a = 1", statements.Update},
 		{"DELETE FROM t", statements.Delete},
 		{"TRUNCATE TABLE t", statements.TruncateTable},
@@ -316,7 +319,7 @@ func TestNodePositions(t *testing.T) {
 		}
 	}
 	for _, sql := range []string{
-		"SELECT 1", "INSERT INTO t VALUES (1)", "UPDATE t SET a = 1", "DELETE FROM t",
+		"SELECT 1", "INSERT INTO t (a) VALUES (1)", "UPDATE t SET a = 1", "DELETE FROM t",
 		"CREATE TABLE t (a INT64)", "DROP TABLE t", "EXPLAIN SELECT 1", "TRUNCATE TABLE t",
 		"PURGE TENANT 'a'", "CREATE INDEX i ON t (a)",
 	} {

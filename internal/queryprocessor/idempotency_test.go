@@ -112,8 +112,8 @@ func readRecord(t *testing.T, e *env, name string) (record, bool) {
 
 const (
 	createIDs = "CREATE TABLE t (id INT64, PRIMARY KEY (id))"
-	insert1   = "INSERT INTO t VALUES (1)"
-	insert2   = "INSERT INTO t VALUES (2)"
+	insert1   = "INSERT INTO t (id) VALUES (1)"
+	insert2   = "INSERT INTO t (id) VALUES (2)"
 )
 
 // A batch with a recorded key and the same hash runs nothing, and gets the
@@ -576,7 +576,7 @@ func TestAnInteractiveTransactionWithARecordedKeyReplays(t *testing.T) {
 
 	(&keyedRun{key: "b", hash: 1, response: "batch"}).ran(t, l, step(insert2))
 	fromBatch, got := interactiveKey("b", "x")
-	if err := commitWith(t, l, fromBatch, step("INSERT INTO t VALUES (3)")); err != nil || !got.fromBatch || got.response != "batch" {
+	if err := commitWith(t, l, fromBatch, step("INSERT INTO t (id) VALUES (3)")); err != nil || !got.fromBatch || got.response != "batch" {
 		t.Fatalf("the transaction with the key of a batch = %v, replayed %+v, want the response of the batch", err, got)
 	}
 	if n := count(t, l); n != 2 {

@@ -28,14 +28,14 @@ func TestTruncateTableRemovesEveryRowOfTheTable(t *testing.T) {
 			cl.batch(t,
 				sqlStep(createNotes),
 				sqlStep(createTags),
-				sqlStep("INSERT INTO notes VALUES (1, 'a'), (2, 'b')"),
-				sqlStep("INSERT INTO tags VALUES ('x')"),
+				sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a'), (2, 'b')"),
+				sqlStep("INSERT INTO tags (name) VALUES ('x')"),
 			)
 			res := cl.batch(t,
-				sqlStep("INSERT INTO notes VALUES (3, 'c')"),
+				sqlStep("INSERT INTO notes (id, body) VALUES (3, 'c')"),
 				sqlStep("TRUNCATE TABLE notes"),
 				sqlStep("SELECT * FROM notes"),
-				sqlStep("INSERT INTO notes VALUES (1, 'd'), (4, 'e')"),
+				sqlStep("INSERT INTO notes (id, body) VALUES (1, 'd'), (4, 'e')"),
 				sqlStep("SELECT * FROM notes"),
 			)
 			if res[1].GetCount() != 0 || res[1].GetRows() != nil {
@@ -47,8 +47,8 @@ func TestTruncateTableRemovesEveryRowOfTheTable(t *testing.T) {
 
 			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.notes", "constraint": "_pkey"}},
 				sqlStep("TRUNCATE TABLE notes"),
-				sqlStep("INSERT INTO notes VALUES (5, 'f')"),
-				sqlStep("INSERT INTO notes VALUES (5, 'g')"))
+				sqlStep("INSERT INTO notes (id, body) VALUES (5, 'f')"),
+				sqlStep("INSERT INTO notes (id, body) VALUES (5, 'g')"))
 			cl.fails(t, missingTable("gone"), sqlStep("TRUNCATE TABLE gone"))
 
 			check := func(cl *client) {
@@ -101,9 +101,9 @@ func TestTruncateTableForTenantRemovesTheRowsOfThatTenant(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createInvoices), sqlStep(createMembers), sqlStep(createPlans),
-				sqlStep("INSERT INTO invoices VALUES ('a', 1, 10), ('ab', 2, 20), ('b', 3, 30), ('b', 4, 40)"),
-				sqlStep("INSERT INTO members VALUES (7, 1), (8, 1), (9, 1)"),
-				sqlStep("INSERT INTO plans VALUES (1, 'basic')"))
+				sqlStep("INSERT INTO invoices (tenant_id, id, amount) VALUES ('a', 1, 10), ('ab', 2, 20), ('b', 3, 30), ('b', 4, 40)"),
+				sqlStep("INSERT INTO members (org, id) VALUES (7, 1), (8, 1), (9, 1)"),
+				sqlStep("INSERT INTO plans (id, name) VALUES (1, 'basic')"))
 
 			res := cl.batch(t, sqlStep("TRUNCATE TABLE invoices FOR TENANT 'a'"))
 			if res[0].GetCount() != 0 || res[0].GetRows() != nil {
@@ -113,7 +113,7 @@ func TestTruncateTableForTenantRemovesTheRowsOfThatTenant(t *testing.T) {
 
 			res = cl.batch(t,
 				sqlStep("TRUNCATE TABLE invoices FOR TENANT ?", stringValue("b")),
-				sqlStep("INSERT INTO invoices VALUES ('b', 3, 31)"),
+				sqlStep("INSERT INTO invoices (tenant_id, id, amount) VALUES ('b', 3, 31)"),
 				sqlStep("SELECT * FROM invoices"))
 			checkResult(t, "SELECT after TRUNCATE TABLE ... FOR TENANT and INSERT", res[2], invoicesColumns, []*osmiav1.Row{invoice("ab", 2, 20), invoice("b", 3, 31)}, false)
 
@@ -167,9 +167,9 @@ func TestPurgeTenantRemovesTheRowsOfTheTenantInEveryTable(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createInvoices), sqlStep(createMembers), sqlStep(createPlans),
-				sqlStep("INSERT INTO invoices VALUES ('7', 1, 10), ('a', 2, 20), ('b', 3, 30)"),
-				sqlStep("INSERT INTO members VALUES (7, 1), (8, 1)"),
-				sqlStep("INSERT INTO plans VALUES (7, 'basic')"))
+				sqlStep("INSERT INTO invoices (tenant_id, id, amount) VALUES ('7', 1, 10), ('a', 2, 20), ('b', 3, 30)"),
+				sqlStep("INSERT INTO members (org, id) VALUES (7, 1), (8, 1)"),
+				sqlStep("INSERT INTO plans (id, name) VALUES (7, 'basic')"))
 
 			res := cl.batch(t, sqlStep("PURGE TENANT 7"))
 			if res[0].GetCount() != 0 || res[0].GetRows() != nil {
@@ -180,9 +180,9 @@ func TestPurgeTenantRemovesTheRowsOfTheTenantInEveryTable(t *testing.T) {
 			cl.checkIn(t, "", "SELECT * FROM plans", plansColumns, []*osmiav1.Row{plan(7, "basic")}, false)
 
 			res = cl.batch(t,
-				sqlStep("INSERT INTO invoices VALUES ('a', 4, 40)"),
+				sqlStep("INSERT INTO invoices (tenant_id, id, amount) VALUES ('a', 4, 40)"),
 				sqlStep("PURGE TENANT ?", stringValue("a")),
-				sqlStep("INSERT INTO invoices VALUES ('a', 5, 50)"),
+				sqlStep("INSERT INTO invoices (tenant_id, id, amount) VALUES ('a', 5, 50)"),
 				sqlStep("SELECT * FROM invoices"))
 			checkResult(t, "SELECT after PURGE TENANT and INSERT", res[3], invoicesColumns, []*osmiav1.Row{invoice("a", 5, 50), invoice("b", 3, 30)}, false)
 
@@ -221,13 +221,13 @@ func TestPurgeTenantReachesATableCreatedAfterItsSnapshot(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createPlans), sqlStep("INSERT INTO plans VALUES (1, 'basic')"))
+			cl.batch(t, sqlStep(createPlans), sqlStep("INSERT INTO plans (id, name) VALUES (1, 'basic')"))
 			before := batchTxCounts(t, s)
 			for _, table := range []string{"invoices", "late"} {
 				got, _ := heldBatch(t, cl, control, sqlBatch("PURGE TENANT 'a'"), func() {
 					cl.batch(t,
 						sqlStep("CREATE TABLE "+table+" (tenant_id STRING, id INT64, amount INT64, PRIMARY KEY (id)) TENANT BY tenant_id"),
-						sqlStep("INSERT INTO "+table+" VALUES ('a', 1, 10), ('b', 1, 10)"))
+						sqlStep("INSERT INTO "+table+" (tenant_id, id, amount) VALUES ('a', 1, 10), ('b', 1, 10)"))
 				})
 				if got.code != 0 {
 					t.Fatalf("the PURGE TENANT that waited while %s was created = %v, want its results", table, got)

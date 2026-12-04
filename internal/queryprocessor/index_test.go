@@ -19,10 +19,10 @@ import (
 // that creates the table, after its first rows.
 var createDocs = []Step{
 	step("CREATE TABLE docs (id INT64, s Nullable(STRING), tags Array(STRING), tn STRING, PRIMARY KEY (id)) TENANT BY tn"),
-	step("INSERT INTO docs VALUES (1, 'a', ARRAY['x', 'y', 'x'], 't1'), (2, NULL, ARRAY[], 't2')"),
+	step("INSERT INTO docs (id, s, tags, tn) VALUES (1, 'a', ARRAY['x', 'y', 'x'], 't1'), (2, NULL, ARRAY[], 't2')"),
 	step("CREATE INDEX by_s ON docs (s DESC, id)"),
 	step("CREATE INDEX by_tags ON docs (tags, s)"),
-	step("INSERT INTO docs VALUES (3, 'b', ARRAY['z'], 't1'), (4, 'a', ARRAY['y'], 't2')"),
+	step("INSERT INTO docs (id, s, tags, tn) VALUES (3, 'b', ARRAY['z'], 't1'), (4, 'a', ARRAY['y'], 't2')"),
 }
 
 // docEntries returns the keys of the index entries of the table docs in
@@ -98,7 +98,7 @@ func TestTheIndexesOfATableFollowItsRows(t *testing.T) {
 		"UPDATE docs SET tags = ARRAY['x', 'w'] WHERE id >= 2",
 		"UPDATE docs SET id = id + 10 WHERE tn = 't1'",
 		"DELETE FROM docs WHERE id = 2",
-		"INSERT INTO docs SELECT id + 100, s, tags, tn FROM docs",
+		"INSERT INTO docs (id, s, tags, tn) SELECT id + 100, s, tags, tn FROM docs",
 	} {
 		batch(t, l, step(s))
 		checkDocEntries(t, "after "+s, lastState(t, e))

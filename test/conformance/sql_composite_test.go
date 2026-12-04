@@ -24,7 +24,7 @@ const createDocs = `CREATE TABLE docs (
 	PRIMARY KEY (id))`
 
 // The rows of docs. The row 2 has empty Arrays and Maps, and a NULL alt.
-const insertDocs = `INSERT INTO docs VALUES
+const insertDocs = `INSERT INTO docs (id, tags, attrs, lists, addr, alt, people) VALUES
 	(1, ARRAY['a', 'b'], MAP['color' => 'red'], MAP['k' => ARRAY[1, 2]],
 		STRUCT('Tokyo', STRUCT(35, 139), NULL, STRUCT(9)),
 		STRUCT('Osaka', ARRAY['y'], MAP['q' => 6], STRUCT(34)),
@@ -53,7 +53,7 @@ func TestElementsEntriesAndFieldsOfCompositeValues(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createDocs), sqlStep(insertDocs),
 				sqlStep("CREATE TABLE point (id INT64, point Struct(x INT64), x INT64, PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO point VALUES (1, STRUCT(3), 2)"))
+				sqlStep("INSERT INTO point (id, point, x) VALUES (1, STRUCT(3), 2)"))
 			yes, no, null := boolValue(true), boolValue(false), nullValue()
 			type item struct {
 				expr, typ string

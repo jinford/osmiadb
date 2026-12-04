@@ -39,7 +39,7 @@ func newWaiting(id int64, end End) *waitingTx {
 
 // run is the function of the server of w, which Transaction calls.
 func (w *waitingTx) run(tx *Interactive) (End, error) {
-	if _, err := tx.Execute(step("INSERT INTO t VALUES (?, 'w', NULL)", i64(w.id))); err != nil {
+	if _, err := tx.Execute(step("INSERT INTO t (id, name, ok) VALUES (?, 'w', NULL)", i64(w.id))); err != nil {
 		return Rollback, err
 	}
 	close(w.waiting)
@@ -122,7 +122,7 @@ func TestACommitPastTheLimitAbortsAWaitingInteractiveTransaction(t *testing.T) {
 		go func() { w.done <- l.Transaction(t.Context(), Begin{}, w.run) }()
 		<-w.waiting
 		c.set(t0.Add(snapshotHoldMax + time.Nanosecond))
-		batch(t, l, step("INSERT INTO t VALUES (2, 'b', NULL)"))
+		batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)"))
 		wantEnded(t, "after a commit past the limit of the waiting transaction", l, metrics)
 		err = w.finish()
 		wantReason(t, "the commit of the transaction past the limit", err, reasons.SnapshotExpired)
@@ -203,7 +203,7 @@ func TestAnAbortedCommitFailsAnInteractiveTransactionWithTxConflict(t *testing.T
 			adj := &abortingAdjudicator{Adjudicator: l.adj, reason: c.reason, last: l.journal.CommittedLSN}
 			l.adj = adj
 			err := l.Transaction(t.Context(), Begin{}, func(tx *Interactive) (End, error) {
-				_, err := tx.Execute(step("INSERT INTO t VALUES (1, 'a', NULL)"))
+				_, err := tx.Execute(step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 				return Commit, err
 			})
 			wantReason(t, "the commit that the Adjudicator aborted", err, reasons.TxConflict)

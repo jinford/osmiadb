@@ -67,7 +67,7 @@ var nestings = map[string]func(n int) string{
 	},
 	"EXPLAIN": func(n int) string { return strings.Repeat("EXPLAIN ", n) + "SELECT 1" },
 	"rows of VALUES": func(n int) string {
-		return "INSERT INTO t VALUES (" + strings.Repeat("(", n-1) + "1" + strings.Repeat(")", n-1) + ")"
+		return "INSERT INTO t (a) VALUES (" + strings.Repeat("(", n-1) + "1" + strings.Repeat(")", n-1) + ")"
 	},
 	"CHECK": func(n int) string {
 		return "CREATE TABLE t (a INT64, CHECK (" + strings.Repeat("(", n-1) + "a" + strings.Repeat(")", n-1) + "))"
@@ -156,7 +156,7 @@ var joins = map[string]func(n int) string{
 	"WITH": func(n int) string {
 		return "WITH a AS (SELECT " + nest(n-5, "1") + items + ") SELECT 1 FROM a, unnest(a) AS u"
 	},
-	"INSERT ... SELECT": func(n int) string { return "INSERT INTO t SELECT " + nest(n-2, "1") + items },
+	"INSERT ... SELECT": func(n int) string { return "INSERT INTO t (a) SELECT " + nest(n-2, "1") + items },
 	"EXPLAIN":           func(n int) string { return "EXPLAIN SELECT " + nest(n-3, "1") + items },
 	// The table of a DELETE and of an UPDATE is no item of the FROM of a
 	// query.

@@ -47,7 +47,7 @@ func fill(t testing.TB, l *Processor, n int) {
 	t.Helper()
 	batch(t, l, step("CREATE TABLE t (id INT64, s STRING, PRIMARY KEY (id))"))
 	var sql strings.Builder
-	sql.WriteString("INSERT INTO t VALUES ")
+	sql.WriteString("INSERT INTO t (id, s) VALUES ")
 	for id := 1; id <= n; id++ {
 		if id > 1 {
 			sql.WriteString(", ")
@@ -86,11 +86,11 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitFails(t *testing.T) {
 			return nil
 		}
 	}
-	if _, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (1, 'a', NULL)")}, hold(snapshotHoldMax), nil); err != nil {
+	if _, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)")}, hold(snapshotHoldMax), nil); err != nil {
 		t.Fatalf("a batch that held its snapshot for the limit = %v, want its commit", err)
 	}
 	committed := e.log.CommittedLSN()
-	for _, sql := range []string{"INSERT INTO t VALUES (2, 'b', NULL)", "SELECT * FROM t"} {
+	for _, sql := range []string{"INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)", "SELECT * FROM t"} {
 		_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step(sql)}, hold(snapshotHoldMax+time.Nanosecond), nil)
 		wantReason(t, "a batch of "+sql+" that held its snapshot past the limit", err, reasons.SnapshotExpired)
 	}
@@ -117,7 +117,7 @@ func TestAQueryPassesEveryRowAcrossTheChunksOfItsScan(t *testing.T) {
 	// Each large row has more bytes than a chunk.
 	large := strings.Repeat("x", queryChunkBytes+1)
 	for id := small + 1; id <= small+3; id++ {
-		batch(t, l, step("INSERT INTO t VALUES (?, ?)", i64(int64(id)), str(large)))
+		batch(t, l, step("INSERT INTO t (id, s) VALUES (?, ?)", i64(int64(id)), str(large)))
 	}
 	want := batch(t, l, step("SELECT * FROM t"))[0]
 	got := query(t, l, "SELECT * FROM t")
@@ -171,12 +171,12 @@ func TestACommitEndsTheSnapshotOfAQueryThatWaitsPastTheLimit(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- l.Query(t.Context(), tenant.ID{}, "SELECT * FROM t", nil, rows) }()
 		<-reached
-		batch(t, l, step("INSERT INTO t VALUES (-1, 'before')"))
+		batch(t, l, step("INSERT INTO t (id, s) VALUES (-1, 'before')"))
 		if n := l.Snapshots().Len(); n != 1 {
 			t.Fatalf("%d snapshots live after a commit before the limit of the query, want the snapshot of the query", n)
 		}
 		c.set(t0.Add(snapshotHoldMax + time.Nanosecond))
-		batch(t, l, step("INSERT INTO t VALUES (-2, 'after')"))
+		batch(t, l, step("INSERT INTO t (id, s) VALUES (-2, 'after')"))
 		if n := l.Snapshots().Len(); n != 0 {
 			t.Errorf("%d snapshots live after a commit past the limit of the query, want none", n)
 		}
@@ -228,7 +228,7 @@ func TestAQueryFailsWhenTheEvaluationOfOneRowPassesTheLimit(t *testing.T) {
 		candidate[i] = fmt.Sprintf(`{"k":%d}`, n-1-i)
 	}
 	array := func(elems []string) types.Value { return types.JSONValue("[" + strings.Join(elems, ",") + "]") }
-	batch(t, l, step("INSERT INTO t VALUES (1, ?), (2, ?)", types.JSONValue("[]"), array(doc)))
+	batch(t, l, step("INSERT INTO t (id, doc) VALUES (1, ?), (2, ?)", types.JSONValue("[]"), array(doc)))
 	rows := &queryRows{wait: func() { c.start(time.Minute) }}
 	err := l.Query(t.Context(), tenant.ID{}, "SELECT id, json_contains(doc, ?) FROM t", []types.Value{array(candidate)}, rows)
 	wantReason(t, "a query whose evaluation of one row passed the limit", err, reasons.SnapshotExpired)

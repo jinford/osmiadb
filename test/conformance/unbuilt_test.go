@@ -21,7 +21,7 @@ func TestStructuredAppendsFailWithUnimplemented(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep("CREATE TABLE facts (id INT64, PRIMARY KEY (id))"))
 			got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{
-				Statements: []*osmiav1.SqlStep{sqlStep("INSERT INTO facts VALUES (1)")},
+				Statements: []*osmiav1.SqlStep{sqlStep("INSERT INTO facts (id) VALUES (1)")},
 				Appends: []*osmiav1.AppendBatch{{
 					Table:   "facts",
 					Columns: []string{"id"},

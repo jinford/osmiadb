@@ -72,7 +72,7 @@ func TestASyntaxErrorHasTheOffsetInTheStatement(t *testing.T) {
 			}
 			for _, e := range syntaxErrors() {
 				got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{
-					{Sql: "INSERT INTO accounts VALUES (1, 'a', NULL)"},
+					{Sql: "INSERT INTO accounts (id, owner, active) VALUES (1, 'a', NULL)"},
 					{Sql: e.sql},
 				}})
 				if !isSyntaxError(got, e.at) {
@@ -191,7 +191,7 @@ func TestAStatementOverTheSizeLimitFails(t *testing.T) {
 // statement nests n levels: the parentheses of the row of VALUES, and n-1
 // pairs of parentheses around the value of id.
 func nestedInsert(id, n int) string {
-	return "INSERT INTO accounts VALUES (" + strings.Repeat("(", n-1) + strconv.Itoa(id) + strings.Repeat(")", n-1) + ", 'a', NULL)"
+	return "INSERT INTO accounts (id, owner, active) VALUES (" + strings.Repeat("(", n-1) + strconv.Itoa(id) + strings.Repeat(")", n-1) + ", 'a', NULL)"
 }
 
 // mixedWhere returns a Query of the table accounts that nests n levels: the

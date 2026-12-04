@@ -113,7 +113,7 @@ func TestBatchesAndQueriesReadTheCommittedRows(t *testing.T) {
 			got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{
 				{Sql: createAccounts},
 				{
-					Sql:    "INSERT INTO accounts VALUES (?, ?, ?), (1, '" + markerSQLLiteral + "', ?)",
+					Sql:    "INSERT INTO accounts (id, owner, active) VALUES (?, ?, ?), (1, '" + markerSQLLiteral + "', ?)",
 					Params: []*osmiav1.Value{int64Value(2), stringValue(markerParameter), boolValue(true), nullValue()},
 				},
 				{Sql: "SELECT * FROM accounts"},
@@ -189,7 +189,7 @@ func TestAnEmptyBatchAndAWrongNumberOfValuesAreInvalidRequests(t *testing.T) {
 			for _, got := range []outcome{
 				cl.executeTx(t, &osmiav1.ExecuteTxRequest{}),
 				cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{
-					Sql:    "INSERT INTO accounts VALUES (?, ?, ?)",
+					Sql:    "INSERT INTO accounts (id, owner, active) VALUES (?, ?, ?)",
 					Params: []*osmiav1.Value{int64Value(1), stringValue(markerParameter)},
 				}}}),
 				cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{

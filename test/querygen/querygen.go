@@ -137,11 +137,18 @@ func (s *Schema) Statements() []string {
 		if len(tb.rows) == 0 {
 			continue
 		}
+		names := []string{"id"}
+		for _, c := range tb.cols {
+			names = append(names, c.name)
+		}
+		if tb.link != nil {
+			names = append(names, "l")
+		}
 		rows := make([]string, len(tb.rows))
 		for i, row := range tb.rows {
 			rows[i] = "(" + strings.Join(row, ", ") + ")"
 		}
-		out = append(out, "INSERT INTO "+tb.name+" VALUES "+strings.Join(rows, ", "))
+		out = append(out, "INSERT INTO "+tb.name+" ("+strings.Join(names, ", ")+") VALUES "+strings.Join(rows, ", "))
 	}
 	return out
 }

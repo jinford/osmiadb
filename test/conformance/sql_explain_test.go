@@ -112,8 +112,8 @@ func TestExplainShowsEachReadOfAStatement(t *testing.T) {
 				{sql: "EXPLAIN UPDATE lines SET sku = ? WHERE order_id = 1 AND n IN (1, 2)", params: []*osmiav1.Value{str("cap")}, want: rows(readOf("lines", "order_id", "n"))},
 				{sql: "EXPLAIN DELETE FROM orders WHERE id >= 2", want: rows(readOf("orders", "id"))},
 				{sql: "EXPLAIN DELETE FROM orders", want: rows(readOf("orders"))},
-				{sql: "EXPLAIN INSERT INTO orders VALUES (9, 'dan')", want: rows()},
-				{sql: "EXPLAIN INSERT INTO skus SELECT l.sku, (SELECT o.id FROM orders AS o WHERE o.id = l.order_id) FROM lines AS l WHERE l.order_id IN (1, 9) AND l.n = 1", want: rows(readAs("o", "orders", "id"), readAs("l", "lines", "order_id", "n"))},
+				{sql: "EXPLAIN INSERT INTO orders (id, customer) VALUES (9, 'dan')", want: rows()},
+				{sql: "EXPLAIN INSERT INTO skus (sku, price) SELECT l.sku, (SELECT o.id FROM orders AS o WHERE o.id = l.order_id) FROM lines AS l WHERE l.order_id IN (1, 9) AND l.n = 1", want: rows(readAs("o", "orders", "id"), readAs("l", "lines", "order_id", "n"))},
 				{sql: "EXPLAIN TRUNCATE TABLE skus", want: rows()},
 				{sql: "EXPLAIN SELECT 1 AS one", want: rows()},
 				// The reads of WITH and of each part of UNION are in the
@@ -153,7 +153,7 @@ func TestExplainDoesNotRunItsStatement(t *testing.T) {
 			}{
 				{"EXPLAIN UPDATE orders SET customer = 'zed'", []*osmiav1.Row{readOf("orders")}},
 				{"EXPLAIN DELETE FROM orders WHERE id = 1", []*osmiav1.Row{readOf("orders", "id")}},
-				{"EXPLAIN INSERT INTO orders VALUES (1, 'dup'), (9, 'dan')", nil},
+				{"EXPLAIN INSERT INTO orders (id, customer) VALUES (1, 'dup'), (9, 'dan')", nil},
 				{"EXPLAIN SELECT 1 / 0 AS v FROM orders", []*osmiav1.Row{readOf("orders")}},
 				{"EXPLAIN SELECT * FROM orders WHERE id = " + overflow, []*osmiav1.Row{readOf("orders", "id")}},
 				{"EXPLAIN SELECT * FROM orders WHERE id IN (1, " + overflow + ")", []*osmiav1.Row{readOf("orders", "id")}},
@@ -237,8 +237,8 @@ func TestInAndIsNullNarrowTheRangesOfAConflict(t *testing.T) {
 				"CREATE TABLE pairs (a INT64, b INT64, PRIMARY KEY (a, b))",
 				"CREATE TABLE gone (id INT64, PRIMARY KEY (id))",
 				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO t VALUES (1, 0), (2, 0), (5, 0)",
-				"INSERT INTO pairs VALUES (1, 1), (2, 2)",
+				"INSERT INTO t (id, v) VALUES (1, 0), (2, 0), (5, 0)",
+				"INSERT INTO pairs (a, b) VALUES (1, 1), (2, 2)",
 			)); got.code != 0 {
 				t.Fatalf("the batch that creates the tables = %v, want its results", got)
 			}
@@ -250,28 +250,28 @@ func TestInAndIsNullNarrowTheRangesOfAConflict(t *testing.T) {
 			log := int64(0)
 			for _, cc := range []conflictCase{
 				// t has the keys 1, 2, and 5.
-				{name: "IN, and an insert of a key out of its list", a: sqlBatch(byIn), b: sqlBatch("INSERT INTO t VALUES (3, 0)"), check: wantSelect(1, 2)},
+				{name: "IN, and an insert of a key out of its list", a: sqlBatch(byIn), b: sqlBatch("INSERT INTO t (id, v) VALUES (3, 0)"), check: wantSelect(1, 2)},
 				{name: "IN, and an update of a key of its list", a: sqlBatch(byIn), b: sqlBatch("UPDATE t SET v = 1 WHERE id = 2"), conflict: true, check: wantSelect(1, 2)},
 				{name: "IN, and a delete of a key of its list", a: sqlBatch(byIn), b: sqlBatch("DELETE FROM t WHERE id = 1"), conflict: true, check: wantSelect(2)},
 				// t has the keys 2, 3, and 5.
-				{name: "IN with a key that no row has, and an insert of it", a: sqlBatch("SELECT id FROM t WHERE id IN (4, 5)"), b: sqlBatch("INSERT INTO t VALUES (4, 0)"), conflict: true, check: wantSelect(4, 5)},
-				{name: "IN with LIMIT, and an insert of a key after its first row", a: sqlBatch("SELECT id FROM t WHERE id IN (2, 6) ORDER BY id LIMIT 1"), b: sqlBatch("INSERT INTO t VALUES (6, 0)"), conflict: true, check: wantSelect(2)},
-				{name: "IN and a bound, and an insert of a key of the list out of the bound", a: sqlBatch("SELECT id FROM t WHERE id IN (2, 7) AND id < 7"), b: sqlBatch("INSERT INTO t VALUES (7, 0)"), check: wantSelect(2)},
+				{name: "IN with a key that no row has, and an insert of it", a: sqlBatch("SELECT id FROM t WHERE id IN (4, 5)"), b: sqlBatch("INSERT INTO t (id, v) VALUES (4, 0)"), conflict: true, check: wantSelect(4, 5)},
+				{name: "IN with LIMIT, and an insert of a key after its first row", a: sqlBatch("SELECT id FROM t WHERE id IN (2, 6) ORDER BY id LIMIT 1"), b: sqlBatch("INSERT INTO t (id, v) VALUES (6, 0)"), conflict: true, check: wantSelect(2)},
+				{name: "IN and a bound, and an insert of a key of the list out of the bound", a: sqlBatch("SELECT id FROM t WHERE id IN (2, 7) AND id < 7"), b: sqlBatch("INSERT INTO t (id, v) VALUES (7, 0)"), check: wantSelect(2)},
 				// t has the keys 2 to 7.
-				{name: "an UPDATE with IN, and an insert of a key out of its list", a: sqlBatch("UPDATE t SET v = 2 WHERE id IN (1, 4)"), b: sqlBatch("INSERT INTO t VALUES (9, 0)"), check: wantFirstCount(1)},
-				{name: "a DELETE with IN, and an insert of a key of its list", a: sqlBatch("DELETE FROM t WHERE id IN (4, 12)"), b: sqlBatch("INSERT INTO t VALUES (12, 0)"), conflict: true, check: wantFirstCount(2)},
-				{name: "IS NULL, and an insert", a: sqlBatch("SELECT id FROM t WHERE id IS NULL"), b: sqlBatch("INSERT INTO t VALUES (13, 0)"), check: wantSelect()},
+				{name: "an UPDATE with IN, and an insert of a key out of its list", a: sqlBatch("UPDATE t SET v = 2 WHERE id IN (1, 4)"), b: sqlBatch("INSERT INTO t (id, v) VALUES (9, 0)"), check: wantFirstCount(1)},
+				{name: "a DELETE with IN, and an insert of a key of its list", a: sqlBatch("DELETE FROM t WHERE id IN (4, 12)"), b: sqlBatch("INSERT INTO t (id, v) VALUES (12, 0)"), conflict: true, check: wantFirstCount(2)},
+				{name: "IS NULL, and an insert", a: sqlBatch("SELECT id FROM t WHERE id IS NULL"), b: sqlBatch("INSERT INTO t (id, v) VALUES (13, 0)"), check: wantSelect()},
 				// pairs has the keys (1, 1) and (2, 2).
-				{name: "IN on two columns, and an insert in the ranges", a: sqlBatch(byPairs), b: sqlBatch("INSERT INTO pairs VALUES (1, 5)"), conflict: true, check: wantSelect(15, 22)},
-				{name: "IN on two columns, and an insert before the bound", a: sqlBatch(byPairs), b: sqlBatch("INSERT INTO pairs VALUES (2, 1)"), check: wantSelect(15, 22)},
-				{name: "IN on two columns, and an insert of a value out of the list", a: sqlBatch(byPairs), b: sqlBatch("INSERT INTO pairs VALUES (3, 3)"), check: wantSelect(15, 22)},
-				{name: "EXPLAIN, and an insert into its table", a: sqlBatch("EXPLAIN SELECT * FROM t"), b: sqlBatch("INSERT INTO t VALUES (14, 0)"), check: wantCommit},
+				{name: "IN on two columns, and an insert in the ranges", a: sqlBatch(byPairs), b: sqlBatch("INSERT INTO pairs (a, b) VALUES (1, 5)"), conflict: true, check: wantSelect(15, 22)},
+				{name: "IN on two columns, and an insert before the bound", a: sqlBatch(byPairs), b: sqlBatch("INSERT INTO pairs (a, b) VALUES (2, 1)"), check: wantSelect(15, 22)},
+				{name: "IN on two columns, and an insert of a value out of the list", a: sqlBatch(byPairs), b: sqlBatch("INSERT INTO pairs (a, b) VALUES (3, 3)"), check: wantSelect(15, 22)},
+				{name: "EXPLAIN, and an insert into its table", a: sqlBatch("EXPLAIN SELECT * FROM t"), b: sqlBatch("INSERT INTO t (id, v) VALUES (14, 0)"), check: wantCommit},
 				{name: "EXPLAIN, and a drop of its table", a: sqlBatch("EXPLAIN SELECT * FROM gone"), b: sqlBatch("DROP TABLE gone"), conflict: true, check: wantReasonOf(connect.CodeNotFound, "OBJECT_NOT_FOUND")},
 			} {
 				// Batch A writes a row of its own, so that its commit checks
 				// its reads.
 				log++
-				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log VALUES (?)", int64Value(log)))
+				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log (id) VALUES (?)", int64Value(log)))
 				got, res := heldBatch(t, cl, control, cc.a, func() {
 					if got := cl.executeTx(t, cc.b); got.code != 0 {
 						t.Fatalf("%s: batch B = %v, want its results", cc.name, got)
@@ -370,7 +370,7 @@ func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 				log++
 				a := cl.begin(t, &osmiav1.BeginTx{})
 				a.run(t, sqlStep(st.SQL, params...))
-				a.run(t, sqlStep("INSERT INTO log VALUES (?)", int64Value(log)))
+				a.run(t, sqlStep("INSERT INTO log (id) VALUES (?)", int64Value(log)))
 				write := w.table.Insert(next)
 				if old != nil {
 					write = w.table.Update(w.key, w.x)

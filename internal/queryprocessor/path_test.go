@@ -69,9 +69,9 @@ func TestAPathReadsItsRowOnceForEachRow(t *testing.T) {
 		step("CREATE TABLE orgs (id INT64, name STRING, PRIMARY KEY (id))"),
 		step("CREATE TABLE customers (id INT64, name STRING, address Struct(city STRING), org REF(orgs), PRIMARY KEY (id))"),
 		step("CREATE TABLE invoices (id INT64, customer REF(customers), PRIMARY KEY (id))"),
-		step("INSERT INTO orgs VALUES (100, 'acme')"),
-		step("INSERT INTO customers VALUES (1, 'ann', STRUCT('kyoto'), 100), (2, 'bob', STRUCT('osaka'), 100)"),
-		step("INSERT INTO invoices VALUES (10, 1), (11, 2), (12, 1), (13, 2)"),
+		step("INSERT INTO orgs (id, name) VALUES (100, 'acme')"),
+		step("INSERT INTO customers (id, name, address, org) VALUES (1, 'ann', STRUCT('kyoto'), 100), (2, 'bob', STRUCT('osaka'), 100)"),
+		step("INSERT INTO invoices (id, customer) VALUES (10, 1), (11, 2), (12, 1), (13, 2)"),
 	)
 	reads := countRowReads(t, l, "customers")
 	res := query(t, l, "SELECT i.customer.name AS name, i.customer.address.city AS city, i.customer.org.name AS org FROM invoices AS i WHERE i.customer.name <> '' AND i.customer.org.name <> ''")

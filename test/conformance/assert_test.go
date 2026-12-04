@@ -44,7 +44,7 @@ func TestAssertChecksTheCountOfItsStatement(t *testing.T) {
 			// insert returns the step that inserts the row of accounts with
 			// the id id and the condition a.
 			insert := func(id int64, a *osmiav1.Assertion) *osmiav1.SqlStep {
-				return &osmiav1.SqlStep{Sql: "INSERT INTO accounts VALUES (?, '" + markerSQLLiteral + "', NULL)", Params: []*osmiav1.Value{int64Value(id)}, Assert: a}
+				return &osmiav1.SqlStep{Sql: "INSERT INTO accounts (id, owner, active) VALUES (?, '" + markerSQLLiteral + "', NULL)", Params: []*osmiav1.Value{int64Value(id)}, Assert: a}
 			}
 			selectAll := func(a *osmiav1.Assertion) *osmiav1.SqlStep {
 				return &osmiav1.SqlStep{Sql: "SELECT * FROM accounts", Assert: a}
@@ -124,7 +124,7 @@ func TestAssertOnAStatementThatFailsGivesTheErrorOfTheStatement(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			const insert = "INSERT INTO accounts VALUES (1, '" + markerSQLLiteral + "', NULL)"
+			const insert = "INSERT INTO accounts (id, owner, active) VALUES (1, '" + markerSQLLiteral + "', NULL)"
 			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: sqlSteps(createAccounts, insert)}); got.code != 0 {
 				t.Fatalf("ExecuteTx of CREATE TABLE and INSERT = %v, want a response", got)
 			}

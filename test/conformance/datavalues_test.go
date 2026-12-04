@@ -100,7 +100,7 @@ func TestMarkedDataValuesStayOutOfSQLErrorsAndLogs(t *testing.T) {
 			num := int64Value(markerInteger)
 			cl.batch(t,
 				sqlStep(createMarked),
-				sqlStep("INSERT INTO marked VALUES ("+lit+", "+markerIntegerSQL+", "+lit+"), (?, ?, ?)", str, num, str),
+				sqlStep("INSERT INTO marked (k, n, note) VALUES ("+lit+", "+markerIntegerSQL+", "+lit+"), (?, ?, ?)", str, num, str),
 			)
 
 			both := []string{"ExecuteTx", "Query"}
@@ -111,11 +111,11 @@ func TestMarkedDataValuesStayOutOfSQLErrorsAndLogs(t *testing.T) {
 				reason  string
 				methods []string
 			}{
-				{"a key of a literal that a row has", sqlStep("INSERT INTO marked VALUES (" + lit + ", 1, NULL)"), "UNIQUE_VIOLATION", execOnly},
-				{"a key of a parameter that a row has", sqlStep("INSERT INTO marked VALUES (?, ?, NULL)", str, num), "UNIQUE_VIOLATION", execOnly},
+				{"a key of a literal that a row has", sqlStep("INSERT INTO marked (k, n, note) VALUES (" + lit + ", 1, NULL)"), "UNIQUE_VIOLATION", execOnly},
+				{"a key of a parameter that a row has", sqlStep("INSERT INTO marked (k, n, note) VALUES (?, ?, NULL)", str, num), "UNIQUE_VIOLATION", execOnly},
 				{"a key that an update gives two rows", sqlStep("UPDATE marked SET k = " + lit), "UNIQUE_VIOLATION", execOnly},
 				{"NULL in a column that does not allow NULL", sqlStep("INSERT INTO marked (k, note) VALUES (?, "+lit+")", stringValue(markerParameter+"x")), "NOT_NULL_VIOLATION", execOnly},
-				{"a parameter of another type", sqlStep("INSERT INTO marked VALUES (?, 1, NULL)", num), "TYPE_MISMATCH", execOnly},
+				{"a parameter of another type", sqlStep("INSERT INTO marked (k, n, note) VALUES (?, 1, NULL)", num), "TYPE_MISMATCH", execOnly},
 				{"a literal of another type", sqlStep("SELECT k FROM marked WHERE n = " + lit), "TYPE_MISMATCH", both},
 				{"a parameter of another type in WHERE", sqlStep("SELECT k FROM marked WHERE k = ?", num), "TYPE_MISMATCH", both},
 				{"an integer literal out of range", sqlStep("SELECT " + markerIntegerSQL + "000000000 AS n"), "VALUE_OUT_OF_RANGE", both},

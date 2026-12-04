@@ -15,7 +15,7 @@ import (
 func indexedTables(t *testing.T, cl *client) {
 	t.Helper()
 	const columns = " (id INT64, s Nullable(STRING), n INT64, tags Array(STRING), PRIMARY KEY (id)"
-	const rows = " VALUES (1, 'a', 1, ARRAY['x']), (2, 'b', 2, ARRAY['x', 'y']), (3, NULL, 3, ARRAY[]), (4, 'a', 2, ARRAY['y', 'y']), (5, 'c', 1, ARRAY['z', 'x', 'y']), (6, NULL, 2, ARRAY['z'])"
+	const rows = " (id, s, n, tags) VALUES (1, 'a', 1, ARRAY['x']), (2, 'b', 2, ARRAY['x', 'y']), (3, NULL, 3, ARRAY[]), (4, 'a', 2, ARRAY['y', 'y']), (5, 'c', 1, ARRAY['z', 'x', 'y']), (6, NULL, 2, ARRAY['z'])"
 	cl.batch(t,
 		sqlStep("CREATE TABLE plain"+columns+")"),
 		sqlStep("CREATE TABLE docs"+columns+", CONSTRAINT u_n_id UNIQUE (n, id), UNIQUE (id, s))"),
@@ -109,7 +109,7 @@ func TestEachReadOfATableChoosesItsKeyByTheRule(t *testing.T) {
 				},
 				{sql: "EXPLAIN UPDATE docs SET n = n + 1 WHERE s >= 'a'", want: rows(keyRead("docs", "INDEX", "by_s", "s"))},
 				{sql: "EXPLAIN DELETE FROM docs WHERE has(tags, 'y') AND n BETWEEN 1 AND 2", want: rows(keyRead("docs", "INDEX", "by_tags", "tags", "n"))},
-				{sql: "EXPLAIN INSERT INTO plain SELECT id + 10, s, n, tags FROM docs WHERE s IS NULL", want: rows(keyRead("docs", "INDEX", "by_s", "s"))},
+				{sql: "EXPLAIN INSERT INTO plain (id, s, n, tags) SELECT id + 10, s, n, tags FROM docs WHERE s IS NULL", want: rows(keyRead("docs", "INDEX", "by_s", "s"))},
 			} {
 				cl.checkBoth(t, q.sql, q.params, explainColumns, q.want, true)
 			}
@@ -200,7 +200,7 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 				"CREATE INDEX by_s ON d (s)",
 				"CREATE INDEX by_tags ON d (tags)",
 				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO d VALUES (1, 'a', 0, ARRAY['x']), (2, 'b', 0, ARRAY['y']), (3, NULL, 0, ARRAY[])",
+				"INSERT INTO d (id, s, v, tags) VALUES (1, 'a', 0, ARRAY['x']), (2, 'b', 0, ARRAY['y']), (3, NULL, 0, ARRAY[])",
 			)); got.code != 0 {
 				t.Fatalf("the batch that creates the tables = %v, want its results", got)
 			}
@@ -215,7 +215,7 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 				// each with v = 0.
 				{name: "a read by a unique constraint, and a change of a row out of its range", a: sqlBatch("SELECT id FROM d WHERE v = 9"), b: sqlBatch("UPDATE d SET v = 8 WHERE id = 3"), check: wantSelect()},
 				{name: "a read by a unique constraint, and a row that comes into its range", a: sqlBatch("SELECT id FROM d WHERE v = 9"), b: sqlBatch("UPDATE d SET v = 9 WHERE id = 3"), conflict: true, check: wantSelect(3)},
-				{name: "an insert of a row out of the range", a: sqlBatch(byS), b: sqlBatch("INSERT INTO d VALUES (4, 'b', 0, ARRAY['x'])"), check: wantSelect(1)},
+				{name: "an insert of a row out of the range", a: sqlBatch(byS), b: sqlBatch("INSERT INTO d (id, s, v, tags) VALUES (4, 'b', 0, ARRAY['x'])"), check: wantSelect(1)},
 				{name: "a change of a row out of the range", a: sqlBatch(byS), b: sqlBatch("UPDATE d SET v = 1 WHERE id = 2"), check: wantSelect(1)},
 				{name: "a read of the whole table, and a change of a row", a: sqlBatch("SELECT id FROM d WHERE v + 0 = 5"), b: sqlBatch("UPDATE d SET v = 2 WHERE id = 2"), conflict: true, check: wantSelect()},
 				{name: "a change of the entries of another index", a: sqlBatch(byS), b: sqlBatch("UPDATE d SET tags = ARRAY['x', 'y'] WHERE id = 2"), check: wantSelect(1)},
@@ -223,21 +223,21 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 				{name: "a row that comes into the range", a: sqlBatch(byS), b: sqlBatch("UPDATE d SET s = 'a' WHERE id = 2"), conflict: true, check: wantSelect(1, 2)},
 				{name: "a row that leaves the range", a: sqlBatch(byS), b: sqlBatch("UPDATE d SET s = 'c' WHERE id = 2"), conflict: true, check: wantSelect(1)},
 				// d has the rows 1 ('a'), 2 ('c'), 3 (NULL), and 4 ('b').
-				{name: "IS NULL, and an insert of a value", a: sqlBatch("SELECT id FROM d WHERE s IS NULL"), b: sqlBatch("INSERT INTO d VALUES (5, 'z', 0, ARRAY[])"), check: wantSelect(3)},
-				{name: "IS NULL, and an insert of NULL", a: sqlBatch("SELECT id FROM d WHERE s IS NULL"), b: sqlBatch("INSERT INTO d VALUES (6, NULL, 0, ARRAY[])"), conflict: true, check: wantSelect(3, 6)},
-				{name: "a range, and an insert of NULL", a: sqlBatch("SELECT id FROM d WHERE s > 'z'"), b: sqlBatch("INSERT INTO d VALUES (7, NULL, 0, ARRAY[])"), check: wantSelect()},
-				{name: "a range, and an insert in it", a: sqlBatch("SELECT id FROM d WHERE s > 'z'"), b: sqlBatch("INSERT INTO d VALUES (8, 'zz', 0, ARRAY[])"), conflict: true, check: wantSelect(8)},
+				{name: "IS NULL, and an insert of a value", a: sqlBatch("SELECT id FROM d WHERE s IS NULL"), b: sqlBatch("INSERT INTO d (id, s, v, tags) VALUES (5, 'z', 0, ARRAY[])"), check: wantSelect(3)},
+				{name: "IS NULL, and an insert of NULL", a: sqlBatch("SELECT id FROM d WHERE s IS NULL"), b: sqlBatch("INSERT INTO d (id, s, v, tags) VALUES (6, NULL, 0, ARRAY[])"), conflict: true, check: wantSelect(3, 6)},
+				{name: "a range, and an insert of NULL", a: sqlBatch("SELECT id FROM d WHERE s > 'z'"), b: sqlBatch("INSERT INTO d (id, s, v, tags) VALUES (7, NULL, 0, ARRAY[])"), check: wantSelect()},
+				{name: "a range, and an insert in it", a: sqlBatch("SELECT id FROM d WHERE s > 'z'"), b: sqlBatch("INSERT INTO d (id, s, v, tags) VALUES (8, 'zz', 0, ARRAY[])"), conflict: true, check: wantSelect(8)},
 				// The rows 1, 2, and 4 have the element 'x'.
-				{name: "has, and an insert without the element", a: sqlBatch(byTags), b: sqlBatch("INSERT INTO d VALUES (9, 'a', 0, ARRAY['y', 'z'])"), check: wantSelect(1, 2, 4)},
+				{name: "has, and an insert without the element", a: sqlBatch(byTags), b: sqlBatch("INSERT INTO d (id, s, v, tags) VALUES (9, 'a', 0, ARRAY['y', 'z'])"), check: wantSelect(1, 2, 4)},
 				{name: "has, and a row that gets the element", a: sqlBatch(byTags), b: sqlBatch("UPDATE d SET tags = ARRAY['z', 'x'] WHERE id = 9"), conflict: true, check: wantSelect(1, 2, 4, 9)},
-				{name: "IN with LIMIT, and an insert in its second range", a: sqlBatch("SELECT id FROM d WHERE s IN ('a', 'q') LIMIT 1"), b: sqlBatch("INSERT INTO d VALUES (10, 'q', 0, ARRAY[])"), conflict: true, check: wantCommit},
-				{name: "an update by an index, and an insert out of its range", a: sqlBatch("UPDATE d SET v = 5 WHERE s = 'b'"), b: sqlBatch("INSERT INTO d VALUES (11, 'p', 0, ARRAY[])"), check: wantFirstCount(1)},
-				{name: "a delete by an index, and an insert into its range", a: sqlBatch("DELETE FROM d WHERE has(tags, 'w')"), b: sqlBatch("INSERT INTO d VALUES (12, 'p', 0, ARRAY['w'])"), conflict: true, check: wantFirstCount(1)},
+				{name: "IN with LIMIT, and an insert in its second range", a: sqlBatch("SELECT id FROM d WHERE s IN ('a', 'q') LIMIT 1"), b: sqlBatch("INSERT INTO d (id, s, v, tags) VALUES (10, 'q', 0, ARRAY[])"), conflict: true, check: wantCommit},
+				{name: "an update by an index, and an insert out of its range", a: sqlBatch("UPDATE d SET v = 5 WHERE s = 'b'"), b: sqlBatch("INSERT INTO d (id, s, v, tags) VALUES (11, 'p', 0, ARRAY[])"), check: wantFirstCount(1)},
+				{name: "a delete by an index, and an insert into its range", a: sqlBatch("DELETE FROM d WHERE has(tags, 'w')"), b: sqlBatch("INSERT INTO d (id, s, v, tags) VALUES (12, 'p', 0, ARRAY['w'])"), conflict: true, check: wantFirstCount(1)},
 			} {
 				// Batch A writes a row of its own, so that its commit checks
 				// its reads.
 				log++
-				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log VALUES (?)", int64Value(log)))
+				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log (id) VALUES (?)", int64Value(log)))
 				got, res := heldBatch(t, cl, control, cc.a, func() {
 					if got := cl.executeTx(t, cc.b); got.code != 0 {
 						t.Fatalf("%s: batch B = %v, want its results", cc.name, got)
