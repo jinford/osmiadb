@@ -62,7 +62,8 @@
 位置づけ：規範
 
 * **Active MemPart：** State Machine が `append_rows` エントリを受け取ると、メモリ上の `(table_id, partition_day)` 別バッファ（Active MemPart）へ追記する。
-* **フラッシュ：** MemPart の合計が上限に達するか、シャードのチェックポイント（KV Store フラッシュ）が起きると、MemPart を凍結し `(tenant_id, time_index)` 順に並べて `.cpart` へ書き出して `fsync` する。
+* **フラッシュ：** シャード内で MemPart に適用したデータ量がシャード単位の決定論的な閾値に達するか、シャードのチェックポイントが起きると、MemPart を凍結し `(tenant_id, time_index)` 順に並べて `.cpart` へ書き出して `fsync` する。
+  * フラッシュ境界はシャードの適用履歴だけで決まる決定論的条件に限る（CL-3）。ノード全体で共有する Columnar MemPart 合計メモリ上限（64 MiB）はフラッシュ境界には使わず、上限到達時の書き込み待機（バックプレッシャ）にのみ使う（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
 * **スナップショット（CL-2）：** ある `LSN` のスナップショットは、その時点で有効な `.cpart` の集合と、MemPart の適用済み位置を保持する。`.cpart` は不変なので、スナップショット保持中にバックグラウンド併合や書き直しが走っても読み取り結果は変わらない。
 * **バックグラウンド併合（Merge Step）：** 同一 `(table_id, partition_day)` に小さな `.cpart` が溜まった場合、KV Store のストレージエンジンと同じ決定論的ステップ＋ペース制御（`background_speed`）で目標サイズ（64 MiB）の `.cpart` へマージソートする。
   * 1 テナントのデータが十分大きい場合はテナント境界で `.cpart` を分割し、大口テナントの `PURGE TENANT` を書き直しなしで完結させる。

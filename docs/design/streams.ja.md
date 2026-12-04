@@ -132,7 +132,6 @@ EMIT INTO <stream>
 ```sql
 EMIT INTO domain_events
   TYPE 'invoice.overdue'
-  TENANT tenant_id
   PAYLOAD CAST(json_object('invoice_id', id, 'amount', amount) AS BYTES)
   FROM invoices
   WHERE due_date < NOW() AND status = 'UNPAID'
@@ -203,10 +202,11 @@ CREATE CONSUMER report_worker  ON nightly;
 
 * `_scheduled_at` を持つイベントは、合図だけである。
 * 順序キーが同じなので、1 つの Consumer で、合図が同時に 2 件処理されることはない（[順序キーによる直列配信](consumers.ja.md#順序キーによる直列配信)）。
-* テナントごとの処理が要る場合は、合図を受け取ったワーカーが、`EMIT ... FROM` でテナントごとのイベントを出す（[`EMIT`](#emit)）。
+* テナントごとの処理が要る場合は、合図を受け取ったワーカーが `CROSS TENANT` の `Query` で対象テナントを取得し、テナントごとのトランザクションで `EMIT` する（[`EMIT`](#emit)）。
 
 ### 出す規則
 
+* `cron` による合図はテナントなしイベントであり、Shard 0 が `stream_state` と合図の発行を担う（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）。
 * DB は、Stream ごとに、最後に数えた予定の時刻を持つ。
 * それより後の予定の時刻を過ぎたら、合図を 1 件出し、最後に数えた予定の時刻を進める。この 2 つは、同時に確定する。
 * 保証するのは、「予定の時刻より前には出さない」ことと、「1 つの予定の時刻につき、合図は多くても 1 件である」ことである。予定の時刻ちょうどに出すことは、保証しない。
