@@ -178,13 +178,22 @@ func (r Range) ranges(t Table, acct *account.Statement, fn func(keyspace.Span) e
 		if err != nil {
 			return err
 		}
-		within, empty, err := bounded(lay, first, typ, c.Lower, c.Upper)
-		if err != nil || empty {
-			return err
-		}
-		values, err := meeting(lay, first, typ, c.Equal, within, acct)
-		if err != nil || len(values) == 0 {
-			return err
+		var values []types.Value
+		if v, ok := c.one(); ok {
+			// One value, which no other value comes before or after: the
+			// column takes it when a key holds it.
+			if err := acct.Pass(0); err != nil || !holds(lay, typ, v) {
+				return err
+			}
+			values = c.Equal[0]
+		} else {
+			within, empty, err := bounded(lay, first, typ, c.Lower, c.Upper)
+			if err != nil || empty {
+				return err
+			}
+			if values, err = meeting(lay, first, typ, c.Equal, within, acct); err != nil || len(values) == 0 {
+				return err
+			}
 		}
 		lists = append(lists, values)
 		first = append(first, values[0])
@@ -236,7 +245,7 @@ func meeting(lay keyLayout, vs []types.Value, typ types.Type, equal [][]types.Va
 	// start returns the first key of the keys with the value v after vs,
 	// or false when no key has v.
 	start := func(v types.Value) ([]byte, bool, error) {
-		if v.IsNull() && !lay.nulls() || !v.IsNull() && !keyHolds(typ, v) {
+		if !holds(lay, typ, v) {
 			return nil, false, nil
 		}
 		s, err := lay.span(append(vs[:len(vs):len(vs)], v))
@@ -285,6 +294,24 @@ func meeting(lay keyLayout, vs []types.Value, typ types.Type, equal [][]types.Va
 		values[i] = o.value
 	}
 	return values, nil
+}
+
+// one returns the value of c when c has one condition, of one value, and
+// no bound.
+func (c Column) one() (types.Value, bool) {
+	if len(c.Equal) != 1 || len(c.Equal[0]) != 1 || len(c.Lower)+len(c.Upper) != 0 {
+		return types.Value{}, false
+	}
+	return c.Equal[0][0], true
+}
+
+// holds reports whether a key of lay holds the value v of its column of
+// the type typ: NULL when the keys hold NULL, and a value that keyHolds.
+func holds(lay keyLayout, typ types.Type, v types.Value) bool {
+	if v.IsNull() {
+		return lay.nulls()
+	}
+	return keyHolds(typ, v)
 }
 
 // bounded returns the keys of lay whose first columns have the values vs,
