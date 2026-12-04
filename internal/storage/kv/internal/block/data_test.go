@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -375,6 +376,21 @@ func TestOneItemHasItsWholeKeyInThePrefix(t *testing.T) {
 	}
 }
 
+func TestAViewOfADataBlockIsItsDecode(t *testing.T) {
+	rng := rand.New(rand.NewPCG(13, 14))
+	for range 100 {
+		phys, _ := buildData(t, randomItems(rng, 1+rng.IntN(60)))
+		body := phys[1:]
+		d, err := DecodeData(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := ViewData(body); !reflect.DeepEqual(v, d) {
+			t.Fatalf("ViewData gives %+v, and DecodeData %+v", v, d)
+		}
+	}
+}
+
 func FuzzDecodeData(f *testing.F) {
 	stored := storedData(f)[1:]
 	f.Add(stored)
@@ -393,6 +409,9 @@ func FuzzDecodeData(f *testing.F) {
 			return
 		}
 		fuzzcheck.SameBytes(t, "data block", body, reencodeData(t, &d))
+		if v := ViewData(body); !reflect.DeepEqual(v, d) {
+			t.Fatalf("ViewData gives %+v, and DecodeData %+v", v, d)
+		}
 		for i := range d.Len() {
 			key := d.AppendKey(nil, i)
 			if got := d.Search(key); got != i {

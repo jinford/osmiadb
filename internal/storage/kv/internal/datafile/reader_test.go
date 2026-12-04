@@ -86,7 +86,7 @@ func TestAHitOfTheCacheCopiesNoByte(t *testing.T) {
 	blocks := cache.New(1 << 20)
 	r, _ := openOn(t, newOpFS(), items, testOptions(), blocks)
 	block := dataBlocks(t, r)[0]
-	key := cache.Key{File: r.Name(), Offset: int64(block.Offset)}
+	key := cache.Key{File: r.Name(), Offset: int64(block.Offset), Kind: kindData}
 	it := r.Iter(base.Range{Upper: base.NoUpper()})
 	if !it.First() {
 		t.Fatalf("the walk found no item: %v", it.Err())
@@ -129,7 +129,7 @@ func TestTheCacheGetsOnlyCheckedBlocks(t *testing.T) {
 	}
 	reads := 0
 	for _, b := range all {
-		h, err := blocks.Get(cache.Key{File: w.res.Name, Offset: int64(b.Offset)}, func() ([]byte, error) {
+		h, err := blocks.Get(cache.Key{File: w.res.Name, Offset: int64(b.Offset), Kind: kindData}, func() ([]byte, error) {
 			reads++
 			return nil, errors.New("the block is not in the cache")
 		})
@@ -255,5 +255,24 @@ func TestAReadOfABrokenFSReturnsTheFirstError(t *testing.T) {
 	_, _, err = r.Get(items[0].Key)
 	if !errors.Is(err, first) {
 		t.Fatalf("the get of a changed block after an earlier failure = %v, want the earlier failure", err)
+	}
+}
+
+func TestTheCacheGivesABlockOnlyAsTheKindThatWasChecked(t *testing.T) {
+	var items []base.Item
+	for i := range 100 {
+		items = append(items, base.Item{Key: fmt.Appendf(nil, "k%03d", i), Kind: base.KindValue, Value: fmt.Appendf(nil, "v%d", i)})
+	}
+	blocks := cache.New(1 << 20)
+	r, _ := openOn(t, newOpFS(), items, testOptions(), blocks)
+	h := dataBlocks(t, r)[0]
+	_, blk, err := r.readData(h, uint64(r.f.Size()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk.Release()
+	if _, blk, err := r.readIndex(h, uint64(r.f.Size())); !isCorrupted(err) {
+		blk.Release()
+		t.Fatalf("the read of a data block in the cache as an index block = %v, want corrupted data", err)
 	}
 }

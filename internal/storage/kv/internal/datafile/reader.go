@@ -114,24 +114,68 @@ func (r *Reader) readPart(h block.Handle) ([]byte, error) {
 	return block.Unseal(phys, h.Checksum)
 }
 
+// The kinds of the blocks in the cache.
+const (
+	kindIndex uint8 = iota + 1
+	kindData
+)
+
+// readIndex returns the index block at h, which must end at bound or before,
+// with the handle of the cache that holds its body. The caller releases the
+// handle.
+func (r *Reader) readIndex(h block.Handle, bound uint64) (block.Index, cache.Handle, error) {
+	blk, err := r.read(h, bound, kindIndex, func(body []byte) error {
+		_, err := block.DecodeIndex(body)
+		return err
+	})
+	if err != nil {
+		return block.Index{}, cache.Handle{}, err
+	}
+	return block.ViewIndex(blk.Bytes()), blk, nil
+}
+
+// readData returns the data block at h, which must end at bound or before,
+// with the handle of the cache that holds its body. The caller releases the
+// handle.
+func (r *Reader) readData(h block.Handle, bound uint64) (block.Data, cache.Handle, error) {
+	blk, err := r.read(h, bound, kindData, func(body []byte) error {
+		_, err := block.DecodeData(body)
+		return err
+	})
+	if err != nil {
+		return block.Data{}, cache.Handle{}, err
+	}
+	return block.ViewData(blk.Bytes()), blk, nil
+}
+
 // read returns the body of the block at h, which must end at bound or
 // before, in a handle of the cache. On a miss, it reads the block into a new
-// slice, which the cache owns after it checked the block. The caller releases
-// the handle.
-func (r *Reader) read(h block.Handle, bound uint64) (cache.Handle, error) {
+// slice, checks it against its checksum and with check, and the cache owns
+// the slice after that. The cache keeps the block under the kind, so a hit
+// returns only a body that check accepted. The caller releases the handle.
+func (r *Reader) read(h block.Handle, bound uint64, kind uint8, check func([]byte) error) (cache.Handle, error) {
 	if e, ok := end(h); !ok || e > bound {
 		return cache.Handle{}, corrupted("a block of %d bytes at the offset %d does not end before its parent at %d", h.Size, h.Offset, bound)
 	}
 	// end checked that the block ends in the file, whose size is an int64.
-	return r.blocks.Get(cache.Key{File: r.name, Offset: int64(h.Offset)}, func() ([]byte, error) {
+	return r.blocks.Get(cache.Key{File: r.name, Offset: int64(h.Offset), Kind: kind}, func() ([]byte, error) {
 		phys := make([]byte, h.Size)
 		if err := r.f.ReadAt(phys, int64(h.Offset)); err != nil {
 			return nil, err
 		}
+		var body []byte
 		if testport.Defect(defectSkipChecksums) && len(phys) > 0 {
-			return phys[1:], nil
+			body = phys[1:]
+		} else {
+			var err error
+			if body, err = block.Unseal(phys, h.Checksum); err != nil {
+				return nil, err
+			}
 		}
-		return block.Unseal(phys, h.Checksum)
+		if err := check(body); err != nil {
+			return nil, err
+		}
+		return body, nil
 	})
 }
 
