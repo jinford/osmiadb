@@ -139,7 +139,7 @@ func TestTheKeysOfEachTypeKeepTheOrderOfCompare(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: RowKey: %v", typ, err)
 				}
-				if _, got, err := decodeRowKey(tbl.Def, ka); err != nil || !slices.EqualFunc(got, a, types.Equal) {
+				if got, err := decodedKey(tbl, ka); err != nil || !slices.EqualFunc(got, a, types.Equal) {
 					t.Errorf("%s, %s: the key decodes with %v, or to other values", typ, second, err)
 				}
 				for _, b := range pks {
@@ -490,7 +490,7 @@ func FuzzDecodeRowKey(f *testing.F) {
 		f.Add(mustKey(f, tbl, primaryKey(tbl, randomRow(r, tbl))...))
 	}
 	f.Fuzz(func(t *testing.T, key []byte) {
-		_, pk, err := decodeRowKey(tbl.Def, key)
+		pk, err := decodedKey(tbl, key)
 		if err != nil {
 			return
 		}

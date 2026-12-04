@@ -40,12 +40,14 @@ func init() { register((*run).scanRows) }
 // counts nothing. The query of an IN runs when the scan starts, and a run
 // that fails narrows nothing: the evaluation of the IN in its term then
 // runs it again.
-func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *account.Statement) (r access.Range, ok bool, err error) {
+func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *account.Statement, buf *rangeBuffer) (r access.Range, ok bool, err error) {
 	r.Key = pr.Key
+	buf.columns = buf.columns[:0]
 	for _, c := range pr.Columns {
 		var col access.Column
+		first := len(buf.equal)
 		for _, xs := range c.Equal {
-			vs, ok, err := equalValues(xs, left, env, acct)
+			vs, ok, err := equalValues(xs, left, env, acct, buf)
 			switch {
 			case err != nil:
 				return access.Range{}, false, err
@@ -54,7 +56,7 @@ func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *accou
 			case len(vs) == 0:
 				return access.Range{}, false, nil
 			}
-			col.Equal = append(col.Equal, vs)
+			buf.equal = append(buf.equal, vs)
 		}
 		for _, x := range c.Queries {
 			vs, err := x.Values(env)
@@ -68,7 +70,7 @@ func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *accou
 					return access.Range{}, false, err
 				}
 			}
-			col.Equal = append(col.Equal, vs)
+			buf.equal = append(buf.equal, vs)
 		}
 		if c.Elements != nil {
 			vs, ok, err := elementValues(c.Elements, left, env, acct)
@@ -78,8 +80,11 @@ func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *accou
 			case ok && len(vs) == 0:
 				return access.Range{}, false, nil
 			case ok:
-				col.Equal = append(col.Equal, vs)
+				buf.equal = append(buf.equal, vs)
 			}
+		}
+		if n := len(buf.equal); n > first {
+			col.Equal = buf.equal[first:n:n]
 		}
 		bounds := func(ends []plan.Bound) ([]access.Bound, bool) {
 			var out []access.Bound
@@ -104,10 +109,13 @@ func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *accou
 		if len(col.Equal)+len(col.Lower)+len(col.Upper) == 0 {
 			break
 		}
-		r.Columns = append(r.Columns, col)
+		buf.columns = append(buf.columns, col)
 		if len(col.Equal) == 0 {
 			break
 		}
+	}
+	if len(buf.columns) > 0 {
+		r.Columns = buf.columns
 	}
 	return r, true, nil
 }
@@ -117,21 +125,25 @@ func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *accou
 // and the values of the expressions xs of '=' and of IN that are not NULL.
 // ok is false when the evaluation of one of them fails: the condition then
 // narrows nothing. It counts a list of more than one value in the account
-// that acct gives.
-func equalValues(xs []*bind.Expr, left []types.Value, env *bind.Env, acct func() *account.Statement) (vs []types.Value, ok bool, err error) {
+// that acct gives. It appends the values to the values of buf, and returns
+// them in a slice of it.
+func equalValues(xs []*bind.Expr, left []types.Value, env *bind.Env, acct func() *account.Statement, buf *rangeBuffer) (vs []types.Value, ok bool, err error) {
+	first := len(buf.values)
 	if xs == nil {
-		return []types.Value{types.Null()}, true, nil
+		buf.values = append(buf.values, types.Null())
+		return buf.values[first:len(buf.values):len(buf.values)], true, nil
 	}
-	vs = make([]types.Value, 0, len(xs))
 	for _, x := range xs {
 		v, err := x.Eval(left, env)
 		if err != nil {
+			buf.values = buf.values[:first]
 			return nil, false, nil
 		}
 		if !v.IsNull() {
-			vs = append(vs, v)
+			buf.values = append(buf.values, v)
 		}
 	}
+	vs = buf.values[first:len(buf.values):len(buf.values)]
 	if len(xs) > 1 {
 		if err := acct().Hold(access.ValuesSize(vs)); err != nil {
 			return nil, false, err
@@ -180,26 +192,31 @@ func elementValues(e *plan.Elements, left []types.Value, env *bind.Env, acct fun
 // returns false to stop the scan. The scan passes each row through the
 // account of the statement. It does not read a range that holds no row.
 func (r *run) scan(s *plan.Scan, env *bind.Env, left []types.Value, fn func(row access.Row, size int) (bool, error)) error {
+	c := r.claim(s)
+	defer c.release()
 	var scope *account.Statement
 	defer func() {
 		if scope != nil {
 			scope.Release()
 		}
 	}()
+	buf := &rangeBuffer{}
+	if c != nil {
+		buf = &c.ranges
+	}
 	rng, ok, err := values(s.Range, left, env, func() *account.Statement {
 		if scope == nil {
 			scope = r.acct.Scope()
 		}
 		return scope
-	})
+	}, buf)
 	if err != nil || !ok {
 		return err
 	}
-	tx, done, err := r.through(s)
+	tx, err := r.reader(c)
 	if err != nil {
 		return err
 	}
-	defer done()
 	return access.Scan(tx, r.acct, s.Table.Table, rng, s, func(row access.Row, size int) (bool, error) {
 		more, err := fn(row, size)
 		if err != nil || !more {

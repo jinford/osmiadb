@@ -147,11 +147,13 @@ type keyDef struct {
 	columns []keyColumn
 }
 
-// keyColumn is a column of a key: its position in the table, and whether
-// it is the Array column of a multi-valued index.
+// keyColumn is a column of a key: its position in the table, whether it
+// is the Array column of a multi-valued index, and whether the key holds
+// its values in descending order.
 type keyColumn struct {
 	pos   int
 	array bool
+	desc  bool
 }
 
 // keyDefs returns the keys of the table def in the order in which a scan
@@ -178,6 +180,7 @@ func keyDefs(def *catalog.Table) []keyDef {
 		for _, c := range ix.Columns {
 			col := columns(c.ID)[0]
 			col.array = def.Columns[col.pos].Type.Kind() == types.Array
+			col.desc = c.Descending
 			k.columns = append(k.columns, col)
 		}
 		indexes = append(indexes, k)
@@ -191,6 +194,48 @@ func keyDefs(def *catalog.Table) []keyDef {
 	slices.SortFunc(indexes, byName)
 	slices.SortFunc(refs, byName)
 	return slices.Concat(keys, uniques, indexes, refs)
+}
+
+// keyOrder returns the columns of the table in whose order the scan s
+// gives its rows, from the first, and whether each column of the table has
+// one value in the ranges of s. The rows of a scan by the primary key are
+// in the order of its columns. The rows of a scan by another key are in the
+// order of its entries: the columns of the key, and then the columns of the
+// primary key. A multi-valued index has an entry for each element of the
+// Array of a row, and the scan passes the row at its first entry, so the
+// columns end before the Array column. A scan of the rows of every tenant
+// gives its rows in the order of the tenant ID first, so in the order of no
+// column.
+//
+// A column of the ranges has one value when a condition of equality on it
+// has one value: '=', IN with one value, or IS NULL.
+func (s *Scan) keyOrder() (cols []keyColumn, one []bool) {
+	t := &s.Table
+	if t.EveryTenant() {
+		return nil, nil
+	}
+	keys := keyDefs(t.Def)
+	i := slices.IndexFunc(keys, func(k keyDef) bool { return k.key == s.Range.Key })
+	if i < 0 {
+		return nil, nil
+	}
+	k := keys[i]
+	one = make([]bool, len(t.Def.Columns))
+	for j, c := range s.Range.Columns {
+		if !k.columns[j].array && slices.ContainsFunc(c.Equal, func(xs []*bind.Expr) bool { return len(xs) <= 1 }) {
+			one[k.columns[j].pos] = true
+		}
+	}
+	for _, c := range k.columns {
+		if c.array {
+			return cols, one
+		}
+		cols = append(cols, c)
+	}
+	if k.key.Kind != access.PrimaryKey {
+		cols = append(cols, keys[0].columns...)
+	}
+	return cols, one
 }
 
 // read returns the read of s, as EXPLAIN shows it.

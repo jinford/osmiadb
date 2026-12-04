@@ -335,7 +335,7 @@ func (b *binder) useTable(name *syntax.ObjectName) (Table, error) {
 		tn = tenant.ID{}
 	}
 	return Table{
-		Table:  access.Table{Def: t, Name: schema + "." + name.Name.Name, Tenant: tn},
+		Table:  access.Table{Def: t, Name: schema + "." + name.Name.Name, Tenant: tn}.Prepare(),
 		Schema: schema,
 		Object: name.Name.Name,
 		As:     name.Name.Name,

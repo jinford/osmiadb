@@ -182,24 +182,45 @@ func notSendable(kind statements.Kind, rpc statements.Rpc) error {
 	return dberr.New(reasons.InvalidRequest, rpc.Text()+" cannot send "+kind.Name()+", which is a statement of the class "+class.Title()+why)
 }
 
-// run is one statement as it runs, or one run of a subquery of it.
-type run struct {
+// statement is one statement as it runs: what the runs of the statement
+// and of its subqueries share.
+type statement struct {
 	tx   Txn
 	lead Leader
-	// acct is the account of the statement, or of the run of the subquery.
-	acct *account.Statement
 	// subqueries holds the node of each subquery of the statement, at the
 	// Index of its bind.Subquery.
 	subqueries []plan.Node
 	// kept holds what the statement keeps of its subqueries, by the Index
 	// of their bind.Subquery, and followed the last row of each of its
-	// paths, by the Index of their bind.Path. The runs of its subqueries
-	// share them.
+	// paths, by the Index of their bind.Path.
 	kept     map[int]any
 	followed map[int]*followed
 	// cursors holds the cursor of each scan, by its node, and of each path,
-	// by the pathCursor of its Index. The runs of its subqueries share them.
+	// by the pathCursor of its Index.
 	cursors map[any]*cursor
+	// runs holds the run of each subquery that ran, at the Index of its
+	// bind.Subquery, and sorts the buffers of each Sort that ran. A later
+	// run of the subquery or the Sort resets them.
+	runs  []*subRun
+	sorts map[*plan.Sort]*sortBuffer
+}
+
+// newStatement returns the statement that runs in tx, with the leader
+// lead, and whose subqueries have the nodes subqueries.
+func newStatement(tx Txn, lead Leader, subqueries []plan.Node) *statement {
+	return &statement{
+		tx: tx, lead: lead, subqueries: subqueries,
+		kept: map[int]any{}, followed: map[int]*followed{}, cursors: map[any]*cursor{},
+		runs: make([]*subRun, len(subqueries)), sorts: map[*plan.Sort]*sortBuffer{},
+	}
+}
+
+// run is a run of a statement, or of a subquery of it: the statement, and
+// the account of the run.
+type run struct {
+	*statement
+	// acct is the account of the statement, or of the run of the subquery.
+	acct *account.Statement
 }
 
 // newRun returns the run of the plan p of a statement in tx, with the
@@ -211,7 +232,7 @@ type run struct {
 // a path reads.
 func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, lead Leader) (*run, *bind.Env) {
 	useTables(tx, p)
-	r := &run{tx: tx, lead: lead, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}, followed: map[int]*followed{}, cursors: map[any]*cursor{}}
+	r := &run{statement: newStatement(tx, lead, plan.Subqueries(p)), acct: acct}
 	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: lead, Work: acct, Queries: r, Inserts: tx}
 }
 

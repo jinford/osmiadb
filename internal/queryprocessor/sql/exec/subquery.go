@@ -19,20 +19,67 @@ import (
 // the values of the row until the run ends, and not the rows of the tables
 // that they come from.
 func (r *run) Run(q *bind.Subquery, row []types.Value, env *bind.Env, fn func(row []types.Value, size int) (bool, error)) error {
-	sub := &run{tx: r.tx, lead: r.lead, acct: r.acct.Scope(), subqueries: r.subqueries, kept: r.kept, followed: r.followed, cursors: r.cursors}
-	defer sub.acct.Release()
-	inner := *env
-	inner.Outer = &bind.Frame{Row: row, Outer: env.Outer}
-	inner.Queries = sub
+	s := r.enter(q.Index)
+	defer s.exit()
+	s.frame = bind.Frame{Row: row, Outer: env.Outer}
+	s.env = *env
+	s.env.Outer, s.env.Queries = &s.frame, &s.run
+	out := fn
 	if q.Holds {
-		return sub.rows(r.subqueries[q.Index], &inner, nil, func(row []types.Value, size int) (bool, error) {
-			if err := sub.acct.Hold(access.ValuesSize(row)); err != nil {
-				return false, err
-			}
-			return fn(row, size)
-		})
+		s.fn, out = fn, s.hold
 	}
-	return sub.rows(r.subqueries[q.Index], &inner, nil, fn)
+	return s.run.rows(r.subqueries[q.Index], &s.env, nil, out)
+}
+
+// subRun is the run of one subquery of a statement. The statement makes it
+// at the first run of the subquery, and each later run resets it: the run
+// with its account, the Env of the run, and the frame of the row for which
+// it runs.
+type subRun struct {
+	run   run
+	env   bind.Env
+	frame bind.Frame
+	// fn receives the rows of a run of a subquery that Holds, and hold is
+	// the emit that holds each row before it passes the row to fn.
+	fn   func(row []types.Value, size int) (bool, error)
+	hold emit
+	// busy is true while the subquery runs. A run of the same subquery
+	// inside it, such as a run of the query of a WITH that a join reads
+	// twice, takes a run of its own.
+	busy bool
+}
+
+// enter starts a run of the subquery with the Index i of the statement of
+// r, and returns it. Its account is a scope of the account of the
+// statement.
+func (r *run) enter(i int) *subRun {
+	s := r.runs[i]
+	if s == nil || s.busy {
+		s = &subRun{run: run{statement: r.statement, acct: r.acct.Scope()}}
+		s.hold = s.holdRow
+		if r.runs[i] == nil {
+			r.runs[i] = s
+		}
+	}
+	s.busy = true
+	return s
+}
+
+// exit ends the run s: the statement holds the rows of s no more, and s
+// keeps no row of the run.
+func (s *subRun) exit() {
+	s.run.acct.Release()
+	s.frame, s.fn = bind.Frame{}, nil
+	s.busy = false
+}
+
+// holdRow holds the row in the account of s, by the size of its values,
+// and passes it to the fn of s.
+func (s *subRun) holdRow(row []types.Value, size int) (bool, error) {
+	if err := s.run.acct.Hold(access.ValuesSize(row)); err != nil {
+		return false, err
+	}
+	return s.fn(row, size)
 }
 
 // Keep returns what build gives for the subquery q, and keeps it for the

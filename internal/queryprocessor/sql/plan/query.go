@@ -1,7 +1,6 @@
 package plan
 
 import (
-	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 )
 
@@ -78,11 +77,18 @@ func limited(n Node, q *bind.Query) Node {
 }
 
 // inKeyOrder reports whether the rows of the node rows are in the order
-// order. They are when rows is the node of a FROM whose first item is a scan
-// of a table by its primary key, and each item of order reads a column of
-// the primary key of that table, in the order of the key from the first
-// column, ascending. A scan by the primary key gives the rows in the order
-// of the key, and a join keeps the order of the rows of its first item.
+// order. They are when rows is the node of a FROM whose first item is a
+// scan of a table, and the items of order read the columns of that table
+// in the order in which the scan gives its rows, with the direction of the
+// key, and NULL where the key has it: after every value in ascending order,
+// and before every value in descending order. A join keeps the order of
+// the rows of its first item.
+//
+// A column that a condition of the ranges of the scan fixes to one value
+// orders no row: the statement checks its conditions on each row that it
+// reads, so each row of the query has that value. So an item of order that
+// reads such a column holds for any order of the rows, and the order of the
+// scan goes on with its next column.
 func inKeyOrder(order []bind.SortKey, rows Node) bool {
 	if f, ok := rows.(*Filter); ok {
 		rows = f.Input
@@ -94,16 +100,24 @@ func inKeyOrder(order []bind.SortKey, rows Node) bool {
 	if !ok {
 		return false
 	}
-	t := &s.Table
-	pk := t.Def.PrimaryKey.Columns
-	if len(order) > len(pk) || t.EveryTenant() || s.Range.Key.Kind != access.PrimaryKey {
-		return false
-	}
-	for i, k := range order {
-		pos, _ := t.Def.ColumnIndex(pk[i])
-		if k.Desc || k.Value.Slot != pos {
+	cols, one := s.keyOrder()
+	next := 0
+	for _, k := range order {
+		pos := k.Value.Slot
+		if pos >= 0 && pos < len(one) && one[pos] {
+			continue
+		}
+		for next < len(cols) && one[cols[next].pos] {
+			next++
+		}
+		if next == len(cols) {
 			return false
 		}
+		c := cols[next]
+		if pos != c.pos || k.Desc != c.desc || k.NullsFirst != c.desc && s.Table.Def.Columns[pos].Type.Nullable() {
+			return false
+		}
+		next++
 	}
 	return true
 }

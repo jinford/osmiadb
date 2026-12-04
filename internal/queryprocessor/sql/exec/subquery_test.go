@@ -2,12 +2,15 @@ package exec
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
@@ -77,5 +80,96 @@ func TestARunOfASubqueryPassesTheSizeOfEachRow(t *testing.T) {
 	})
 	if err != nil || len(sizes) != 2 || sizes[0] != 10 || sizes[1] != 10 {
 		t.Errorf("the run of the subquery = %v with the sizes %v, want 10 for each row", err, sizes)
+	}
+}
+
+// again is a node of the tests. Each run holds hold bytes and passes the
+// first of its rows. The first run alone then runs the subquery query for
+// the row with, which can run the node again inside it, and then each run
+// passes the rest of its rows. log records the rows of the frames of each
+// run as it starts, and of the first run after the run inside it, with the
+// bytes that the account of the first run then holds. inside holds the rows
+// of the run inside.
+type again struct {
+	rows   [][]types.Value
+	hold   int
+	query  *bind.Subquery
+	with   []types.Value
+	runs   int
+	log    []string
+	inside []string
+}
+
+func (*again) Inputs() []plan.Node { return nil }
+func (*again) Width() int          { return 1 }
+
+// frames returns the rows of the frames of env, from the first.
+func frames(env *bind.Env) string {
+	var out []string
+	for f := env.Outer; f != nil; f = f.Outer {
+		out = append(out, text(f.Row))
+	}
+	return fmt.Sprint(out)
+}
+
+func init() {
+	register(func(r *run, n *again, env *bind.Env, _ []types.Value, out emit) error {
+		n.runs++
+		first := n.runs == 1
+		if err := r.acct.Hold(n.hold); err != nil {
+			return err
+		}
+		n.log = append(n.log, "start "+frames(env))
+		for i, row := range n.rows {
+			if i == 1 && first {
+				err := env.Queries.Run(n.query, n.with, env, func(row []types.Value, _ int) (bool, error) {
+					n.inside = append(n.inside, text(row))
+					return true, nil
+				})
+				if err != nil {
+					return err
+				}
+				n.log = append(n.log, fmt.Sprintf("after %s %d", frames(env), r.acct.Memory()))
+			}
+			if more, err := out(row, 10); err != nil || !more {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// A run of a subquery inside a run of the same subquery, such as a run of
+// the query of a WITH that a join reads twice, is a run of its own: it has
+// its own frame, after the frames of the run around it, and its own
+// account. The run around it keeps its frame and the rows that it holds,
+// and a sort in it keeps the rows that it took before. The rows of each run
+// count in the working memory of the statement until the run ends.
+func TestARunOfASubqueryInsideARunOfItselfIsARunOfItsOwn(t *testing.T) {
+	node := &again{rows: [][]types.Value{{types.Int64Value(3)}, {types.Int64Value(1)}}, hold: 100, query: &bind.Subquery{Index: 0}, with: []types.Value{types.Int64Value(9)}}
+	r := newRunOf(t, node)
+	if err := r.acct.Hold(7); err != nil {
+		t.Fatal(err)
+	}
+	env := &bind.Env{Work: r.acct, Queries: r}
+	var got []string
+	err := r.Run(&bind.Subquery{Index: 0}, []types.Value{types.Int64Value(5)}, env, func(row []types.Value, _ int) (bool, error) {
+		got = append(got, text(row))
+		return true, nil
+	})
+	want := []string{"start [5]", "start [9 5]", "after [5] 100"}
+	if err != nil || !slices.Equal(got, []string{"3", "1"}) || !slices.Equal(node.inside, []string{"3", "1"}) || !slices.Equal(node.log, want) || r.acct.Memory() != 7 {
+		t.Errorf("the runs = %v with the rows %q and %q inside, the log %q, and %d bytes after them; want 3 and 1 in each, the log %q, and 7 bytes", err, got, node.inside, node.log, r.acct.Memory(), want)
+	}
+
+	node = &again{rows: [][]types.Value{{types.Int64Value(3)}, {types.Int64Value(1)}}, query: &bind.Subquery{Index: 0}}
+	r = newRunOf(t, &plan.Sort{Input: node, Keys: []bind.SortKey{{Value: slot(0)}}})
+	got = nil
+	err = r.Run(&bind.Subquery{Index: 0}, nil, &bind.Env{Work: r.acct, Queries: r}, func(row []types.Value, _ int) (bool, error) {
+		got = append(got, text(row))
+		return true, nil
+	})
+	if err != nil || !slices.Equal(got, []string{"1", "3"}) || !slices.Equal(node.inside, []string{"1", "3"}) {
+		t.Errorf("the sorts = %v with the rows %q and %q inside, want 1 and 3 in each", err, got, node.inside)
 	}
 }
