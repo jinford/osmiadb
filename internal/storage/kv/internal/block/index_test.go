@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -221,5 +222,41 @@ func FuzzDecodeIndex(f *testing.F) {
 			return
 		}
 		fuzzcheck.SameBytes(t, "index block", body, reencodeIndex(t, &x))
+		if v := ViewIndex(body); !reflect.DeepEqual(v, x) {
+			t.Fatalf("ViewIndex gives %+v, and DecodeIndex %+v", v, x)
+		}
 	})
+}
+
+func TestAViewOfAnIndexBlockIsItsDecode(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11, 12))
+	for range 100 {
+		body := buildIndex(t, randomChildren(rng, 1+rng.IntN(60)))
+		x, err := DecodeIndex(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := ViewIndex(body); !reflect.DeepEqual(v, x) {
+			t.Fatalf("ViewIndex gives %+v, and DecodeIndex %+v", v, x)
+		}
+	}
+}
+
+func TestAViewOfABodyWhosePartsDoNotFitPanics(t *testing.T) {
+	for _, view := range []struct {
+		name string
+		f    func([]byte)
+	}{
+		{"index", func(b []byte) { ViewIndex(b) }},
+		{"data", func(b []byte) { ViewData(b) }},
+	} {
+		t.Run(view.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("the view of a body of 3 bytes did not panic")
+				}
+			}()
+			view.f([]byte{1, 0, 0})
+		})
+	}
 }

@@ -29,8 +29,34 @@ type Index struct {
 	ext       []byte
 }
 
-// DecodeIndex decodes the body of an index block.
+// DecodeIndex decodes the body of an index block, and checks every byte of
+// it.
 func DecodeIndex(body []byte) (Index, error) {
+	x, err := layoutIndex(body)
+	if err != nil {
+		return Index{}, err
+	}
+	if err := x.keys.check("separator"); err != nil {
+		return Index{}, err
+	}
+	return x, nil
+}
+
+// ViewIndex returns the index block of a body that DecodeIndex accepted. It
+// reads only the header, and checks nothing else, so its time does not grow
+// with the block. It panics on a body whose parts do not fit; other bytes
+// that DecodeIndex did not accept give an Index whose methods may panic.
+func ViewIndex(body []byte) Index {
+	x, err := layoutIndex(body)
+	if err != nil {
+		panic(fmt.Sprintf("block: ViewIndex of a body that DecodeIndex does not accept: %v", err))
+	}
+	return x
+}
+
+// layoutIndex reads the header of the body of an index block, and cuts the
+// body into its parts. It checks that the parts fill the body.
+func layoutIndex(body []byte) (Index, error) {
 	r := reader{b: body}
 	n, p, s, e := r.u32(), r.u32(), r.u32(), r.u32()
 	if r.err != nil {
@@ -53,9 +79,6 @@ func DecodeIndex(body []byte) (Index, error) {
 	}
 	if r.off != uint64(len(body)) {
 		return Index{}, corrupted("an index block of %d handles has %d bytes, and its parts end at %d", n, len(body), r.off)
-	}
-	if err := x.keys.check("separator"); err != nil {
-		return Index{}, err
 	}
 	return x, nil
 }

@@ -162,15 +162,12 @@ func (it *Iter) load(level int) bool {
 	}
 	if level+1 < len(it.frames) {
 		c := &it.frames[level+1]
-		blk, err := it.r.read(h, f.off)
+		idx, blk, err := it.r.readIndex(h, f.off)
 		if err != nil {
 			return it.fail(h, err)
 		}
 		c.blk.Release()
-		c.blk = blk
-		if c.idx, err = block.DecodeIndex(blk.Bytes()); err != nil {
-			return it.fail(h, err)
-		}
+		c.blk, c.idx = blk, idx
 		c.off, c.after, c.hasAfter = h.Offset, after, hasAfter
 		last := c.idx.AppendSeparator(it.kbuf[:0], c.idx.Len()-1)
 		if !bytes.Equal(last, it.sep) {
@@ -184,15 +181,12 @@ func (it *Iter) load(level int) bool {
 		}
 		return true
 	}
-	blk, err := it.r.read(h, f.off)
+	data, blk, err := it.r.readData(h, f.off)
 	if err != nil {
 		return it.fail(h, err)
 	}
 	it.dblk.Release()
-	it.dblk = blk
-	if it.data, err = block.DecodeData(blk.Bytes()); err != nil {
-		return it.fail(h, err)
-	}
+	it.dblk, it.data = blk, data
 	last := it.data.AppendKey(it.kbuf[:0], it.data.Len()-1)
 	if bytes.Compare(last, it.sep) > 0 {
 		return it.fail(h, corrupted("the last key of a data block is after the separator of its handle"))
