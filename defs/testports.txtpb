@@ -132,6 +132,11 @@ names {
   description: "A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION`"
 }
 names {
+  name: "entry_kept_on_update"
+  port: PORT_DEFECT
+  description: "An `UPDATE` that changes the values of the columns of an index, of a unique constraint, or of the key of a link keeps the entry of the old values of the row, so the index has an entry of no row"
+}
+names {
   name: "statement_ignores_tenant"
   port: PORT_DEFECT
   description: "The tables of a statement of a transaction with a tenant ID do not get the tenant ID, so the statement reads, changes, and removes the rows of every tenant of a table with a tenant column"

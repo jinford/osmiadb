@@ -21,6 +21,8 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
    * HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`Control`、`GetServerInfo`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。
    * 認証トークンは gRPC メタデータまたは HTTP ヘッダの `Authorization: Bearer <token>` で渡す（[認証の方式](security.ja.md#認証の方式)）。
    * リクエストには、`traceparent` ヘッダ（W3C Trace Context）を付けられる（[エラーとログの突き合わせ](errors-and-logs.ja.md#エラーとログの突き合わせ)）。
+   * `x-osmia-min-catalog-version` ヘッダは、`ExecuteTx`、`Transaction`、`Query` に加え、`Consume` と `Control` でも指定できる。10 進の非負整数として不正な値は `INVALID_VALUE`、追いつき中に Meta Raft へ到達できない場合は `LEADER_UNAVAILABLE` を返す。
+   * 複数シャードにまたがる `SettleRequest` で一部シャードが処理済み・別シャードが到達不能となった場合、実行済み操作があるため RPC 全体を `UNAVAILABLE` で失敗させず、失敗した要素の `SettleResult.error_reason` に `LEADER_UNAVAILABLE` を返す。
 
 ## gRPC サービス定義
 
@@ -361,7 +363,7 @@ message DeliveredMessage {
 
 ## `Query` の結果
 
-`Query` は、1 つのスナップショットを読み、行を分けて返す。
+`Query` は、1 つのスナップショットを読み、行を分けて返す（複数シャードにまたがる `CROSS TENANT` の横断 `Query` は各シャード内のスナップショットを読み、シャード間の厳密な同一瞬間スナップショットは約束しない。[読み取りの一貫性](high-availability.ja.md#読み取りの一貫性)）。
 
 * 行の後にエラーが届いた場合、それまでに届いた行は、そのスナップショットの結果の先頭の部分である。結果は、完全ではない。例は、`SNAPSHOT_EXPIRED`、`QUERY_KILLED`、後の行の評価のエラー、接続の切断である。
 * サーバーは、送った行を取り消せない。続きが要る場合は、アプリが、受け取った最後のキーから新しいクエリを始める。新しいクエリは、別のスナップショットを読む。

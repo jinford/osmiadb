@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -35,6 +36,10 @@ func (s *state) read(key string) commitrequest.ReadCounter {
 	}
 }
 
+// fresh is the snapshot of a transaction that read the state after every
+// entry of a test.
+const fresh = logentry.LSN(math.MaxUint64)
+
 // counterMark returns the mark of the counter at key.
 func counterMark(key string) Mark {
 	return Mark{Key: []byte(key), Prefix: []byte{8}, Value: commitrequest.Counter}
@@ -44,7 +49,7 @@ func counterMark(key string) Mark {
 // limit, and fails the test on an error.
 func take(t *testing.T, a *Adjudicator, s *state, key string, limit uint64) uint64 {
 	t.Helper()
-	n, err := a.TakeNumber(t.Context(), counterMark(key), limit, s.read(key))
+	n, err := a.TakeNumber(t.Context(), counterMark(key), limit, fresh, s.read(key))
 	if err != nil {
 		t.Fatalf("TakeNumber of %s: %v", key, err)
 	}
@@ -104,7 +109,7 @@ func TestACounterGivesEachNumberOnceInIncreasingOrder(t *testing.T) {
 		t.Fatalf("TakeNumber after the highest number gave %d, want 0", n)
 	}
 	s.err = errors.New("the state stopped")
-	if _, err := a.TakeNumber(t.Context(), counterMark("d"), 100, s.read("d")); !errors.Is(err, s.err) {
+	if _, err := a.TakeNumber(t.Context(), counterMark("d"), 100, fresh, s.read("d")); !errors.Is(err, s.err) {
 		t.Fatalf("TakeNumber of a counter whose read fails = %v, want the error of the read", err)
 	}
 }
@@ -169,7 +174,7 @@ func TestAnEntryThatDeletesACounterMakesTheAdjudicatorReadItAgain(t *testing.T) 
 		}
 		return 0, alone.LSN, nil
 	}
-	if n, err := a.TakeNumber(t.Context(), counterMark("d"), 100, read); err != nil || n != 1 {
+	if n, err := a.TakeNumber(t.Context(), counterMark("d"), 100, fresh, read); err != nil || n != 1 {
 		t.Fatalf("TakeNumber after the delete of the key alone = %d, %v, want 1", n, err)
 	}
 	if got := s.from[reads:]; !slices.Equal(got, []logentry.LSN{alone.LSN, alone.LSN}) {
@@ -245,7 +250,7 @@ func TestTheAdjudicatorHoldsNoMoreCountersThanItsLimit(t *testing.T) {
 	last := map[string]uint64{}
 	for round := 0; round < 4; round++ {
 		for _, key := range []string{"a", "b", "c", "d", "e"} {
-			n, err := a.TakeNumber(t.Context(), counterMark(key), 100, s.read(key))
+			n, err := a.TakeNumber(t.Context(), counterMark(key), 100, fresh, s.read(key))
 			if err != nil {
 				t.Fatalf("TakeNumber of %s: %v", key, err)
 			}
@@ -274,7 +279,7 @@ func TestARunAloneMakesRoomForItsCounters(t *testing.T) {
 		a := Start(Config{Journal: j, Clock: fixedClock{}, Closed: errClosed})
 		a.counters.max = 1
 		s := logState{j: j, t: t}
-		if _, err := a.TakeNumber(t.Context(), counterMark("a"), 100, s.read("a")); err != nil {
+		if _, err := a.TakeNumber(t.Context(), counterMark("a"), 100, fresh, s.read("a")); err != nil {
 			t.Fatal(err)
 		}
 		alone, err := a.Alone(t.Context())
@@ -283,10 +288,10 @@ func TestARunAloneMakesRoomForItsCounters(t *testing.T) {
 		}
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := a.TakeNumber(ended, counterMark("b"), 100, s.read("b")); !errors.Is(err, context.Canceled) {
+		if _, err := a.TakeNumber(ended, counterMark("b"), 100, fresh, s.read("b")); !errors.Is(err, context.Canceled) {
 			t.Fatalf("a take outside the run alone that must make room = %v, want the end of its context", err)
 		}
-		if n, err := alone.TakeNumber(t.Context(), counterMark("b"), 100, s.read("b")); err != nil || n != 1 {
+		if n, err := alone.TakeNumber(t.Context(), counterMark("b"), 100, fresh, s.read("b")); err != nil || n != 1 {
 			t.Fatalf("the take of the run alone = %d, %v, want 1", n, err)
 		}
 		if j.count() != 1 || len(a.counters.held) != 1 {
@@ -301,14 +306,14 @@ func TestARunAloneMakesRoomForItsCounters(t *testing.T) {
 		}
 		a.Release(ans.LSN)
 
-		if _, err := a.TakeNumber(t.Context(), counterMark("c"), 100, s.read("c")); err != nil {
+		if _, err := a.TakeNumber(t.Context(), counterMark("c"), 100, fresh, s.read("c")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := alone.TakeNumber(t.Context(), counterMark("d"), 100, s.read("d")); err == nil {
+		if _, err := alone.TakeNumber(t.Context(), counterMark("d"), 100, fresh, s.read("d")); err == nil {
 			t.Fatal("a take of the run alone after its end made room")
 		}
 		j.appendErr = errClosed
-		_, err = a.TakeNumber(t.Context(), counterMark("d"), 100, s.read("d"))
+		_, err = a.TakeNumber(t.Context(), counterMark("d"), 100, fresh, s.read("d"))
 		wantReason(t, "a take whose entry the journal does not take", err, reasons.LeaderUnavailable)
 		if len(a.counters.held) > a.counters.max {
 			t.Fatalf("the Adjudicator holds %d counters, over its limit of %d", len(a.counters.held), a.counters.max)
@@ -363,5 +368,63 @@ func TestSaveNumbersWritesTheNumbersBeforeTheCallerShowsThem(t *testing.T) {
 	n = take(t, a, s, "d", 100)
 	if err := a.SaveNumbers(ctx, []commitrequest.Save{{Mark: counterMark("d"), Number: n}}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("SaveNumbers whose context ended = %v, want the end of the context", err)
+	}
+}
+
+// takeAt takes a number from the counter at key for a transaction whose
+// snapshot is at the LSN snapshot.
+func takeAt(t *testing.T, a *Adjudicator, s *state, key string, snapshot logentry.LSN) (uint64, error) {
+	t.Helper()
+	return a.TakeNumber(t.Context(), counterMark(key), 100, snapshot, s.read(key))
+}
+
+// An entry that deletes a counter, by a range or alone, makes a take of a
+// transaction whose snapshot is before the entry fail with CounterDeleted,
+// which names the entry: the counter gives its numbers from 1 again, and
+// such a snapshot can still have rows with them. A take of a snapshot at the
+// entry or after it, and a take of another counter, gets a number.
+func TestATakeOfASnapshotBeforeTheDeleteOfTheCounterFails(t *testing.T) {
+	j := newJournal(0)
+	a := Start(Config{Journal: j, Clock: fixedClock{}, Floor: 0})
+	s := &state{values: map[string]uint64{"c": 3, "d": 7}}
+	before := commit(t, a, Request{Mutations: puts("row")})
+	take(t, a, s, "c", 100)
+	take(t, a, s, "d", 100)
+	ranged := commit(t, a, Request{Mutations: []logentry.Mutation{logentry.TableDeleteRange{Lower: []byte("b"), Upper: []byte("cc")}}})
+	s.values["c"] = 0
+	n, err := takeAt(t, a, s, "c", before.LSN)
+	if d, ok := errors.AsType[commitrequest.CounterDeleted](err); !ok || d.Deleted != ranged.LSN || n != 0 {
+		t.Fatalf("a take of a snapshot before the delete of the counter = %d, %v, want CounterDeleted at LSN %d", n, err, ranged.LSN)
+	}
+	if n, err := takeAt(t, a, s, "d", before.LSN); err != nil || n != 9 {
+		t.Fatalf("a take of a counter outside the deleted range = %d, %v, want 9", n, err)
+	}
+	if n, err := takeAt(t, a, s, "c", ranged.LSN); err != nil || n != 1 {
+		t.Fatalf("a take of a snapshot at the delete = %d, %v, want 1, the first number of the counter again", n, err)
+	}
+	alone := commit(t, a, Request{Mutations: []logentry.Mutation{logentry.TableDelete{Key: []byte("c")}}})
+	if _, err := takeAt(t, a, s, "c", ranged.LSN); !errors.Is(err, commitrequest.CounterDeleted{Deleted: alone.LSN}) {
+		t.Fatalf("a take of a snapshot before the delete of the counter alone = %v, want CounterDeleted at LSN %d", err, alone.LSN)
+	}
+}
+
+// The Adjudicator keeps the deletes within its budget. A take of a snapshot
+// before the deletes that it keeps, or before the term, fails: it cannot
+// tell whether an entry deleted the counter.
+func TestATakeOfASnapshotBeforeTheDeletesThatTheAdjudicatorKeepsFails(t *testing.T) {
+	j := newJournal(5)
+	a := Start(Config{Journal: j, Clock: fixedClock{}, Floor: 5})
+	s := &state{values: map[string]uint64{"c": 3}}
+	if _, err := takeAt(t, a, s, "c", 4); !errors.Is(err, commitrequest.CounterDeleted{Deleted: 5}) {
+		t.Fatalf("a take of a snapshot before the term = %v, want CounterDeleted at the last entry before the term", err)
+	}
+	a.counters.deleteBudget = 2
+	first := commit(t, a, Request{Mutations: []logentry.Mutation{logentry.TableDeleteRange{Lower: []byte("x"), Upper: []byte("y")}}})
+	second := commit(t, a, Request{Mutations: []logentry.Mutation{logentry.TableDeleteRange{Lower: []byte("y"), Upper: []byte("z")}}})
+	if _, err := takeAt(t, a, s, "c", first.LSN-1); !errors.Is(err, commitrequest.CounterDeleted{Deleted: second.LSN}) {
+		t.Fatalf("a take of a snapshot before the deletes that the Adjudicator keeps = %v, want CounterDeleted at LSN %d", err, second.LSN)
+	}
+	if n, err := takeAt(t, a, s, "c", first.LSN); err != nil || n != 4 {
+		t.Fatalf("a take of a snapshot at the first delete that the Adjudicator dropped = %d, %v, want 4", n, err)
 	}
 }

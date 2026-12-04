@@ -85,7 +85,7 @@ func (c *counter) NewObjectID() (uint64, error) {
 	return c.highest, nil
 }
 
-func (c *counter) TakeNumber(_ context.Context, m commitrequest.Mark, limit uint64) (uint64, error) {
+func (c *counter) TakeNumber(_ context.Context, m commitrequest.Mark, limit uint64, _ logentry.LSN) (uint64, error) {
 	if c.numbers == nil {
 		c.numbers = map[string]uint64{}
 	}

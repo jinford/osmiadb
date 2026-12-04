@@ -209,6 +209,8 @@ func exprQueries(e syntax.Expr, fn func(*syntax.Query) error) error {
 			return fn(x.Query)
 		case *syntax.Subquery:
 			return fn(x.Query)
+		case *syntax.ArrayQuery:
+			return fn(x.Query)
 		}
 		return nil
 	})
@@ -227,7 +229,7 @@ func walkExpr(e syntax.Expr, visit func(syntax.Expr) error) error {
 	}
 	var kids []syntax.Expr
 	switch e := e.(type) {
-	case *syntax.Param, *syntax.Literal, *syntax.TypedLiteral, *syntax.ColumnRef, *syntax.Exists, *syntax.Subquery:
+	case *syntax.Param, *syntax.Literal, *syntax.TypedLiteral, *syntax.ColumnRef, *syntax.Exists, *syntax.Subquery, *syntax.ArrayQuery:
 	case *syntax.Unary:
 		kids = []syntax.Expr{e.X}
 	case *syntax.Binary:
@@ -368,15 +370,13 @@ func (f *frame) one(t *catalog.Table, name string, row []Value) *frame {
 	return out
 }
 
-// column returns the value of the column reference e: a column of a FROM
-// item of the innermost level that has one with the name, or a field of a
-// Struct of that column. In a statement that reads the rows of every
-// tenant, everyTenant is true, and a value that names a row of a tenant has
-// the tenant ID of its row, as rowScope.value gives it.
-func (f *frame) column(e *syntax.ColumnRef, everyTenant bool) (outcome, error) {
+// lookup returns the row of the FROM item of the innermost level that has a
+// column that the column reference e names, the position of the column, and
+// the names after it: the fields of a Struct, or the steps of a path.
+func (f *frame) lookup(e *syntax.ColumnRef) (*rowScope, int, []string, error) {
 	for l := f; l != nil; l = l.outer {
 		if l.wall {
-			return outcome{}, errReadsOuter
+			return nil, 0, nil, errReadsOuter
 		}
 		var found *rowScope
 		var pos int
@@ -384,29 +384,21 @@ func (f *frame) column(e *syntax.ColumnRef, everyTenant bool) (outcome, error) {
 		for k := range l.items {
 			i, rest, ok, err := l.items[k].match(e)
 			if err != nil {
-				return outcome{}, err
+				return nil, 0, nil, err
 			}
 			if !ok {
 				continue
 			}
 			if found != nil {
-				return outcome{}, notRunForm("the column reference %s, which names a column of two FROM items", refText(e))
+				return nil, 0, nil, notRunForm("the column reference %s, which names a column of two FROM items", refText(e))
 			}
 			found, pos, fields = &l.items[k], i, rest
 		}
-		if found == nil {
-			continue
+		if found != nil {
+			return found, pos, fields, nil
 		}
-		o := give(found.value(pos, everyTenant), found.t.Columns[pos].Type)
-		for _, name := range fields {
-			var err error
-			if o, err = field(o, name); err != nil {
-				return outcome{}, err
-			}
-		}
-		return o, nil
 	}
-	return outcome{}, notRunForm("the column reference %s", refText(e))
+	return nil, 0, nil, notRunForm("the column reference %s", refText(e))
 }
 
 // refText returns the text of the column reference e.
@@ -449,6 +441,9 @@ type tableData struct {
 	// column, which at fills when it first needs it.
 	key   int
 	byKey map[int64][]keyedRow
+	// keyed holds the rows by the texts of their keys, which rowOf fills
+	// when it first needs it.
+	keyed map[string][]Value
 }
 
 func newTableData(t *catalog.Table, rows []keyedRow) *tableData {
@@ -457,6 +452,19 @@ func newTableData(t *catalog.Table, rows []keyedRow) *tableData {
 		d.key = i
 	}
 	return d
+}
+
+// rowOf returns the row whose text of its key, which rowKey returns, is
+// key.
+func (d *tableData) rowOf(key string) ([]Value, bool) {
+	if d.keyed == nil {
+		d.keyed = make(map[string][]Value, len(d.rows))
+		for _, r := range d.rows {
+			d.keyed[r.key] = r.row
+		}
+	}
+	row, ok := d.keyed[key]
+	return row, ok
 }
 
 // at returns the rows whose column k has the value k.
@@ -841,6 +849,23 @@ func (qr *queryRun) cut(q *syntax.Query, rel relation) (relation, error) {
 	if err != nil {
 		return relation{}, err
 	}
+	rows, order, err := sorted(q, rel)
+	if err != nil {
+		return relation{}, err
+	}
+	from, to := min(off, len(rows)), min(off+n, len(rows))
+	for _, at := range []int{from, to} {
+		if at > 0 && at < len(rows) && order(rows[at-1], rows[at]) == 0 {
+			return relation{}, notRunForm("ORDER BY with equal values at the cut of LIMIT or OFFSET")
+		}
+	}
+	rel.rows = rows[from:to]
+	return rel, nil
+}
+
+// sorted returns the rows of rel, the rows of the query q, in the order of
+// ORDER BY of q, and the order of two rows by ORDER BY.
+func sorted(q *syntax.Query, rel relation) ([][]Value, func(a, b []Value) int, error) {
 	type key struct {
 		pos  int
 		desc bool
@@ -849,7 +874,7 @@ func (qr *queryRun) cut(q *syntax.Query, rel relation) (relation, error) {
 	for k, o := range q.OrderBy {
 		ref, ok := o.Expr.(*syntax.ColumnRef)
 		if !ok || len(ref.Parts) != 1 || o.Nulls != 0 {
-			return relation{}, notRunForm("an item of ORDER BY that is not the name of a column of the result")
+			return nil, nil, notRunForm("an item of ORDER BY that is not the name of a column of the result")
 		}
 		pos := -1
 		for i, c := range rel.cols {
@@ -857,17 +882,16 @@ func (qr *queryRun) cut(q *syntax.Query, rel relation) (relation, error) {
 				continue
 			}
 			if pos >= 0 {
-				return relation{}, notRunForm("ORDER BY of the name %s of two columns", c.Name)
+				return nil, nil, notRunForm("ORDER BY of the name %s of two columns", c.Name)
 			}
 			pos = i
 		}
 		if pos < 0 {
-			return relation{}, notRunForm("ORDER BY of %s, which is no column of the result", ref.Parts[0].Name)
+			return nil, nil, notRunForm("ORDER BY of %s, which is no column of the result", ref.Parts[0].Name)
 		}
 		keys[k] = key{pos: pos, desc: o.Desc}
 	}
 	var cerr error
-	// order returns the order of the rows a and b by ORDER BY.
 	order := func(a, b []Value) int {
 		for _, k := range keys {
 			c, err := sortOrder(a[k.pos], b[k.pos], k.desc)
@@ -883,16 +907,9 @@ func (qr *queryRun) cut(q *syntax.Query, rel relation) (relation, error) {
 	rows := slices.Clone(rel.rows)
 	slices.SortStableFunc(rows, order)
 	if cerr != nil {
-		return relation{}, notRunForm("ORDER BY of values without an order: %v", cerr)
+		return nil, nil, notRunForm("ORDER BY of values without an order: %v", cerr)
 	}
-	from, to := min(off, len(rows)), min(off+n, len(rows))
-	for _, at := range []int{from, to} {
-		if at > 0 && at < len(rows) && order(rows[at-1], rows[at]) == 0 {
-			return relation{}, notRunForm("ORDER BY with equal values at the cut of LIMIT or OFFSET")
-		}
-	}
-	rel.rows = rows[from:to]
-	return rel, nil
+	return rows, order, nil
 }
 
 // sortOrder returns the order of the values a and b of one column of
@@ -992,6 +1009,43 @@ func (ev *evaluator) scalar(q *syntax.Query) (outcome, error) {
 	default:
 		out.fails |= failRange
 	}
+	return out, nil
+}
+
+// arrayQuery returns the outcome of ARRAY(<query>) with the query q: the
+// array of the rows of q, in the order of its ORDER BY. A query of one
+// column gives the array of its values, and a query of more columns the
+// array of Structs of the values of each row. The checks run only an ORDER
+// BY that decides the order of every row, because without it the order of
+// the elements is not decided.
+func (ev *evaluator) arrayQuery(q *syntax.Query) (outcome, error) {
+	r, err := ev.subqueryOf(q)
+	if err != nil {
+		return outcome{}, err
+	}
+	if r.limit >= 0 || len(q.OrderBy) == 0 {
+		return outcome{}, notRunForm("ARRAY(<query>) without ORDER BY, whose elements have no order")
+	}
+	out := outcome{fails: r.fails}
+	if !r.ok {
+		return out, nil
+	}
+	rows, order, err := sorted(q, r)
+	if err != nil {
+		return outcome{}, err
+	}
+	elems := make([]Value, len(rows))
+	for i, row := range rows {
+		if i > 0 && order(rows[i-1], row) == 0 {
+			return outcome{}, notRunForm("ARRAY(<query>) whose ORDER BY gives two rows one place")
+		}
+		if len(row) == 1 {
+			elems[i] = row[0]
+			continue
+		}
+		elems[i] = StructValue(row...)
+	}
+	out.v, out.ok = ArrayValue(elems...), true
 	return out, nil
 }
 

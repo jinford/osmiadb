@@ -182,13 +182,120 @@ func linkedState(t *testing.T) (Model, *catalog.Table) {
 		{customers, []types.Value{types.Int64Value(1)}},
 		{invoices, []types.Value{types.Int64Value(10), types.Int64Value(1)}},
 	} {
-		key, value, err := access.Table{Def: r.def}.EncodeRow(r.values)
+		putRow(t, m, r.def, r.values...)
+	}
+	return m, customers
+}
+
+// putRow puts the row of def with the values into the state m, with the
+// entries of the row.
+func putRow(t *testing.T, m Model, def *catalog.Table, values ...types.Value) {
+	t.Helper()
+	key, value, err := access.Table{Def: def}.EncodeRow(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Tables[string(key)] = string(value)
+	entries, err := access.Table{Def: def}.EntryKeys(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range entries {
+		m.Tables[string(k)] = ""
+	}
+}
+
+// ruledState returns a state with the table things: a key id, a column u
+// with a unique constraint, a column c with an index, and a column n with
+// the CHECK constraint n >= 0. It has the rows (1, 1, 0, 5) and (2, 2, 0, 5),
+// with their entries.
+func ruledState(t *testing.T) (Model, *catalog.Table) {
+	t.Helper()
+	m := Model{Tables: map[string]string{}}
+	def := catalog.NewTable(2)
+	var cols []catalog.ColumnID
+	for _, name := range []string{"id", "u", "c", "n"} {
+		typ := types.Of(types.Int64)
+		if name == "u" {
+			typ = orNull(typ)
+		}
+		id, err := def.AddColumn(name, typ)
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.Tables[string(key)] = string(value)
+		cols = append(cols, id)
 	}
-	return m, customers
+	if err := def.SetPrimaryKey("_pkey", cols[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := def.AddUnique("_u_key", cols[1:2]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := def.AddIndex("by_c", []catalog.IndexColumn{{ID: cols[2]}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := def.AddCheck("_n_check", catalog.Expression{SQL: "n >= 0"}); err != nil {
+		t.Fatal(err)
+	}
+	value, err := catalog.EncodeDescriptor(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := catalog.EncodeNameTarget(def.Object())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Tables[string(catalog.DescriptorKey(def.ID))] = string(value)
+	m.Tables[string(catalog.NameKey(catalog.PublicID, "things"))] = string(target)
+	for k := range int64(2) {
+		putRow(t, m, def, types.Int64Value(k+1), types.Int64Value(k+1), types.Int64Value(0), types.Int64Value(5))
+	}
+	if vs := CheckState(m); len(vs) > 0 {
+		t.Fatalf("CheckState reported %v on rows that keep the rules, want none", vs)
+	}
+	return m, def
+}
+
+// Two rows with the same value of a unique constraint break TX-5, and two
+// rows with NULL in it do not.
+func TestCheckStateReportsTwoRowsWithTheValuesOfAUniqueConstraint(t *testing.T) {
+	m, def := ruledState(t)
+	putRow(t, m, def, types.Int64Value(3), types.NullOf(orNull(types.Of(types.Int64))), types.Int64Value(0), types.Int64Value(5))
+	putRow(t, m, def, types.Int64Value(4), types.NullOf(orNull(types.Of(types.Int64))), types.Int64Value(0), types.Int64Value(5))
+	if vs := CheckState(m); len(vs) > 0 {
+		t.Errorf("CheckState reported %v on two rows with NULL in a unique column, want none", vs)
+	}
+	putRow(t, m, def, types.Int64Value(5), types.Int64Value(1), types.Int64Value(0), types.Int64Value(5))
+	stateReports(t, CheckState(m), "have the values", "of the unique constraint _u_key")
+}
+
+// A row on which the condition of a CHECK constraint is FALSE breaks TX-5.
+func TestCheckStateReportsARowThatBreaksACheckConstraint(t *testing.T) {
+	m, def := ruledState(t)
+	putRow(t, m, def, types.Int64Value(3), types.Int64Value(3), types.Int64Value(0), types.Int64Value(-1))
+	stateReports(t, CheckState(m), "breaks the CHECK constraint _n_check")
+}
+
+// A row without one of its entries breaks TX-5, and so does an entry that
+// no row gives: an entry of an old value of an indexed column.
+func TestCheckStateReportsAMissingEntryAndAnEntryOfNoRow(t *testing.T) {
+	m, def := ruledState(t)
+	values := []types.Value{types.Int64Value(1), types.Int64Value(1), types.Int64Value(0), types.Int64Value(5)}
+	entries, err := access.Table{Def: def}.EntryKeys(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range entries {
+		delete(m.Tables, string(k))
+		stateReports(t, CheckState(m), "has no entry", "of the row")
+		m.Tables[string(k)] = ""
+	}
+	key, value, err := access.Table{Def: def}.EncodeRow([]types.Value{types.Int64Value(1), types.Int64Value(1), types.Int64Value(2), types.Int64Value(5)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Tables[string(key)] = string(value)
+	stateReports(t, CheckState(m), "which no row of the table gives")
 }
 
 // A value of a link that names a row of its target holds TX-5, and a value

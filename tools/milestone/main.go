@@ -713,6 +713,41 @@ var steps = [][]step{
 		// ORDER BY with LIMIT, give the same rows on both. The reads
 		// choose each kind of key.
 		{name: "check that generated queries give the same rows on tables with indexes and on tables without them", group: groupCheck, check: passed(conformancePackage, "TestIndexesGiveTheRowsOfTablesWithoutThem")},
+		// The load of the verification harness writes tables with unique
+		// constraints, CHECK constraints, generated columns, AUTO_INCREMENT
+		// keys of each tenant, indexes, and links, and reads them with
+		// paths, ARRAY(<query>), and IN (<query>). A model of the rules of
+		// the tables gives the writes, the rows, and the errors of the
+		// rules. The state check holds TX-5 for the unique constraints, the
+		// CHECK constraints, the links, and the entries of the indexes. The
+		// short run checks each run against its serial run, and the replay
+		// of its committed entries. Each checker of the rules gets a
+		// history or a state with a violation, and reports it.
+		{name: "check TX-5 of the unique constraints, the CHECK constraints, the links, and the indexes, and the load of the rules of the tables on a server", group: groupCheck, check: passed(harnessPackage,
+			"TestShortRun",
+			"TestTheRuleScriptReturnsTheRowsOfTheRules",
+			"TestTheChecksFindNoViolationInTheRuleScript",
+			"TestCheckStateReportsTwoRowsWithTheValuesOfAUniqueConstraint",
+			"TestCheckStateReportsARowThatBreaksACheckConstraint",
+			"TestCheckStateReportsALinkToNoRow",
+			"TestCheckStateReportsAMissingEntryAndAnEntryOfNoRow",
+			"TestCheckTransactionsReportsAnErrorOfARuleThatNoStateGives",
+			"TestCheckTransactionsReportsAPathAndChildrenOfAnotherTenant",
+			"TestCheckTransactionsReportsAGeneratedColumnOfAnotherValue",
+			"TestCheckTransactionsReportsTheEntriesOfAnIndexThatNoStatementWrites",
+			"TestCheckTransactionsReportsACounterThatNoStatementTakes",
+			"TestCheckNumbersReportsANumberThatACounterGivesTwice",
+			"TestCountRuleScenesCountsTheScenesOfTheHistory",
+		)},
+		// The check of the verification harness itself: with a defect of
+		// the test-only build that keeps the entry of the old values of a
+		// row that an UPDATE changes, the harness reports TX-5 under the
+		// load of the completion run.
+		{name: "check that the verification harness reports an entry of an index that an UPDATE keeps", group: groupCheck, check: passed(harnessPackage, "TestRunFaultsReportsAnEntryThatAnUpdateKeeps")},
+		// The completion run sends the load of the rules of the tables with
+		// the faults, checks each run, and fails when a scene of the rules
+		// of the tables did not happen.
+		{name: "check that the completion run with the load of the rules of the tables passed", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
 }
 

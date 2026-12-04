@@ -32,18 +32,24 @@
 //     (TN-2). It computes the values of every type and every expression
 //     that the statements write and read, and the rows of the queries with
 //     subqueries, WITH, UNION, LIMIT, GROUP BY, the aggregate
-//     functions, and DISTINCT, from the rules of the types, of the
-//     expressions, and of the queries, and not with the code of the server,
-//     so that a fault of that code is a violation. A request that failed with the
-//     error of an expression gives that error on a state that it can read
-//     (TX-4). The values of NOW() and uuidv7(), which it cannot compute,
-//     keep the order that their rules promise (TX-7 for NOW()).
+//     functions, DISTINCT, paths, and ARRAY(<query>), from the rules of the
+//     types, of the expressions, and of the queries, and not with the code
+//     of the server, so that a fault of that code is a violation. It runs
+//     the rules of the tables on the writes: the generated columns, the
+//     CHECK constraints, the unique constraints, and the links, and checks
+//     the entries of the indexes and the counters of the AUTO_INCREMENT
+//     columns that each committed entry writes (TX-2), and that a counter
+//     gives no number twice. A request that failed with the error of an
+//     expression or of a rule of the tables gives that error on a state that
+//     it can read (TX-4). The values of NOW() and uuidv7(), which it cannot
+//     compute, keep the order that their rules promise (TX-7 for NOW()).
 //   - CheckSerial and CheckSerialState check TX-3 on a serial run: the
 //     batches of a run on a server, sent again one at a time, in the commit
-//     order, to a new server, with the values of NOW() and uuidv7() that the
-//     run recorded.
-//   - CheckState checks TX-5 on a committed state: the primary keys and
-//     NULL.
+//     order, to a new server, with the values of NOW() and uuidv7(), and the
+//     numbers of the AUTO_INCREMENT columns, that the run recorded.
+//   - CheckState checks TX-5 on a committed state: the primary keys, NULL,
+//     the unique constraints, the CHECK constraints, the links, and the
+//     entries of the indexes.
 //   - CheckRemovedKeys checks TX-2 on a committed state: no key remains of
 //     a dropped table, or of a range that a committed entry deleted.
 //   - CheckModel checks TX-2 at the unit of an entry, without a State
@@ -159,6 +165,16 @@ const (
 // requests leave the other streams of the worker as they are.
 const streamQueries uint64 = 1 << 36
 
+// The streams of the load of the rules of the tables of a run on a server.
+// streamRuleShape decides the number of the hot rows of its tables.
+// streamRules is the stream of the requests of worker 0 on these tables:
+// worker w reads streamRules + w, so that these requests leave the other
+// streams of the worker as they are.
+const (
+	streamRuleShape uint64 = 1 << 37
+	streamRules     uint64 = 1<<37 + 1
+)
+
 // Rand returns the stream of random numbers with the number stream.
 func (s Seed) Rand(stream uint64) *rand.Rand {
 	return rand.New(rand.NewPCG(uint64(s), stream))
@@ -184,6 +200,11 @@ var fixedSeeds = []Seed{
 	// the storage engine as a violation.
 	11,
 	2025349402783862722,
+	// The rules of the tables: an INSERT whose snapshot was before a PURGE
+	// TENANT of the tenant of its row took a number of the counter that the
+	// purge deleted, and failed with UNIQUE_VIOLATION on a row of its
+	// snapshot.
+	37,
 }
 
 // FixedSeeds returns the fixed seeds, in the order of the list.

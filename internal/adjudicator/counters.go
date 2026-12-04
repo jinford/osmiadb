@@ -37,7 +37,17 @@ import (
 // An entry that deletes keys can delete counters: the drop of a table and the
 // purge of a tenant do. After such an entry, the Adjudicator no longer holds
 // the counters whose keys it deleted, and reads a counter again only from a
-// state at that entry or after it.
+// state at that entry or after it. The counter then gives its numbers from 1
+// again, which the rows of a snapshot before that entry can still have. So
+// the Adjudicator keeps the deletes of the entries of the term, and gives no
+// number to a transaction whose snapshot is before an entry that deleted the
+// counter: TakeNumber fails with commitrequest.CounterDeleted, and the
+// transaction does not commit, as it would conflict with that entry. The
+// deletes of the entries are their ranges, and the keys of the counters that
+// the Adjudicator holds that they delete alone: no statement deletes a
+// counter alone. The Adjudicator keeps them within maxDeleteBytes, and a
+// transaction whose snapshot is before the deletes that it keeps takes no
+// number either.
 //
 // The Adjudicator holds at most maxHeldCounters counters. To hold another
 // one at the limit, it lets go of each counter whose value an entry wrote,
@@ -59,6 +69,12 @@ const flushCounters = 1 << 12
 // entry of the save writes to the counter.
 const saveAhead = 32
 
+// maxDeleteBytes is the budget of the deletes that the Adjudicator keeps:
+// the bytes of their ranges, counted as rangeSize counts them. The entries
+// that delete ranges are those of TRUNCATE TABLE, PURGE TENANT, and DROP
+// TABLE, so the budget keeps the deletes of thousands of them.
+const maxDeleteBytes = 1 << 20
+
 // counters holds the counters that the term uses. Its methods are safe for
 // concurrent use.
 type counters struct {
@@ -73,6 +89,22 @@ type counters struct {
 	// deleted keys, of the last entry that wrote a counter that the
 	// Adjudicator let go, or of the last entry before the term.
 	floor logentry.LSN
+	// deletes are the deletes of the entries that deleted ranges or counters,
+	// in the order of their LSNs, and deleteBytes their size, which stays
+	// within deleteBudget, maxDeleteBytes. deletes holds each such entry
+	// after deletesFrom: the last entry before the term, or the last entry
+	// whose deletes it dropped at its budget.
+	deletes      []entryDeletes
+	deleteBytes  int64
+	deleteBudget int64
+	deletesFrom  logentry.LSN
+}
+
+// entryDeletes is the deletes of one entry: its ranges, and the keys of the
+// counters that it deleted alone.
+type entryDeletes struct {
+	lsn  logentry.LSN
+	keys *rangeSet
 }
 
 // counter is one counter that the Adjudicator holds.
@@ -105,8 +137,12 @@ type filled struct {
 }
 
 // TakeNumber returns the next number of the counter of the mark m, of the
-// value Counter: one more than the highest number that the counter gave or
-// that a writer raised it to. The counter never gives the number again.
+// value Counter, to a transaction whose snapshot is at the LSN snapshot: one
+// more than the highest number that the counter gave or that a writer raised
+// it to. The counter never gives the number again. It fails with
+// commitrequest.CounterDeleted when an entry after snapshot deleted the
+// counter, or when the deletes that the Adjudicator keeps begin after
+// snapshot.
 // TakeNumber returns 0 when that number would be above limit, the highest
 // number of the counter. When the Adjudicator does not hold the counter,
 // TakeNumber reads it with read. When it holds maxHeldCounters counters, and
@@ -117,8 +153,8 @@ type filled struct {
 //
 // TakeNumber fails with the error of read, with the error of ctx when ctx
 // ends before the token, and as append does.
-func (a *Adjudicator) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter) (uint64, error) {
-	return a.counters.take(m, limit, read, a.locked(ctx))
+func (a *Adjudicator) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, snapshot logentry.LSN, read commitrequest.ReadCounter) (uint64, error) {
+	return a.counters.take(m, limit, snapshot, read, a.locked(ctx))
 }
 
 // RaiseCounter raises the counter of the mark m to n when the counter gave
@@ -134,8 +170,8 @@ func (a *Adjudicator) RaiseCounter(ctx context.Context, m commitrequest.Mark, li
 // TakeNumber is Adjudicator.TakeNumber for a statement of the run alone r.
 // The run holds the token of serial, so an entry that makes room is
 // appended at once. It fails after the end of the run.
-func (r *Alone) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter) (uint64, error) {
-	return r.a.counters.take(m, limit, read, r.held(ctx))
+func (r *Alone) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, snapshot logentry.LSN, read commitrequest.ReadCounter) (uint64, error) {
+	return r.a.counters.take(m, limit, snapshot, read, r.held(ctx))
 }
 
 // RaiseCounter is Adjudicator.RaiseCounter for a statement of the run alone
@@ -187,15 +223,42 @@ func (a *Adjudicator) flush(ctx context.Context, marks []commitrequest.Mark) err
 }
 
 // take is TakeNumber on the counters cs, which make room with flush.
-func (cs *counters) take(m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter, flush flusher) (uint64, error) {
+func (cs *counters) take(m commitrequest.Mark, limit uint64, snapshot logentry.LSN, read commitrequest.ReadCounter, flush flusher) (uint64, error) {
 	var n uint64
+	var deleted logentry.LSN
 	err := cs.use(m, limit, read, flush, func(c *counter) {
+		if deleted = cs.deletedAfter(m.Key, snapshot); deleted != 0 {
+			return
+		}
 		if c.taken < c.limit {
 			c.taken++
 			n = c.taken
 		}
 	})
+	if err == nil && deleted != 0 {
+		err = commitrequest.CounterDeleted{Deleted: deleted}
+	}
 	return n, err
+}
+
+// deletedAfter returns the LSN of the last entry after snapshot that deleted
+// the counter at key, or the LSN of the last entry that cs knows when the
+// deletes that it keeps begin after snapshot. It returns 0 when no entry
+// after snapshot deleted the counter. The caller holds mu.
+func (cs *counters) deletedAfter(key []byte, snapshot logentry.LSN) logentry.LSN {
+	if snapshot < cs.deletesFrom {
+		if n := len(cs.deletes); n > 0 {
+			return cs.deletes[n-1].lsn
+		}
+		return cs.deletesFrom
+	}
+	var last logentry.LSN
+	for k := len(cs.deletes) - 1; k >= 0 && cs.deletes[k].lsn > snapshot; k-- {
+		if cs.deletes[k].keys.holds(commitrequest.Point(key)) {
+			last = max(last, cs.deletes[k].lsn)
+		}
+	}
+	return last
 }
 
 // raise is RaiseCounter on the counters cs, which make room with flush.
@@ -345,25 +408,49 @@ func (cs *counters) appended(lsn logentry.LSN, filled []filled, mutations []loge
 	for _, f := range filled {
 		f.c.written, f.c.at = f.value, lsn
 	}
-	var ranges []commitrequest.Range
+	var ranges, keys []commitrequest.Range
 	for _, m := range mutations {
 		switch m := m.(type) {
 		case logentry.TableDelete:
-			delete(cs.held, string(m.Key))
+			if _, ok := cs.held[string(m.Key)]; ok {
+				keys = append(keys, commitrequest.Point(m.Key))
+				delete(cs.held, string(m.Key))
+			}
 			cs.floor = lsn
 		case logentry.TableDeleteRange:
 			ranges = append(ranges, commitrequest.Range{Lower: m.Lower, Upper: m.Upper})
 			cs.floor = lsn
 		}
 	}
-	if len(ranges) == 0 {
-		return
-	}
-	deleted := newRangeSet(ranges)
-	for k := range cs.held {
-		if deleted.holds(commitrequest.Point([]byte(k))) {
-			delete(cs.held, k)
+	if len(ranges) > 0 {
+		deleted := newRangeSet(ranges)
+		for k := range cs.held {
+			if deleted.holds(commitrequest.Point([]byte(k))) {
+				delete(cs.held, k)
+			}
 		}
+	}
+	if all := append(ranges, keys...); len(all) > 0 {
+		cs.keepDeletes(entryDeletes{lsn: lsn, keys: newRangeSet(all)})
+	}
+}
+
+// keepDeletes adds the deletes d of an entry after the entries of the deletes
+// that cs keeps, and then drops the oldest ones while their size is over its
+// budget. The caller holds mu.
+func (cs *counters) keepDeletes(d entryDeletes) {
+	cs.deletes = append(cs.deletes, d)
+	cs.deleteBytes += d.keys.size
+	n := 0
+	for cs.deleteBytes > cs.deleteBudget && n < len(cs.deletes) {
+		cs.deleteBytes -= cs.deletes[n].keys.size
+		cs.deletesFrom = cs.deletes[n].lsn
+		n++
+	}
+	if n > 0 {
+		m := copy(cs.deletes, cs.deletes[n:])
+		clear(cs.deletes[m:])
+		cs.deletes = cs.deletes[:m]
 	}
 }
 
