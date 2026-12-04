@@ -101,6 +101,21 @@ const (
 // LeaderTimeBytes is the size of a number of a mark of LeaderTime.
 const LeaderTimeBytes = 8
 
+// CounterDeleted is the failure of a take of a number of a counter by a
+// transaction when an entry after the snapshot of the transaction deleted
+// the counter, such as the entry of PURGE TENANT. The counter then gives its
+// numbers from 1 again, and the snapshot can still have rows with those
+// numbers, which the entry deleted, so the transaction cannot commit. Deleted
+// is the LSN of the last entry that deleted the counter: a snapshot at it or
+// after it has none of those rows.
+type CounterDeleted struct {
+	Deleted logentry.LSN
+}
+
+func (e CounterDeleted) Error() string {
+	return "an entry after the snapshot of the transaction deleted the counter of an AUTO_INCREMENT column"
+}
+
 // ReadCounter reads a counter in a state at the LSN from or after it: the
 // value of the counter, which is 0 when the state has no counter, and the
 // LSN of the state that it read.

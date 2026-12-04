@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
@@ -142,6 +143,13 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 	start := p.wall.Now()
 	results, err := run(tx, *b, p.lead)
 	b.took = p.wall.Now().Sub(start)
+	if d, ok := errors.AsType[commitrequest.CounterDeleted](err); ok {
+		// The run took a number of a counter that an entry after its
+		// snapshot deleted, so it cannot commit: it conflicts with that
+		// entry, and the next run reads a state at it or after it.
+		b.conflicted, b.limited, b.seen = tx.Preconditions(), false, max(b.seen, d.Deleted)
+		return nil, abort(tx, conflictError{last: d.Deleted, reason: commitrequest.Conflict})
+	}
 	if err != nil {
 		return nil, abort(tx, err)
 	}

@@ -161,6 +161,18 @@ type testAdjudicator struct {
 	alone atomic.Bool
 	// aloneNumbers counts the numbers that runs alone took.
 	aloneNumbers atomic.Int64
+	// beforeTake, when it is not nil, runs once, before the first number
+	// that a statement that does not run alone takes.
+	beforeTake func()
+}
+
+// TakeNumber runs beforeTake before it takes the number.
+func (a *testAdjudicator) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, snapshot logentry.LSN, read commitrequest.ReadCounter) (uint64, error) {
+	if f := a.beforeTake; f != nil {
+		a.beforeTake = nil
+		f()
+	}
+	return a.Adjudicator.TakeNumber(ctx, m, limit, snapshot, read)
 }
 
 func (a *testAdjudicator) Alone(ctx context.Context) (Alone, error) {
@@ -180,9 +192,9 @@ type testAlone struct {
 
 // TakeNumber counts the numbers that statements of runs alone take through
 // the run.
-func (r *testAlone) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter) (uint64, error) {
+func (r *testAlone) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, snapshot logentry.LSN, read commitrequest.ReadCounter) (uint64, error) {
 	r.a.aloneNumbers.Add(1)
-	return r.Alone.TakeNumber(ctx, m, limit, read)
+	return r.Alone.TakeNumber(ctx, m, limit, snapshot, read)
 }
 
 func (r *testAlone) Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {

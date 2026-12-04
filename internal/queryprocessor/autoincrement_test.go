@@ -261,6 +261,49 @@ func TestPurgeTenantDeletesTheCountersOfTheTenantAndTruncateKeepsThem(t *testing
 	wantRows(t, "the INSERT of the other tenant", in("b", insert)[0], [][]types.Value{{i64(2)}})
 }
 
+// createNotes creates the table notes, whose counter is a counter of each
+// tenant.
+const createNotes = "CREATE TABLE notes (tenant_id STRING, id INT64 AUTO_INCREMENT, body STRING, PRIMARY KEY (tenant_id, id)) TENANT BY tenant_id"
+
+// A PURGE TENANT that commits after the snapshot of a transaction deletes
+// the counter of the tenant, which gives its numbers from 1 again, while the
+// snapshot still has the rows of the tenant with those numbers. The
+// transaction cannot commit, so a number that it takes there fails it with
+// TX_CONFLICT, and not with UNIQUE_VIOLATION on the rows of its snapshot.
+func TestATransactionThatTakesANumberAfterAPurgeOfTheCounterConflicts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, true)
+		l := startLeader(t, e)
+		batch(t, l, step(createNotes), step("INSERT INTO notes (tenant_id, body) VALUES ('a', 'x'), ('a', 'y')"))
+		old := openInteractive(t, l)
+		wantRows(t, "the rows of the snapshot", old.execute(t, "SELECT count(*) FROM notes"), [][]types.Value{{i64(2)}})
+		batch(t, l, step("PURGE TENANT 'a'"))
+		old.in <- openStep{sql: "INSERT INTO notes (tenant_id, body) VALUES ('a', 'z')"}
+		wantReason(t, "the INSERT after the purge of the counter", (<-old.out).err, reasons.TxConflict)
+		wantReason(t, "the end of the transaction", old.end(Rollback), reasons.TxConflict)
+		res := batch(t, l, step("INSERT INTO notes (tenant_id, body) VALUES ('a', 'z') RETURNING id"))
+		if got := res[0].Rows[0][0].AsInt64(); got < 1 {
+			t.Errorf("the INSERT after the purge took the number %d", got)
+		}
+	})
+}
+
+// A batch whose run takes a number after a PURGE TENANT of the tenant of the
+// row deleted the counter after the snapshot of the run runs again from a
+// new snapshot, which has no row of the tenant, and commits.
+func TestABatchThatTakesANumberAfterAPurgeOfTheCounterRunsAgain(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step(createNotes), step("INSERT INTO notes (tenant_id, body) VALUES ('a', 'x'), ('a', 'y')"))
+	l.adj.(*testAdjudicator).beforeTake = func() { batch(t, l, step("PURGE TENANT 'a'")) }
+	res, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO notes (tenant_id, body) VALUES ('a', 'z') RETURNING id")}, nil, nil)
+	if err != nil {
+		t.Fatalf("the batch that takes a number after the purge of the counter: %v", err)
+	}
+	got := query(t, l, "SELECT tenant_id, id FROM notes")
+	wantRows(t, "the rows after the batch", got, [][]types.Value{{str("a"), res[0].Rows[0][0]}})
+}
+
 // wantRows fails the test when res does not have the rows want, in that
 // order.
 func wantRows(t *testing.T, what string, res exec.Result, want [][]types.Value) {
