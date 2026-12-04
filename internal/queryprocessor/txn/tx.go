@@ -67,7 +67,22 @@ type Snapshot interface {
 	// Check returns SNAPSHOT_EXPIRED when the transaction held the snapshot
 	// past its limit.
 	Check() error
+	// Cursor returns a Cursor of the state. The caller closes it before the
+	// snapshot.
+	Cursor() (Cursor, error)
 	// Close ends the snapshot.
+	Close() error
+}
+
+// Cursor reads ranges of a state one after another, each as Scan reads it.
+// It keeps what it read open between the reads, so a read of a range near
+// the range before it reads less: the reads of ranges in the order of
+// their keys move forward through the data. A Cursor is for one goroutine.
+// Close releases it, and returns the first error of a read of the data. The
+// type is an alias of an interface with no name, so that the storage
+// declares the same type without an import of this package.
+type Cursor = interface {
+	Scan(lower, upper []byte, fn func(key, value []byte) error) error
 	Close() error
 }
 
@@ -281,6 +296,47 @@ func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 		return err
 	}
 	return writesOver{t: t, state: t.snapshot}.Scan(lower, upper, fn)
+}
+
+// Cursor returns a Cursor whose reads are reads of t, as Scan makes them:
+// each read fails at once when t failed before, records its range, and
+// reads the writes of t over the snapshot. It reads the snapshot through one
+// Cursor of the snapshot. The caller closes it before t ends.
+func (t *Tx) Cursor() (Cursor, error) {
+	c, err := t.snapshot.Cursor()
+	if err != nil {
+		return nil, err
+	}
+	return &txCursor{t: t, state: cursorState{State: t.snapshot, c: c}}, nil
+}
+
+// txCursor is the Cursor of a Tx.
+type txCursor struct {
+	t     *Tx
+	state cursorState
+}
+
+func (c *txCursor) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	t := c.t
+	if err := t.Failed(); err != nil {
+		return err
+	}
+	if err := t.reads.span(t.step, lower, upper); err != nil {
+		return err
+	}
+	return writesOver{t: t, state: c.state}.Scan(lower, upper, fn)
+}
+
+func (c *txCursor) Close() error { return c.state.c.Close() }
+
+// cursorState is the state State that scans through the Cursor c.
+type cursorState struct {
+	State
+	c Cursor
+}
+
+func (s cursorState) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	return s.c.Scan(lower, upper, fn)
 }
 
 // LookupRange calls fn with each key from lower up to upper and its value,

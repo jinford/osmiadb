@@ -208,6 +208,23 @@ func (v *view) Scan(lower, upper []byte, fn func(key, value []byte) error) error
 
 func (v *view) Applied() ([]byte, error) { return v.snap.Applied() }
 
+func (v *view) Cursor() (kv.Cursor, error) {
+	c, err := v.snap.Cursor()
+	if err != nil {
+		return nil, err
+	}
+	return cursor{c}, nil
+}
+
+// cursor is a Cursor of the engine as a kv.Cursor.
+type cursor struct{ c *engine.Cursor }
+
+func (c cursor) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	return c.c.Scan(bounds(lower, upper), fn)
+}
+
+func (c cursor) Close() error { return c.c.Close() }
+
 func (v *view) Close() error {
 	v.s.views = slices.DeleteFunc(v.s.views, func(s *engine.Snapshot) bool { return s == v.snap })
 	return v.s.check(v.snap.Close())

@@ -36,6 +36,13 @@ type liveView struct{ kv.Store }
 
 func (liveView) Close() error { return nil }
 
+func (v liveView) Cursor() (kv.Cursor, error) { return liveCursor(v), nil }
+
+// liveCursor is a Cursor of liveView. Its reads are the reads of the Store.
+type liveCursor struct{ kv.Store }
+
+func (c liveCursor) Close() error { return nil }
+
 // rangeDeletionsLast is a Store that makes the deletes of ranges of a batch
 // after the other writes of the batch. So a delete of a range removes a
 // set of a key in the range that comes after it in the same batch.

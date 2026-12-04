@@ -354,3 +354,38 @@ func TestAReadOfChangedBytesOnTheGoroutineOfASnapshotBreaksTheEngine(t *testing.
 		t.Fatalf("the first error %v does not name the data file", first)
 	}
 }
+
+// A Cursor that reads changed bytes returns corrupted data, and no wrong
+// value. Each later read of the Cursor, and its Close, return the error of
+// the source that failed.
+func TestACursorThatReadsChangedBytesKeepsTheError(t *testing.T) {
+	mem, want := readState(t)
+	corrupt(t, mem)
+	e := mustOpen(t, options(mem, testFixed(), &breaks{}))
+	snap, err := e.View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := snap.Cursor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Scan(all, func(k, v []byte) error {
+		if want[string(k)] != string(v) {
+			return fmt.Errorf("the cursor gave the wrong value %q of %q", v, k)
+		}
+		return nil
+	})
+	if !errors.Is(err, diskerr.ErrDataCorrupted) {
+		t.Fatalf("the read of changed files = %v, want corrupted data", err)
+	}
+	if again := c.Scan(cursorRange("k000", "k001"), func([]byte, []byte) error { return nil }); !errors.Is(again, diskerr.ErrDataCorrupted) {
+		t.Errorf("a read after the failure = %v, want corrupted data", again)
+	}
+	if cerr := c.Close(); !errors.Is(cerr, diskerr.ErrDataCorrupted) {
+		t.Errorf("the Close after the failure = %v, want corrupted data", cerr)
+	}
+	if serr := snap.Close(); !errors.Is(serr, e.fs.Err()) {
+		t.Errorf("the Close of the snapshot after the break = %v, want the first error", serr)
+	}
+}

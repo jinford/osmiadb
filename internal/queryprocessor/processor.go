@@ -101,6 +101,9 @@ type View interface {
 	// Scan calls fn with each key from lower up to upper and its value, in
 	// the order of the keys. A nil upper is after every key.
 	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	// Cursor returns a Cursor of the state. The caller closes it before the
+	// view.
+	Cursor() (txn.Cursor, error)
 	// LSN returns the LSN of the state.
 	LSN() logentry.LSN
 	// CatalogVersion returns the catalog version of the state: the LSN of

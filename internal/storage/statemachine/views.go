@@ -55,6 +55,10 @@ func (v *View) Scan(lower, upper []byte, fn func(key, value []byte) error) error
 	return v.tables.Scan(lower, upper, fn)
 }
 
+// Cursor returns a kv.Cursor of the state of v. The caller closes it before
+// v.
+func (v *View) Cursor() (kv.Cursor, error) { return v.tables.Cursor() }
+
 // Close releases v.
 func (v *View) Close() error { return v.tables.Close() }
 

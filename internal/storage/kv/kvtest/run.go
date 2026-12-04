@@ -119,10 +119,13 @@ type runner struct {
 	views map[int]openView
 }
 
-// openView is a View that is open, and the number of the batches before
-// it.
+// openView is a View that is open, its Cursor, and the number of the
+// batches before it. Each scan of the View reads the Cursor too, so the
+// Cursor reads the ranges of the list in the order of the list, forward and
+// back, while the Store writes and runs steps.
 type openView struct {
 	v       kv.View
+	c       kv.Cursor
 	batches int
 }
 
@@ -179,6 +182,11 @@ func (r *runner) madeDurable(batches int) {
 func (r *runner) close() error {
 	if err := r.drain(); err != nil {
 		return err
+	}
+	for n, v := range r.views {
+		if err := v.c.Close(); err != nil {
+			return fmt.Errorf("close the cursor of view %d: %w", n, err)
+		}
 	}
 	s := r.s
 	r.s = nil
@@ -295,7 +303,11 @@ func (r *runner) do(o Op) error {
 		if err != nil {
 			return fmt.Errorf("open a view: %w", err)
 		}
-		r.views[o.View] = openView{v: v, batches: r.h.Batches()}
+		c, err := v.Cursor()
+		if err != nil {
+			return errors.Join(fmt.Errorf("open the cursor of a view: %w", err), v.Close())
+		}
+		r.views[o.View] = openView{v: v, c: c, batches: r.h.Batches()}
 	case OpGet, OpScan:
 		return r.read(o)
 	case OpCloseView:
@@ -304,6 +316,9 @@ func (r *runner) do(o Op) error {
 			return fmt.Errorf("the list closes view %d, which is not open", o.View)
 		}
 		delete(r.views, o.View)
+		if err := v.c.Close(); err != nil {
+			return errors.Join(fmt.Errorf("close the cursor of view %d: %w", o.View, err), v.v.Close())
+		}
 		if err := v.v.Close(); err != nil {
 			return fmt.Errorf("close view %d: %w", o.View, err)
 		}
@@ -327,6 +342,7 @@ func (r *runner) do(o Op) error {
 // applied record of the same reader.
 func (r *runner) read(o Op) error {
 	var reader kv.Reader = r.s
+	var cursor kv.Cursor
 	applied := r.s.Applied
 	batches := r.h.Batches()
 	if o.View != 0 {
@@ -334,7 +350,7 @@ func (r *runner) read(o Op) error {
 		if !ok {
 			return fmt.Errorf("the list reads view %d, which is not open", o.View)
 		}
-		reader, applied, batches = v.v, v.v.Applied, v.batches
+		reader, cursor, applied, batches = v.v, v.c, v.v.Applied, v.batches
 	}
 	who := fmt.Sprintf("%s, of the state after batch %d,", readerName(o.View), batches)
 	want := r.h.After(batches)
@@ -352,8 +368,17 @@ func (r *runner) read(o Op) error {
 		if err != nil {
 			return err
 		}
-		if wantPairs := want.Scan(o.Lower, o.Upper); !slices.Equal(got, wantPairs) {
+		wantPairs := want.Scan(o.Lower, o.Upper)
+		if !slices.Equal(got, wantPairs) {
 			return mismatch("%s reads %s, want %s", who, formatPairs(got), formatPairs(wantPairs))
+		}
+		if cursor != nil {
+			if got, err = scan(cursor, o.Lower, o.Upper); err != nil {
+				return fmt.Errorf("the cursor: %w", err)
+			}
+			if !slices.Equal(got, wantPairs) {
+				return mismatch("the cursor of %s reads %s, want %s", who, formatPairs(got), formatPairs(wantPairs))
+			}
 		}
 	}
 	return checkApplied(who, applied, want.Applied())
@@ -387,7 +412,9 @@ func checkApplied(who string, applied func() ([]byte, error), want []byte) error
 }
 
 // scan returns the pairs that reader reads from lower up to upper.
-func scan(reader kv.Reader, lower, upper []byte) ([]Pair, error) {
+func scan(reader interface {
+	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+}, lower, upper []byte) ([]Pair, error) {
 	var got []Pair
 	if err := reader.Scan(lower, upper, func(k, v []byte) error {
 		got = append(got, Pair{string(k), string(v)})

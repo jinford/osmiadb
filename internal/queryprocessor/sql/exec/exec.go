@@ -39,6 +39,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -104,6 +105,9 @@ type Txn interface {
 	// transaction. A statement reads the system views through it, because
 	// what it reads of a view decides no conflict.
 	LookupRange(lower, upper []byte, fn func(key, value []byte) error) error
+	// Cursor returns a cursor whose reads are reads of Scan, made one after
+	// another. The statement closes it before it ends.
+	Cursor() (txn.Cursor, error)
 }
 
 // Leader is what the leader gives the statements: the UUIDs of uuidv7()
@@ -192,6 +196,9 @@ type run struct {
 	// share them.
 	kept     map[int]any
 	followed map[int]*followed
+	// cursors holds the cursor of each scan, by its node, and of each path,
+	// by the pathCursor of its Index. The runs of its subqueries share them.
+	cursors map[any]*cursor
 }
 
 // newRun returns the run of the plan p of a statement in tx, with the
@@ -203,7 +210,7 @@ type run struct {
 // a path reads.
 func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, lead Leader) (*run, *bind.Env) {
 	useTables(tx, p)
-	r := &run{tx: tx, lead: lead, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}, followed: map[int]*followed{}}
+	r := &run{tx: tx, lead: lead, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}, followed: map[int]*followed{}, cursors: map[any]*cursor{}}
 	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: lead, Work: acct, Queries: r, Inserts: tx}
 }
 
@@ -226,6 +233,17 @@ func useTables(tx Txn, p plan.Plan) {
 // transaction must not commit.
 func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, lead Leader) (Result, error) {
 	r, env := newRun(tx, acct, p, params, lead)
+	res, err := r.execute(p, env)
+	if cerr := r.closeCursors(); cerr != nil {
+		return Result{}, errors.Join(err, cerr)
+	}
+	return res, err
+}
+
+// execute runs the plan p of the statement of r in the Env env, as Execute
+// does.
+func (r *run) execute(p plan.Plan, env *bind.Env) (Result, error) {
+	tx, acct := r.tx, r.acct
 	switch p := p.(type) {
 	case *plan.Select:
 		res := collected{acct: acct, rows: [][]types.Value{}}
@@ -273,7 +291,7 @@ func Stream(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, 
 	if s, ok := p.(*plan.Select); ok {
 		r, env := newRun(tx, acct, p, params, lead)
 		_, err := r.selectRows(s, env, out)
-		return err
+		return errors.Join(err, r.closeCursors())
 	}
 	res, err := Execute(tx, acct, p, params, lead)
 	if err != nil {

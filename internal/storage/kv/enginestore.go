@@ -657,6 +657,26 @@ func (v *engineView) Scan(lower, upper []byte, fn func(key, value []byte) error)
 	return v.s.storeErr(v.snap.Scan(rangeOf(lower, upper), fn))
 }
 
+func (v *engineView) Cursor() (Cursor, error) {
+	c, err := v.snap.Cursor()
+	if err != nil {
+		return nil, v.s.storeErr(err)
+	}
+	return &engineCursor{s: v.s, c: c}, nil
+}
+
+// engineCursor is a Cursor on a snapshot of the storage engine.
+type engineCursor struct {
+	s *EngineStore
+	c *engine.Cursor
+}
+
+func (c *engineCursor) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	return c.s.storeErr(c.c.Scan(rangeOf(lower, upper), fn))
+}
+
+func (c *engineCursor) Close() error { return c.s.storeErr(c.c.Close()) }
+
 func (v *engineView) Applied() ([]byte, error) {
 	rec, err := v.snap.Applied()
 	return rec, v.s.storeErr(err)

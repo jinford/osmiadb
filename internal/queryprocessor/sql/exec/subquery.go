@@ -19,7 +19,7 @@ import (
 // the values of the row until the run ends, and not the rows of the tables
 // that they come from.
 func (r *run) Run(q *bind.Subquery, row []types.Value, env *bind.Env, fn func(row []types.Value, size int) (bool, error)) error {
-	sub := &run{tx: r.tx, lead: r.lead, acct: r.acct.Scope(), subqueries: r.subqueries, kept: r.kept, followed: r.followed}
+	sub := &run{tx: r.tx, lead: r.lead, acct: r.acct.Scope(), subqueries: r.subqueries, kept: r.kept, followed: r.followed, cursors: r.cursors}
 	defer sub.acct.Release()
 	inner := *env
 	inner.Outer = &bind.Frame{Row: row, Outer: env.Outer}
