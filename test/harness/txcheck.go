@@ -77,7 +77,11 @@ func CheckTransactions(ops []Op, commits []Commit) ([]Violation, error) {
 // checkTransactions runs the checks of CheckTransactions, and returns the
 // checker with what it read.
 func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
-	c := &txChecker{ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]logentry.LSN{}, leaderTime: map[logentry.LSN]time.Time{}, genRows: map[logentry.LSN][]genRow{}}
+	c := &txChecker{
+		ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]logentry.LSN{},
+		leaderTime: map[logentry.LSN]time.Time{}, genRows: map[logentry.LSN][]genRow{}, numbers: map[logentry.LSN]map[string][]Value{},
+		given: map[string]map[string]logentry.LSN{}, scenes: Scenes{SceneManagerAndReports: 0, SceneEqualNumbers: 0},
+	}
 	if err := c.readRequests(); err != nil {
 		return nil, err
 	}
@@ -127,7 +131,13 @@ type txChecker struct {
 	// for an operation without a key, and groups the groups (keycheck.go).
 	group  []int
 	groups []keyGroup
-	// scenes holds the scenes of the keys.
+	// numbers holds the numbers of the counters of the AUTO_INCREMENT
+	// columns that each committed entry of a batch gave (recordNumbers), and
+	// given holds the LSN of the commit of each number that each counter
+	// gave, by the key of the counter and the text of the number.
+	numbers map[logentry.LSN]map[string][]Value
+	given   map[string]map[string]logentry.LSN
+	// scenes holds the scenes of the keys and of the rules of the tables.
 	scenes     Scenes
 	violations []Violation
 }
@@ -225,7 +235,18 @@ func (c *txChecker) apply(cm Commit) error {
 		}
 		c.violations = append(c.violations, stateViolation("the committed entry at LSN %d writes the row %x of the table %d, which has no descriptor", cm.LSN, key, id))
 	}
-	switch markers := ch.markers(c.model); {
+	var numbers map[string][]Value
+	markers := ch.markers(c.model)
+	if len(markers) == 1 {
+		if numbers, err = recordNumbers(c.model, ch); err != nil {
+			return fmt.Errorf("the committed entry at LSN %d: %w", cm.LSN, err)
+		}
+		if len(numbers) > 0 {
+			c.numbers[cm.LSN] = numbers
+		}
+	}
+	c.checkNumbers(cm.LSN, numbers, ch)
+	switch {
 	case len(markers) > 1:
 		c.add("TX-2", "the committed entry at LSN %d has the markers %v of %d batches, and the entry of a transaction has one", cm.LSN, markers, len(markers))
 	case len(markers) == 1:
@@ -253,7 +274,13 @@ func (c *txChecker) apply(cm Commit) error {
 			return err
 		}
 	}
-	return c.model.apply(cm.LSN, ch)
+	if err := c.model.apply(cm.LSN, ch); err != nil {
+		return err
+	}
+	if len(numbers) > 0 && equalNumbers(c.model, numbers) {
+		c.scenes[SceneEqualNumbers]++
+	}
+	return nil
 }
 
 // checkOutcomes checks the commits of the marker of each batch against its
@@ -326,6 +353,7 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 	}
 	b := newBatchRun(c.model, ch, op.Request.Tenant)
 	b.ids = &recorded{rows: c.genRows[lsn], calls: map[types.Kind]int{}}
+	b.numbers = maps.Clone(c.numbers[lsn])
 	got := c.entryResults(i)
 	for j, s := range c.statements[i] {
 		res, err := b.run(s, op.Request.Steps[j].Params)
@@ -346,6 +374,7 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 			}
 		}
 	}
+	c.scenes[SceneManagerAndReports] += uint64(b.selfDeletes)
 	for _, w := range b.wrong {
 		add("TX-2", "%s", w)
 	}
@@ -355,12 +384,21 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 			add("TX-2", "changes the name of the table %s, which no statement of the batch creates", name)
 			continue
 		}
-		if err := sameDefinition(s, ch.tables[id]); err != nil {
+		if err := sameDefinition(s, b.indexes[name], ch.tables[id]); err != nil {
 			add("TX-2", "creates the table %s with another definition than its statement: %v", name, err)
 		}
 	}
-	for id := range ch.tables {
-		if !slices.Contains(slices.Collect(maps.Values(ch.names)), id) {
+	c.checkEntryWrites(b, ch, add)
+	for id, t := range ch.tables {
+		if slices.Contains(slices.Collect(maps.Values(ch.names)), id) {
+			continue
+		}
+		// The create of a table with a link writes the definition of the
+		// target, which lists the links that name it.
+		if !slices.ContainsFunc(slices.Collect(maps.Values(ch.names)), func(child catalog.ObjectID) bool {
+			ct := ch.tables[child]
+			return ct != nil && slices.ContainsFunc(ct.Columns, func(c catalog.Column) bool { return c.IsLink() && catalog.ObjectID(c.Type.Target().ID) == t.ID })
+		}) {
 			add("TX-2", "writes the descriptor of the object %d, which has no name of the entry", id)
 		}
 	}
@@ -481,17 +519,23 @@ type insertRow struct {
 }
 
 // insertRows returns the rows that the insert s writes into t with the
-// evaluator ev of its expressions, in a batch with the tenant ID tn, or with
-// none when tn is "": a row for each tuple of VALUES, or for each row of the
-// query of INSERT ... SELECT. In a batch with a tenant ID, a row of a table
-// with a tenant column whose insert leaves out the tenant column gets the
-// tenant ID, and a row of another tenant fails. A column that the insert
-// leaves out gets NULL. It returns the error of a query that fails, or that
-// the checks do not run.
-func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) ([]insertRow, error) {
+// evaluator ev of its expressions, in the batch: a row for each tuple of
+// VALUES, or for each row of the query of INSERT ... SELECT. In a batch with
+// a tenant ID, a row of a table with a tenant column whose insert leaves out
+// the tenant column gets the tenant ID, and a row of another tenant fails.
+// An AUTO_INCREMENT column that the insert leaves out takes a number, a
+// generated column the value of its expression, and another column that the
+// insert leaves out gets NULL. Then the CHECK constraints run on the row.
+// It returns the error of a query that fails, or that the checks do not
+// run.
+func (b *batchRun) insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator) ([]insertRow, error) {
+	rules, err := b.m.rulesOf(t)
+	if err != nil {
+		return nil, err
+	}
 	var out []insertRow
 	fill := -1
-	if pos, ok := t.ColumnIndex(t.TenantColumn); ok && tn != "" && t.HasTenant() && s.Columns != nil &&
+	if pos, ok := t.ColumnIndex(t.TenantColumn); ok && b.tenant != "" && t.HasTenant() && s.Columns != nil &&
 		!slices.ContainsFunc(s.Columns, func(c *syntax.Ident) bool { return c.Name == t.Columns[pos].Name }) {
 		fill = pos
 	}
@@ -502,11 +546,13 @@ func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) ([]
 	for _, tuple := range tuples {
 		r, err := insertRow{}, error(nil)
 		r.row = make([]Value, len(t.Columns))
+		given := make([]bool, len(t.Columns))
 		for i := range r.row {
 			r.row[i] = NullValue()
 		}
 		if fill >= 0 {
-			r.row[fill], err = tenantValue(t.Columns[fill], tn)
+			r.row[fill], err = tenantValue(t.Columns[fill], b.tenant)
+			given[fill] = true
 		}
 		var failed failures
 		for k, e := range tuple {
@@ -522,6 +568,11 @@ func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) ([]
 				}
 				col = pos
 			}
+			if _, generated := rules.generated[col]; generated {
+				err = fmt.Errorf("%w: an INSERT of the generated column %s", errNotRun, t.Columns[col].Name)
+				break
+			}
+			given[col] = true
 			var o outcome
 			if o, err = e(t.Columns[col].Type); err != nil {
 				break
@@ -533,9 +584,14 @@ func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) ([]
 			}
 			r.row[col] = o.v
 		}
+		for _, pos := range rules.auto {
+			if err == nil && !given[pos] {
+				r.row[pos], err = b.number(t, pos, r.row)
+			}
+		}
 		for i, c := range t.Columns {
-			if err != nil || failed != 0 {
-				break
+			if _, generated := rules.generated[i]; err != nil || failed != 0 || generated {
+				continue
 			}
 			var serr error
 			r.row[i], serr = storeValue(r.row[i], c.Type)
@@ -548,10 +604,17 @@ func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) ([]
 				err = fmt.Errorf("the column %s: %w", c.Name, serr)
 			}
 		}
+		if err == nil && failed == 0 {
+			f, ruleFailed, cerr := rules.complete(r.row)
+			r.fails, err = r.fails|f, cerr
+			if ruleFailed {
+				failed |= f | failCheck
+			}
+		}
 		if err == nil && failed != 0 {
 			err = &failError{fails: r.fails, what: fmt.Sprintf("a row of the insert into the table %d", t.ID)}
 		}
-		if err == nil && tn != "" && !rowTenantIs(t, r.row, tn) {
+		if err == nil && b.tenant != "" && !rowTenantIs(t, r.row, b.tenant) {
 			err = fmt.Errorf("a row of the table %d has another tenant than the batch", t.ID)
 		}
 		if err == nil {
@@ -651,9 +714,10 @@ func tenantValue(c catalog.Column, tn string) (Value, error) {
 	return valueOf(v, c.Type)
 }
 
-// sameDefinition returns an error when the table t does not have the columns,
-// the primary key, and the tenant column of the statement s.
-func sameDefinition(s *syntax.CreateTable, t *catalog.Table) error {
+// sameDefinition returns an error when the table t does not have the
+// columns, the primary key, the tenant column, and the rules of the
+// statement s, and the indexes of the statements indexes.
+func sameDefinition(s *syntax.CreateTable, indexes []*syntax.CreateIndex, t *catalog.Table) error {
 	if t == nil {
 		return errors.New("the entry has no descriptor of the table")
 	}
@@ -661,13 +725,23 @@ func sameDefinition(s *syntax.CreateTable, t *catalog.Table) error {
 		return fmt.Errorf("the descriptor has %d columns, and the statement %d", len(t.Columns), len(s.Columns))
 	}
 	for i, col := range s.Columns {
+		got := t.Columns[i]
+		if target, nullable, ok := refTarget(col.Type); ok {
+			if got.Name != col.Name.Name || !got.IsLink() || got.Type.Target().Name != catalog.PublicName+"."+target || got.Type.Nullable() != nullable {
+				return fmt.Errorf("column %d is %s %s in the descriptor, and %s, a link to %s, in the statement", i, got.Name, got.Type, col.Name.Name, target)
+			}
+			continue
+		}
 		typ, err := typeOf(col.Type)
 		if err != nil {
 			return err
 		}
-		if got := t.Columns[i]; got.Name != col.Name.Name || !sameType(got.Type, typ) {
+		if got.Name != col.Name.Name || !sameType(got.Type, typ) {
 			return fmt.Errorf("column %d is %s %s in the descriptor, and %s %s in the statement", i, got.Name, got.Type, col.Name.Name, typ)
 		}
+	}
+	if err := sameRules(s, indexes, t); err != nil {
+		return err
 	}
 	var pk []string
 	for _, cs := range s.Constraints {
@@ -965,6 +1039,9 @@ type txModel struct {
 	// commit that changed it. Before its first version, a name has no
 	// table.
 	versions map[string][]*tableVersion
+	// rules holds the rules of each definition of a table that a check ran
+	// (rulesOf).
+	rules map[*catalog.Table]*tableRules
 }
 
 // storedRow is a row that the Table / State layer holds: the text of its
@@ -997,7 +1074,10 @@ func (v *tableVersion) allRows() []string {
 }
 
 func newTxModel() *txModel {
-	return &txModel{tables: map[catalog.ObjectID]*catalog.Table{}, names: map[string]catalog.ObjectID{}, rows: map[catalog.ObjectID]map[string]storedRow{}, keys: map[catalog.ObjectID]map[string]string{}, versions: map[string][]*tableVersion{}}
+	return &txModel{
+		tables: map[catalog.ObjectID]*catalog.Table{}, names: map[string]catalog.ObjectID{}, rows: map[catalog.ObjectID]map[string]storedRow{},
+		keys: map[catalog.ObjectID]map[string]string{}, versions: map[string][]*tableVersion{}, rules: map[*catalog.Table]*tableRules{},
+	}
 }
 
 // removeRow removes the row of the table id at the key key.
@@ -1057,11 +1137,22 @@ type entryChanges struct {
 	// system says that the entry writes the catalog of the instance: the
 	// namespaces.
 	system bool
+	// entries holds the writes of the entry to the keys of the entries of
+	// the indexes, of the unique constraints, and of the keys of the links:
+	// true for a write, and false for a delete.
+	entries map[string]bool
+	// counters holds the values of the counters of the AUTO_INCREMENT
+	// columns that the entry writes, by their keys.
+	counters map[string][]byte
 }
 
 // decode returns the changes of the entry e on the state of m.
 func (m *txModel) decode(e logentry.Entry) (*entryChanges, error) {
-	ch := &entryChanges{names: map[string]catalog.ObjectID{}, tables: map[catalog.ObjectID]*catalog.Table{}, puts: map[string][]byte{}, rowTables: map[string]*catalog.Table{}, stored: map[string]storedRow{}, broken: map[string]error{}, deletedRows: map[string]rowRef{}, records: map[string][]byte{}}
+	ch := &entryChanges{
+		names: map[string]catalog.ObjectID{}, tables: map[catalog.ObjectID]*catalog.Table{}, puts: map[string][]byte{}, rowTables: map[string]*catalog.Table{},
+		stored: map[string]storedRow{}, broken: map[string]error{}, deletedRows: map[string]rowRef{}, records: map[string][]byte{},
+		entries: map[string]bool{}, counters: map[string][]byte{},
+	}
 	var rowPuts []logentry.TablePut
 	for _, eff := range e.Mutations {
 		switch eff := eff.(type) {
@@ -1102,12 +1193,20 @@ func (m *txModel) decode(e logentry.Entry) (*entryChanges, error) {
 				rowPuts = append(rowPuts, eff)
 			case bytes.HasPrefix(eff.Key, keys.IdempotencyKey.Tag()):
 				ch.records[string(eff.Key)] = eff.Value
+			case isEntryKey(eff.Key):
+				ch.entries[string(eff.Key)] = true
+			case bytes.HasPrefix(eff.Key, keys.AutoIncrement.Tag()):
+				ch.counters[string(eff.Key)] = eff.Value
 			default:
 				ch.other = append(ch.other, eff.Key)
 			}
 		case logentry.TableDelete:
-			if bytes.HasPrefix(eff.Key, keys.IdempotencyKey.Tag()) {
+			switch {
+			case bytes.HasPrefix(eff.Key, keys.IdempotencyKey.Tag()):
 				ch.recordDeletes = append(ch.recordDeletes, eff.Key)
+				continue
+			case isEntryKey(eff.Key):
+				ch.entries[string(eff.Key)] = false
 				continue
 			}
 			ch.deletes = append(ch.deletes, eff.Key)
@@ -1160,6 +1259,12 @@ func (m *txModel) decode(e logentry.Entry) (*entryChanges, error) {
 	return ch, nil
 }
 
+// isEntryKey reports whether key is the key of an entry of an index, of a
+// unique constraint, or of the key of a link.
+func isEntryKey(key []byte) bool {
+	return bytes.HasPrefix(key, keys.IndexEntry.Tag()) || bytes.HasPrefix(key, keys.UniqueEntry.Tag())
+}
+
 // rowTable returns the ID of the table of the row whose key is key.
 func rowTable(key []byte) (catalog.ObjectID, error) {
 	id, _, _, err := keyspace.DecodeTableRowPrefix(key, false)
@@ -1199,7 +1304,7 @@ func (ch *entryChanges) tableEffects() []string {
 	for name := range ch.names {
 		out = append(out, name)
 	}
-	if len(ch.puts) > 0 || len(ch.orphans) > 0 || len(ch.deletes) > 0 || len(ch.ranges) > 0 {
+	if len(ch.puts) > 0 || len(ch.orphans) > 0 || len(ch.deletes) > 0 || len(ch.ranges) > 0 || len(ch.entries) > 0 {
 		out = append(out, "rows")
 	}
 	slices.Sort(out)
@@ -1306,7 +1411,7 @@ func (m *txModel) version(name string, lsn logentry.LSN) *tableVersion {
 func (m *txModel) changes(obs []observation, lower, upper logentry.LSN) []logentry.LSN {
 	set := map[logentry.LSN]bool{lower: true}
 	for _, o := range obs {
-		for _, name := range o.spec.tables {
+		for _, name := range m.linked(o.spec.tables) {
 			for _, v := range m.versions[name] {
 				if v.lsn > lower && v.lsn <= upper {
 					set[v.lsn] = true
@@ -1317,6 +1422,48 @@ func (m *txModel) changes(obs []observation, lower, upper logentry.LSN) []logent
 	out := slices.Collect(maps.Keys(set))
 	slices.Sort(out)
 	return out
+}
+
+// linked returns the names, and the names of the tables that the tables of
+// the names link to or that link to them, and so on: the tables whose rows a
+// statement on the tables of the names can read through its paths, or check
+// through the links. The definitions of the tables of the links of the load
+// do not change, so the latest definitions give them.
+func (m *txModel) linked(names []string) []string {
+	out := slices.Clone(names)
+	for k := 0; k < len(out); k++ {
+		t := m.tables[m.names[out[k]]]
+		if t == nil {
+			continue
+		}
+		for _, other := range m.tables {
+			if other == t {
+				continue
+			}
+			for _, c := range t.Columns {
+				if c.IsLink() && catalog.ObjectID(c.Type.Target().ID) == other.ID {
+					out = appendName(out, m, other.ID)
+				}
+			}
+			for _, c := range other.Columns {
+				if c.IsLink() && catalog.ObjectID(c.Type.Target().ID) == t.ID {
+					out = appendName(out, m, other.ID)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// appendName appends to names the name of the table id of m, when it has one
+// and names does not have it.
+func appendName(names []string, m *txModel, id catalog.ObjectID) []string {
+	for name, named := range m.names {
+		if named == id && !slices.Contains(names, name) {
+			return append(names, name)
+		}
+	}
+	return names
 }
 
 // matches reports whether each observation is the state of its tables at

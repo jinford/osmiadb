@@ -1,0 +1,649 @@
+package harness
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/osmiadb/osmia/internal/format/keyspace"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+// The checks run the rules of the tables on the writes of the statements, as
+// the rules of the tables say, and not with the code of the server:
+//
+//   - A generated column has the value of its expression on the other
+//     columns of its row, after each INSERT and each UPDATE of the row.
+//   - An AUTO_INCREMENT column that an INSERT leaves out takes the next
+//     number of the counter of its column and of the tenant of its row. The
+//     checks cannot compute the numbers that the server gives: the numbers
+//     of a committed entry are the values of the column in the new rows of
+//     the entry, which each counter gives in the order of the inserts
+//     (recordNumbers). Elsewhere, a number is a number that no row has.
+//   - A row whose CHECK condition is FALSE fails the statement with
+//     CHECK_VIOLATION.
+//   - At the end of a statement, two rows of one tenant with the same values
+//     of a unique constraint, none NULL, fail the statement with
+//     UNIQUE_VIOLATION, as two rows with one primary key do.
+//   - At the end of a statement, a link that the statement wrote and that
+//     names no row of its target, in the tenant of its row, fails the
+//     statement with REFERENCE_VIOLATION; and a row that the statement
+//     deleted and that a link names fails it with DEPENDENTS_EXIST.
+//
+// The entries of the indexes, of the unique constraints, and of the keys of
+// the links of a row are the keys that access.Table.EntryKeys gives for the
+// row. A statement that changes a row removes the entries of the old row
+// that the new row does not have, and writes those of the new row that the
+// old row does not have. The checks of the reads compare the rows that a
+// read through an index returns with the rows of the rules, so an entry
+// that EntryKeys derives wrongly gives other rows than the rules.
+
+// rowChange is the change of one row by a statement: the row before it and
+// the row after it, either nil for an insert or a delete.
+type rowChange struct {
+	old, new []Value
+}
+
+// tableRules holds the rules of a table that the checks run on its writes.
+type tableRules struct {
+	t *catalog.Table
+	// generated holds the expression of each generated column, by its
+	// position.
+	generated map[int]syntax.Expr
+	// checks are the conditions of the CHECK constraints.
+	checks []checkRule
+	// uniques holds the positions of the columns of each unique constraint.
+	uniques [][]int
+	// links are the positions of the links.
+	links []int
+	// auto are the positions of the AUTO_INCREMENT columns.
+	auto []int
+	// entries says that the table has entries: an index, a unique
+	// constraint, or a key of a link.
+	entries bool
+}
+
+// checkRule is a CHECK constraint: its name and its condition.
+type checkRule struct {
+	name string
+	cond syntax.Expr
+}
+
+// rulesOf returns the rules of the table t. It returns an error when an
+// expression of t does not parse.
+func (m *txModel) rulesOf(t *catalog.Table) (*tableRules, error) {
+	if r, ok := m.rules[t]; ok {
+		return r, nil
+	}
+	r := &tableRules{t: t, generated: map[int]syntax.Expr{}, entries: len(t.Indexes)+len(t.Uniques)+len(t.RefKeys) > 0}
+	for i, c := range t.Columns {
+		if c.Generated != nil {
+			e, err := syntax.ParseExpression(c.Generated.SQL)
+			if err != nil {
+				return nil, fmt.Errorf("the expression of the generated column %s of the table %d: %w", c.Name, t.ID, err)
+			}
+			r.generated[i] = e
+		}
+		if c.AutoIncrement {
+			r.auto = append(r.auto, i)
+		}
+		if c.IsLink() {
+			r.links = append(r.links, i)
+		}
+	}
+	for _, ck := range t.Checks {
+		e, err := syntax.ParseExpression(ck.Condition.SQL)
+		if err != nil {
+			return nil, fmt.Errorf("the condition of the CHECK constraint %s of the table %d: %w", ck.Name, t.ID, err)
+		}
+		r.checks = append(r.checks, checkRule{name: ck.Name, cond: e})
+	}
+	for _, u := range t.Uniques {
+		var pos []int
+		for _, id := range u.Columns {
+			i, ok := t.ColumnIndex(id)
+			if !ok {
+				return nil, fmt.Errorf("the unique constraint %s of the table %d has the column ID %d, which the table does not have", u.Name, t.ID, id)
+			}
+			pos = append(pos, i)
+		}
+		r.uniques = append(r.uniques, pos)
+	}
+	m.rules[t] = r
+	return r, nil
+}
+
+// rowEvaluator returns the evaluator of an expression of the table t, such
+// as a generated column or a CHECK condition, on the row row: the
+// expression names the columns of the row without the name of the table,
+// and reads nothing else.
+func rowEvaluator(t *catalog.Table, row []Value) evaluator {
+	return evaluator{frame: (*frame)(nil).one(t, "", row), ids: anyVolatile{}}
+}
+
+// generate sets the generated columns of row to the values of their
+// expressions. It returns the reasons of the errors that the evaluations can
+// end with, and failed when an evaluation that the row needs fails or gives
+// a value that its column does not hold.
+func (r *tableRules) generate(row []Value) (fails failures, failed bool, err error) {
+	ev := rowEvaluator(r.t, row)
+	for _, pos := range slices.Sorted(maps.Keys(r.generated)) {
+		c := r.t.Columns[pos]
+		o, err := ev.eval(r.generated[pos], c.Type)
+		if err != nil {
+			return 0, false, fmt.Errorf("the generated column %s: %w", c.Name, err)
+		}
+		fails |= o.fails
+		if !o.ok {
+			failed = true
+			continue
+		}
+		v, err := storeValue(o.v, c.Type)
+		if se, ok := errors.AsType[*storeError](err); ok {
+			fails, failed = fails|se.fail, true
+			continue
+		}
+		if err != nil {
+			return 0, false, fmt.Errorf("the generated column %s: %w", c.Name, err)
+		}
+		row[pos] = v
+	}
+	return fails, failed, nil
+}
+
+// check runs the CHECK constraints on row. It returns the reasons of the
+// errors that the conditions can end with, and failed when a condition is
+// FALSE or fails.
+func (r *tableRules) check(row []Value) (fails failures, failed bool, err error) {
+	ev := rowEvaluator(r.t, row)
+	for _, ck := range r.checks {
+		o, err := ev.eval(ck.cond, boolType)
+		if err != nil {
+			return 0, false, fmt.Errorf("the CHECK constraint %s: %w", ck.name, err)
+		}
+		fails |= o.fails
+		switch {
+		case !o.ok:
+			failed = true
+		case o.v.Bool != nil && !*o.v.Bool:
+			fails, failed = fails|failCheck, true
+		}
+	}
+	return fails, failed, nil
+}
+
+// complete sets the generated columns of row, and then runs the CHECK
+// constraints on it, as a write of the row does. It returns the reasons of
+// the errors that the row can end with, and failed when it fails.
+func (r *tableRules) complete(row []Value) (fails failures, failed bool, err error) {
+	if fails, failed, err = r.generate(row); err != nil || failed {
+		return fails, failed, err
+	}
+	f, failed, err := r.check(row)
+	return fails | f, failed, err
+}
+
+// counterKey returns the key of the counter of the AUTO_INCREMENT column at
+// pos of t for the tenant tn, or for the table when t has no tenant column.
+func counterKey(t *catalog.Table, pos int, tn string) (string, error) {
+	kt := keyspace.NoTenant()
+	if t.HasTenant() {
+		kt = keyspace.ForTenant(tn)
+	}
+	key, err := keyspace.AutoIncrementKey(uint64(t.ID), uint64(t.Columns[pos].ID), kt)
+	return string(key), err
+}
+
+// freshNumbers is the first number that the checks give to an
+// AUTO_INCREMENT column where they do not know the number of the server: a
+// number far above the numbers of a run, which no row has.
+const freshNumbers = 1 << 40
+
+// number returns the number that the AUTO_INCREMENT column at pos of t takes
+// for the new row row: the next number of its counter that the committed
+// entry of the batch recorded, or a number that no row has. It notes that
+// the batch used the counter.
+func (b *batchRun) number(t *catalog.Table, pos int, row []Value) (Value, error) {
+	tn, _ := rowTenant(t, row)
+	key, err := counterKey(t, pos, tn)
+	if err != nil {
+		return Value{}, err
+	}
+	b.counters[key] = true
+	if ns := b.numbers[key]; len(ns) > 0 {
+		b.numbers[key] = ns[1:]
+		return ns[0], nil
+	}
+	b.fresh++
+	n := int64(freshNumbers + b.fresh)
+	if t.Columns[pos].Type.Kind() == types.Uint64 {
+		return Uint64Value(uint64(n)), nil
+	}
+	return Int64Value(n), nil
+}
+
+// recordNumbers returns the numbers that the committed entry with the
+// changes ch gave to the AUTO_INCREMENT columns, on the state of m before
+// the entry: by the key of each counter, the values of the column in the
+// rows that the entry writes or deletes and that the state does not have,
+// in their order. A counter gives its numbers in order, so the order of the
+// numbers is the order of the inserts. The value of a row that the entry
+// deletes comes from its key, so it is known for a column of the primary
+// key.
+func recordNumbers(m *txModel, ch *entryChanges) (map[string][]Value, error) {
+	out := map[string][]Value{}
+	add := func(t *catalog.Table, row []Value) error {
+		for i, c := range t.Columns {
+			if !c.AutoIncrement || row[i].isNull() {
+				continue
+			}
+			tn, _ := rowTenant(t, row)
+			key, err := counterKey(t, i, tn)
+			if err != nil {
+				return err
+			}
+			out[key] = append(out[key], row[i])
+		}
+		return nil
+	}
+	for key, r := range ch.stored {
+		t := ch.rowTables[key]
+		if _, old := m.rows[t.ID][key]; old || !slices.ContainsFunc(t.Columns, func(c catalog.Column) bool { return c.AutoIncrement }) {
+			continue
+		}
+		if err := add(t, r.values); err != nil {
+			return nil, err
+		}
+	}
+	for key := range ch.deletedRows {
+		id, err := rowTable([]byte(key))
+		if err != nil {
+			return nil, err
+		}
+		t := m.tables[id]
+		if t == nil || !slices.ContainsFunc(t.Columns, func(c catalog.Column) bool { return c.AutoIncrement }) {
+			continue
+		}
+		if _, old := m.rows[t.ID][key]; old {
+			continue
+		}
+		row, err := keyRow(t, []byte(key))
+		if err != nil {
+			return nil, err
+		}
+		if err := add(t, row); err != nil {
+			return nil, err
+		}
+	}
+	for key, ns := range out {
+		slices.SortFunc(ns, func(a, b Value) int {
+			c, _ := compareValues(a, b)
+			return c
+		})
+		out[key] = ns
+	}
+	return out, nil
+}
+
+// keyRow returns a row of t with the values of the key of the row whose key
+// is key, and NULL in the other columns.
+func keyRow(t *catalog.Table, key []byte) ([]Value, error) {
+	k := *t
+	k.Columns = nil
+	var at []int
+	for i, c := range t.Columns {
+		if t.HasTenant() && c.ID == t.TenantColumn || slices.Contains(t.PrimaryKey.Columns, c.ID) {
+			k.Columns = append(k.Columns, c)
+			at = append(at, i)
+		}
+	}
+	r, err := decodeRow(&k, key, nil)
+	if err != nil {
+		return nil, err
+	}
+	row := make([]Value, len(t.Columns))
+	for i := range row {
+		row[i] = NullValue()
+	}
+	for j, i := range at {
+		row[i] = r.values[j]
+	}
+	return row, nil
+}
+
+// applyRules runs the rules of the table t at the end of a statement of the
+// batch that made the changes changes, after the batch wrote them: the
+// unique constraints and the links of the rows that the statement wrote, the
+// links that name the rows that it deleted, and the entries of the changed
+// rows. It returns the reasons of the errors that the statement fails with,
+// or 0.
+func (b *batchRun) applyRules(t *catalog.Table, changes []rowChange) (failures, error) {
+	r, err := b.m.rulesOf(t)
+	if err != nil {
+		return 0, err
+	}
+	var fails failures
+	if len(r.uniques) > 0 {
+		f, err := b.uniqueFails(t, r)
+		if err != nil {
+			return 0, err
+		}
+		fails |= f
+	}
+	for _, ch := range changes {
+		if ch.new != nil {
+			for _, pos := range r.links {
+				v := ch.new[pos]
+				if v.isNull() || ch.old != nil && sameValue(ch.old[pos], v) {
+					continue
+				}
+				found, err := b.named(t, pos, ch.new)
+				if err != nil {
+					return 0, err
+				}
+				if !found {
+					fails |= failReference
+				}
+			}
+		}
+		if ch.new == nil {
+			f, err := b.dependents(t, ch.old)
+			if err != nil {
+				return 0, err
+			}
+			fails |= f
+		}
+	}
+	if r.entries {
+		if err := b.writeEntries(t, changes); err != nil {
+			return 0, err
+		}
+	}
+	return fails, nil
+}
+
+// uniqueFails returns failUnique when two rows of t of one tenant have the
+// same values of a unique constraint of r, none of them NULL, on the state
+// of the batch.
+func (b *batchRun) uniqueFails(t *catalog.Table, r *tableRules) (failures, error) {
+	rows := b.rows(t)
+	for _, pos := range r.uniques {
+		seen := map[string]bool{}
+		for _, kr := range rows {
+			vs := make([]Value, 0, len(pos)+1)
+			tn, _ := rowTenant(t, kr.row)
+			vs = append(vs, StringValue(tn))
+			null := false
+			for _, i := range pos {
+				null = null || kr.row[i].isNull()
+				vs = append(vs, kr.row[i])
+			}
+			if null {
+				continue
+			}
+			text := rowText(vs)
+			if seen[text] {
+				return failUnique, nil
+			}
+			seen[text] = true
+		}
+	}
+	return 0, nil
+}
+
+// targetOf returns the target of the link at pos of t on the state of the
+// batch.
+func (b *batchRun) targetOf(t *catalog.Table, pos int) (*catalog.Table, error) {
+	name := strings.TrimPrefix(t.Columns[pos].Type.Target().Name, catalog.PublicName+".")
+	return b.table(name)
+}
+
+// named reports whether the link at pos of the row row of t names a row of
+// its target, in the tenant of the row, on the state of the batch.
+func (b *batchRun) named(t *catalog.Table, pos int, row []Value) (bool, error) {
+	target, err := b.targetOf(t, pos)
+	if err != nil {
+		return false, err
+	}
+	tn, _ := rowTenant(t, row)
+	key, err := refKey(target, tn, row[pos])
+	if err != nil {
+		return false, err
+	}
+	return b.exists(target, key), nil
+}
+
+// refKey returns the text of the key, as rowKey returns it, of the row of
+// target that the value v of a link names in the tenant tn.
+func refKey(target *catalog.Table, tn string, v Value) (string, error) {
+	if len(target.PrimaryKey.Columns) != 1 {
+		return "", fmt.Errorf("the target %d of a link has a primary key of %d columns", target.ID, len(target.PrimaryKey.Columns))
+	}
+	v.tenant = ""
+	key := []Value{v}
+	if target.HasTenant() {
+		pos, ok := target.ColumnIndex(target.TenantColumn)
+		if !ok {
+			return "", fmt.Errorf("the tenant column of the table %d is no column of the table", target.ID)
+		}
+		tv, err := tenantValue(target.Columns[pos], tn)
+		if err != nil {
+			return "", err
+		}
+		key = []Value{tv, v}
+	}
+	text, err := json.Marshal(key)
+	return string(text), err
+}
+
+// dependents returns failDependents when a link of a table of the state of
+// the batch names the row old of t, which a statement deleted, in the
+// tenant of the row.
+func (b *batchRun) dependents(t *catalog.Table, old []Value) (failures, error) {
+	key, err := rowKey(t, old)
+	if err != nil {
+		return 0, err
+	}
+	tn, _ := rowTenant(t, old)
+	for _, id := range slices.Sorted(maps.Keys(b.m.tables)) {
+		child := b.m.tables[id]
+		if b.dropped(child) {
+			continue
+		}
+		for pos, c := range child.Columns {
+			if !c.IsLink() || catalog.ObjectID(c.Type.Target().ID) != t.ID {
+				continue
+			}
+			for _, kr := range b.rowsOf(child, "") {
+				v := kr.row[pos]
+				if v.isNull() {
+					continue
+				}
+				ctn, _ := rowTenant(child, kr.row)
+				if t.HasTenant() && ctn != tn {
+					continue
+				}
+				named, err := refKey(t, ctn, v)
+				if err != nil {
+					return 0, err
+				}
+				if named == key {
+					return failDependents, nil
+				}
+			}
+		}
+	}
+	return 0, nil
+}
+
+// dropped reports whether a statement of the batch dropped the table t.
+func (b *batchRun) dropped(t *catalog.Table) bool {
+	for name, nt := range b.names {
+		if nt == nil && b.m.names[name] == t.ID {
+			return true
+		}
+	}
+	return false
+}
+
+// writeEntries notes the writes of the entries of the changes changes of
+// rows of t: for each change, the deletes of the entries of the old row that
+// the new row does not have, and the writes of those of the new row that the
+// old row does not have. A later write of a key replaces an earlier one, as
+// in the buffer of a transaction.
+func (b *batchRun) writeEntries(t *catalog.Table, changes []rowChange) error {
+	for _, ch := range changes {
+		old, err := entryKeys(t, ch.old)
+		if err != nil {
+			return err
+		}
+		next, err := entryKeys(t, ch.new)
+		if err != nil {
+			return err
+		}
+		for k := range old {
+			if !next[k] {
+				b.entries[k] = false
+			}
+		}
+		for k := range next {
+			if !old[k] {
+				b.entries[k] = true
+			}
+		}
+	}
+	return nil
+}
+
+// entryKeys returns the keys of the entries of the row row of t, or none for
+// a nil row.
+func entryKeys(t *catalog.Table, row []Value) (map[string]bool, error) {
+	out := map[string]bool{}
+	if row == nil {
+		return out, nil
+	}
+	typed, err := typedRow(t, row)
+	if err != nil {
+		return nil, err
+	}
+	ks, err := access.Table{Def: t}.EntryKeys(typed)
+	if err != nil {
+		return nil, fmt.Errorf("the entries of a row of the table %d: %w", t.ID, err)
+	}
+	for _, k := range ks {
+		out[string(k)] = true
+	}
+	return out, nil
+}
+
+// typedRow returns the row row of t as the values of the types of its
+// columns.
+func typedRow(t *catalog.Table, row []Value) ([]types.Value, error) {
+	out := make([]types.Value, len(row))
+	for i, v := range row {
+		tv, err := typedValue(v, t.Columns[i].Type.ValueType())
+		if err != nil {
+			return nil, fmt.Errorf("the column %s of a row of the table %d: %w", t.Columns[i].Name, t.ID, err)
+		}
+		out[i] = tv
+	}
+	return out, nil
+}
+
+// typedValue returns v as a value of the type t. It takes the kinds of the
+// columns of the tables with entries of the load.
+func typedValue(v Value, t types.Type) (types.Value, error) {
+	if v.isNull() {
+		return types.NullOf(t), nil
+	}
+	//exhaustive:ignore
+	switch v.kind() {
+	case types.Bool:
+		return types.BoolValue(*v.Bool), nil
+	case types.Int64:
+		return types.Int64Value(*v.Int64), nil
+	case types.Uint64:
+		return types.Uint64Value(*v.Uint64), nil
+	case types.String:
+		return types.StringValue(*v.String), nil
+	}
+	return types.Value{}, notRunForm("a value of the kind %s in a table with entries", v.kind())
+}
+
+// selfLinked reports whether the rows rows of t have a row and a row whose
+// link names it, in the tenant of the row.
+func selfLinked(t *catalog.Table, rows [][]Value) bool {
+	keys := map[string]bool{}
+	for _, row := range rows {
+		if key, err := rowKey(t, row); err == nil {
+			keys[key] = true
+		}
+	}
+	for _, row := range rows {
+		tn, _ := rowTenant(t, row)
+		for pos, c := range t.Columns {
+			if !c.IsLink() || catalog.ObjectID(c.Type.Target().ID) != t.ID || row[pos].isNull() {
+				continue
+			}
+			if key, err := refKey(t, tn, row[pos]); err == nil && keys[key] {
+				if own, _ := rowKey(t, row); own != key {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// equalNumbers reports whether a row of a table with a tenant column that
+// the numbers of the committed entry, by the keys of their counters, gave
+// has the key of a row of another tenant on the state of m after the entry.
+func equalNumbers(m *txModel, numbers map[string][]Value) bool {
+	for _, t := range m.tables {
+		pk := t.PrimaryKey.Columns
+		if !t.HasTenant() || len(pk) != 1 {
+			continue
+		}
+		pos, ok := t.ColumnIndex(pk[0])
+		if !ok || !t.Columns[pos].AutoIncrement {
+			continue
+		}
+		tenants := map[string]map[string]bool{}
+		for _, r := range m.rows[t.ID] {
+			tn, _ := rowTenant(t, r.values)
+			text := rowText([]Value{r.values[pos]})
+			if tenants[text] == nil {
+				tenants[text] = map[string]bool{}
+			}
+			tenants[text][tn] = true
+		}
+		for _, tn := range m.tenantsOf(t) {
+			key, err := counterKey(t, pos, tn)
+			if err != nil {
+				continue
+			}
+			for _, n := range numbers[key] {
+				if len(tenants[rowText([]Value{n})]) > 1 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// tenantsOf returns the tenants of the rows of t on the state of m.
+func (m *txModel) tenantsOf(t *catalog.Table) []string {
+	set := map[string]bool{}
+	for _, r := range m.rows[t.ID] {
+		tn, _ := rowTenant(t, r.values)
+		set[tn] = true
+	}
+	return slices.Sorted(maps.Keys(set))
+}

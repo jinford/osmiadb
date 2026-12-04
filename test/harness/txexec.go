@@ -189,10 +189,31 @@ type batchRun struct {
 	// fails holds the reasons of the errors that the statements that ran
 	// can end with, and that the batch did not end with.
 	fails failures
+	// indexes holds the statements that create an index on each table that
+	// the batch creates.
+	indexes map[string][]*syntax.CreateIndex
+	// numbers holds the numbers of each counter of an AUTO_INCREMENT column
+	// that the batch has not taken yet, in the order in which it takes them,
+	// by the key of the counter, and counters the counters that it used.
+	// fresh is the number of the numbers that it took beyond them.
+	numbers  map[string][]Value
+	counters map[string]bool
+	fresh    int64
+	// entries holds the last write of the batch to each key of an entry of
+	// an index, of a unique constraint, or of a key of a link: true for a
+	// write, and false for a delete.
+	entries map[string]bool
+	// selfDeletes is the number of the statements of the batch that deleted
+	// a row and a row whose link names it.
+	selfDeletes int
 }
 
 func newBatchRun(m *txModel, ch *entryChanges, tn string) *batchRun {
-	return &batchRun{m: m, ch: ch, tenant: tn, names: map[string]*catalog.Table{}, writes: map[rowRef]batchWrite{}, keyDeletes: map[string]bool{}, created: map[string]*syntax.CreateTable{}, ids: anyVolatile{}}
+	return &batchRun{
+		m: m, ch: ch, tenant: tn, names: map[string]*catalog.Table{}, writes: map[rowRef]batchWrite{}, keyDeletes: map[string]bool{},
+		created: map[string]*syntax.CreateTable{}, ids: anyVolatile{}, indexes: map[string][]*syntax.CreateIndex{},
+		numbers: map[string][]Value{}, counters: map[string]bool{}, entries: map[string]bool{},
+	}
 }
 
 // queries returns the runner of the queries of a statement of the batch
@@ -238,7 +259,11 @@ type keyedRow struct {
 // rows returns the rows of t that the batch sees on its state, in the order
 // of the texts of their keys: in a batch with a tenant ID, only the rows of
 // the tenant of a table with a tenant column.
-func (b *batchRun) rows(t *catalog.Table) []keyedRow {
+func (b *batchRun) rows(t *catalog.Table) []keyedRow { return b.rowsOf(t, b.tenant) }
+
+// rowsOf returns the rows of t on the state of the batch that a statement
+// with the tenant ID tn sees, or with none when tn is "", as rows does.
+func (b *batchRun) rowsOf(t *catalog.Table, tn string) []keyedRow {
 	all := map[string][]Value{}
 	stored := b.m.rows[t.ID]
 	for _, key := range slices.Sorted(maps.Keys(stored)) {
@@ -258,7 +283,7 @@ func (b *batchRun) rows(t *catalog.Table) []keyedRow {
 	}
 	out := make([]keyedRow, 0, len(all))
 	for key, row := range all {
-		if b.tenant == "" || rowTenantIs(t, row, b.tenant) {
+		if tn == "" || rowTenantIs(t, row, tn) {
 			out = append(out, keyedRow{key: key, row: row})
 		}
 	}
@@ -321,31 +346,67 @@ func (b *batchRun) deleteRanges(spans []keyspace.Span, covers func(ref rowRef, r
 	}
 	for _, span := range spans {
 		b.ranges = append(b.ranges, logentry.TableDeleteRange{Lower: span.Start, Upper: span.End})
+		for key := range b.entries {
+			if span.Contains([]byte(key)) {
+				delete(b.entries, key)
+			}
+		}
 	}
 }
 
 // truncateSpans returns the ranges of the keys that TRUNCATE TABLE of t
 // deletes for the tenant tn, which FOR TENANT or the batch names, or for no
 // tenant when tn is "": the rows of the tenant of a table with a tenant
-// column, and otherwise every row, index entry, and unique entry of t. It
-// leaves out the counters of the AUTO_INCREMENT columns, which a truncate
-// keeps.
+// column, with their entries, and otherwise every row, index entry, and
+// unique entry of t. It leaves out the counters of the AUTO_INCREMENT
+// columns, which a truncate keeps.
 func truncateSpans(t *catalog.Table, tn string) ([]keyspace.Span, error) {
 	if tn == "" || !t.HasTenant() {
 		id := uint64(t.ID)
 		return []keyspace.Span{keyspace.TableRowGroupSpan(id), keyspace.IndexEntryGroupSpan(id), keyspace.UniqueEntryGroupSpan(id)}, nil
 	}
-	span, err := keyspace.TableRowSpan(uint64(t.ID), keyspace.ForTenant(tn).Scope())
+	return tenantSpans(t, tn)
+}
+
+// tenantSpans returns the ranges of the keys of the rows of the tenant tn of
+// t, which has a tenant column, and of their entries: of the indexes, of the
+// unique constraints, and of the keys of the links.
+func tenantSpans(t *catalog.Table, tn string) ([]keyspace.Span, error) {
+	scope := keyspace.ForTenant(tn).Scope()
+	rows, err := keyspace.TableRowSpan(uint64(t.ID), scope)
 	if err != nil {
 		return nil, err
 	}
-	return []keyspace.Span{span}, nil
+	spans := []keyspace.Span{rows}
+	for _, ix := range t.Indexes {
+		s, err := keyspace.IndexEntrySpan(uint64(t.ID), uint64(ix.ID), scope)
+		if err != nil {
+			return nil, err
+		}
+		spans = append(spans, s)
+	}
+	for _, u := range t.Uniques {
+		s, err := keyspace.UniqueEntrySpan(uint64(t.ID), uint64(u.ID), scope)
+		if err != nil {
+			return nil, err
+		}
+		spans = append(spans, s)
+	}
+	for _, k := range t.RefKeys {
+		s, err := keyspace.IndexEntrySpan(uint64(t.ID), uint64(k.ID), scope)
+		if err != nil {
+			return nil, err
+		}
+		spans = append(spans, s)
+	}
+	return spans, nil
 }
 
 // purgeSpans returns the ranges of the keys that PURGE TENANT of the tenant
 // tn deletes on the state of the batch: the idempotency keys of the tenant,
-// and the rows of the tenant of each table with a tenant column, in the
-// order of the object IDs of the tables.
+// and of each table with a tenant column, in the order of the object IDs of
+// the tables, the rows of the tenant with their entries, and the counters of
+// the tenant of its AUTO_INCREMENT columns.
 func (b *batchRun) purgeSpans(tn string) ([]keyspace.Span, error) {
 	scope := keyspace.ForTenant(tn).Scope()
 	idempotency, err := keyspace.IdempotencyKeySpan(scope)
@@ -354,14 +415,25 @@ func (b *batchRun) purgeSpans(tn string) ([]keyspace.Span, error) {
 	}
 	spans := []keyspace.Span{idempotency}
 	for _, id := range slices.Sorted(maps.Keys(b.m.tables)) {
-		if !b.m.tables[id].HasTenant() {
+		t := b.m.tables[id]
+		if !t.HasTenant() {
 			continue
 		}
-		span, err := keyspace.TableRowSpan(uint64(id), scope)
+		ts, err := tenantSpans(t, tn)
 		if err != nil {
 			return nil, err
 		}
-		spans = append(spans, span)
+		spans = append(spans, ts...)
+		for _, c := range t.Columns {
+			if !c.AutoIncrement {
+				continue
+			}
+			counters, err := keyspace.AutoIncrementSpan(uint64(id), uint64(c.ID), scope)
+			if err != nil {
+				return nil, err
+			}
+			spans = append(spans, counters)
+		}
 	}
 	return spans, nil
 }
@@ -418,6 +490,13 @@ func (b *batchRun) run(s syntax.Statement, params []Value) (*relation, error) {
 		// A DROP TABLE before it in the batch deleted the name. The entry
 		// puts the name, which the check of the created tables compares.
 		delete(b.keyDeletes, string(catalog.NameKey(catalog.PublicID, name)))
+		return nil, nil
+	case *syntax.CreateIndex:
+		name := s.Table.Name.Name
+		if _, ok := b.created[name]; !ok {
+			return nil, fmt.Errorf("%w: CREATE INDEX on a table that the batch does not create", errNotRun)
+		}
+		b.indexes[name] = append(b.indexes[name], s)
 		return nil, nil
 	case *syntax.DropTable:
 		name := s.Name.Name.Name
@@ -478,26 +557,46 @@ func (b *batchRun) run(s syntax.Statement, params []Value) (*relation, error) {
 			return nil, err
 		}
 		qr := b.queries(params)
-		inserted, err := insertRows(t, s, qr.ev, b.tenant)
+		inserted, err := b.insertRows(t, s, qr.ev)
 		if err != nil {
 			return nil, err
 		}
 		var written [][]Value
+		var changes []rowChange
+		var fails failures
 		for _, r := range inserted {
 			b.fails |= r.fails
+			var fe *failError
+			if errors.As(r.err, &fe) {
+				fails |= fe.fails
+				continue
+			}
 			if r.err != nil {
 				return nil, r.err
 			}
 			if b.exists(t, r.key) {
-				return nil, fmt.Errorf("the table %s has a row with the key %s", s.Table.Name.Name, r.key)
+				fails |= failUnique
+				continue
 			}
 			b.writes[rowRef{table: t.ID, key: r.key}] = batchWrite{row: r.row}
 			written = append(written, r.row)
+			changes = append(changes, rowChange{new: r.row})
+		}
+		f, err := b.applyRules(t, changes)
+		if err != nil {
+			return nil, err
+		}
+		if fails |= f; fails != 0 {
+			return nil, &failError{fails: fails | b.fails, what: "the INSERT into the table " + s.Table.Name.Name}
 		}
 		return b.returning(qr, s.Returning, t, s.Table.Name.Name, written)
 	case *syntax.Update:
 		name := s.Table.Name.Name
 		t, err := b.table(name)
+		if err != nil {
+			return nil, err
+		}
+		rules, err := b.m.rulesOf(t)
 		if err != nil {
 			return nil, err
 		}
@@ -511,10 +610,14 @@ func (b *batchRun) run(s syntax.Statement, params []Value) (*relation, error) {
 		for _, r := range rows {
 			row := slices.Clone(r.row)
 			ev.frame = (*frame)(nil).one(t, name, r.row)
+			rowFailed := false
 			for _, a := range s.Set {
 				i, found := t.ColumnIndexByName(a.Column.Name)
 				if !found {
 					return nil, fmt.Errorf("the table %s has no column %s", name, a.Column.Name)
+				}
+				if _, generated := rules.generated[i]; generated {
+					return nil, fmt.Errorf("%w: an UPDATE of the generated column %s", errNotRun, a.Column.Name)
 				}
 				o, err := ev.eval(a.Value, t.Columns[i].Type)
 				if err != nil {
@@ -522,12 +625,12 @@ func (b *batchRun) run(s syntax.Statement, params []Value) (*relation, error) {
 				}
 				fails |= o.fails
 				if !o.ok {
-					failed = true
+					rowFailed = true
 					continue
 				}
 				v, err := storeValue(o.v, t.Columns[i].Type)
 				if se, ok := errors.AsType[*storeError](err); ok {
-					fails, failed = fails|se.fail, true
+					fails, rowFailed = fails|se.fail, true
 					continue
 				}
 				if err != nil {
@@ -535,12 +638,21 @@ func (b *batchRun) run(s syntax.Statement, params []Value) (*relation, error) {
 				}
 				row[i] = v
 			}
+			if !rowFailed {
+				f, ruleFailed, err := rules.complete(row)
+				if err != nil {
+					return nil, err
+				}
+				fails, rowFailed = fails|f, ruleFailed
+			}
+			failed = failed || rowFailed
 			next = append(next, row)
 		}
 		if failed {
 			return nil, &failError{fails: fails, what: "the UPDATE of the table " + name}
 		}
 		b.fails |= fails
+		changes := make([]rowChange, len(next))
 		for k, row := range next {
 			key, err := rowKey(t, row)
 			if err != nil {
@@ -550,6 +662,14 @@ func (b *batchRun) run(s syntax.Statement, params []Value) (*relation, error) {
 				return nil, fmt.Errorf("%w: an UPDATE of the primary key", errNotRun)
 			}
 			b.writes[rowRef{table: t.ID, key: key}] = batchWrite{row: row}
+			changes[k] = rowChange{old: rows[k].row, new: row}
+		}
+		f, err := b.applyRules(t, changes)
+		if err != nil {
+			return nil, err
+		}
+		if f != 0 {
+			return nil, &failError{fails: f | b.fails, what: "the UPDATE of the table " + name}
 		}
 		return b.returning(qr, s.Returning, t, name, next)
 	case *syntax.Delete:
@@ -571,9 +691,21 @@ func (b *batchRun) run(s syntax.Statement, params []Value) (*relation, error) {
 		}
 		b.fails |= fails
 		var deleted [][]Value
-		for _, r := range rows {
+		changes := make([]rowChange, len(rows))
+		for k, r := range rows {
 			b.writes[rowRef{table: t.ID, key: r.key}] = batchWrite{row: r.row, deleted: true}
 			deleted = append(deleted, r.row)
+			changes[k] = rowChange{old: r.row}
+		}
+		if selfLinked(t, deleted) {
+			b.selfDeletes++
+		}
+		f, err := b.applyRules(t, changes)
+		if err != nil {
+			return nil, err
+		}
+		if f != 0 {
+			return nil, &failError{fails: f | b.fails, what: "the DELETE of the table " + name}
 		}
 		return b.returning(qr, s.Returning, t, name, deleted)
 	}

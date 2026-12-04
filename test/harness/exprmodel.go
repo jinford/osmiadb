@@ -47,6 +47,10 @@ const (
 	failZero
 	failInvalid
 	failNotNull
+	failUnique
+	failCheck
+	failReference
+	failDependents
 )
 
 // failureReasons holds the reason of each failure.
@@ -58,6 +62,10 @@ var failureReasons = [...]struct {
 	{failZero, reasons.DivisionByZero},
 	{failInvalid, reasons.InvalidValue},
 	{failNotNull, reasons.NotNullViolation},
+	{failUnique, reasons.UniqueViolation},
+	{failCheck, reasons.CheckViolation},
+	{failReference, reasons.ReferenceViolation},
+	{failDependents, reasons.DependentsExist},
 }
 
 // failureOf returns the failure of the reason, or 0 for a reason of no
@@ -248,6 +256,8 @@ func (ev *evaluator) eval(e syntax.Expr, want types.Type) (outcome, error) {
 		return ev.exists(e.Query)
 	case *syntax.Subquery:
 		return ev.scalar(e.Query)
+	case *syntax.ArrayQuery:
+		return ev.arrayQuery(e.Query)
 	}
 	return outcome{}, notRunForm("the expression %T", e)
 }
@@ -439,13 +449,76 @@ func typedLiteral(kind syntax.TypeKind, text string) (outcome, error) {
 	return outcome{}, notRunForm("a typed literal of the type %d", kind)
 }
 
-// column returns the value of the column reference e: a column, or a field
-// of a Struct of a column.
+// column returns the value of the column reference e: a column of a FROM
+// item of the innermost level that has one with the name, a field of a
+// Struct of that column, or the end of a path that begins at a link of the
+// column. In a statement that reads the rows of every tenant, a value that
+// names a row of a tenant has the tenant ID of its row, as rowScope.value
+// gives it.
+//
+// A step of a path from a link reads the row of the target of the link that
+// the value names, in the tenant of the row of the link, and gives its
+// column of the name. The last step to the column of the primary key of the
+// target reads no row, and gives the value of the link. After a NULL link,
+// each step gives NULL. A link that names no row fails with
+// REFERENCE_VIOLATION.
 func (ev *evaluator) column(e *syntax.ColumnRef) (outcome, error) {
 	if ev.frame == nil {
 		return outcome{}, notRunForm("a column reference without a table")
 	}
-	return ev.frame.column(e, ev.everyTenant)
+	r, pos, names, err := ev.frame.lookup(e)
+	if err != nil {
+		return outcome{}, err
+	}
+	o := give(r.value(pos, ev.everyTenant), r.t.Columns[pos].Type.ValueType())
+	nullable := false
+	for k, name := range names {
+		if r == nil || !r.t.Columns[pos].IsLink() {
+			// The fields of a Struct, which a NULL Struct gives as NULL.
+			r = nil
+			if o, err = field(o, name); err != nil {
+				return outcome{}, err
+			}
+			continue
+		}
+		link := r.t.Columns[pos]
+		if ev.queries == nil {
+			return outcome{}, notRunForm("a path outside a statement on a state")
+		}
+		target, err := ev.queries.table(strings.TrimPrefix(link.Type.Target().Name, catalog.PublicName+"."))
+		if err != nil {
+			return outcome{}, err
+		}
+		at, ok := target.t.ColumnIndexByName(name)
+		if !ok {
+			return outcome{}, notRunForm("the path to %s, which is no column of the table %s", name, link.Type.Target().Name)
+		}
+		nullable = nullable || link.Type.Nullable()
+		t := target.t.Columns[at].Type.ValueType()
+		if nullable {
+			t = orNull(t)
+		}
+		switch {
+		case !o.ok:
+			return withType(o, t), nil
+		case o.v.isNull():
+			return give(nullOf(t), t), nil
+		case k == len(names)-1 && len(target.t.PrimaryKey.Columns) == 1 && target.t.PrimaryKey.Columns[0] == target.t.Columns[at].ID:
+			return withType(o, t), nil
+		}
+		tn, _ := rowTenant(r.t, r.row)
+		key, err := refKey(target.t, tn, o.v)
+		if err != nil {
+			return outcome{}, err
+		}
+		row, found := target.rowOf(key)
+		if !found {
+			return fail(t, failReference), nil
+		}
+		r, pos = &rowScope{t: target.t, row: row}, at
+		o = give(r.value(at, ev.everyTenant), t)
+	}
+	return o, nil
 }
 
 // resolveColumn returns the position in the table t of the column of the

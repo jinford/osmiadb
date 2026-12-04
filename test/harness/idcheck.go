@@ -263,6 +263,9 @@ func extreme(vs []Value, sign int) Value {
 // typed literal, so that the serial run writes the same rows.
 func (c *txChecker) serialRequest(s SerialStep) Request {
 	req := *c.ops[s.Op].Request
+	if numbers := c.numbers[s.Commit]; s.Commit != 0 && len(numbers) > 0 {
+		req.Steps = c.serialNumbers(s.Op, req, numbers)
+	}
 	rows := c.genRows[s.Commit]
 	if s.Commit == 0 || len(rows) == 0 {
 		return req
