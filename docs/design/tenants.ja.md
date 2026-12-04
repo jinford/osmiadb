@@ -74,12 +74,12 @@ CREATE TABLE invoices (
 | データ | テナント ID を指定したトランザクション / `Query` | 指定していないトランザクション（書き込み含む） | 指定していない `Query`（読み取り専用） |
 | --- | --- | --- | --- |
 | `TENANT BY` を宣言していない共有テーブルの行 | 読み書きできない（`INVALID_REQUEST`） | 読み書きできる（Shard 0） | 読み取れる（Shard 0） |
-| `TENANT BY` を宣言したテーブルの行 | 指定した値の行だけを読み書きできる（担当 Data Shard） | 読み書きできない（`INVALID_REQUEST`。`PURGE TENANT` と `TRUNCATE ... FOR TENANT` を除く） | すべての行を読み取れる（`CROSS TENANT SELECT` が要る） |
-| テナント ID を持つイベント | 指定した値のイベントだけを読み書きできる（担当 Data Shard） | 読み書きできない（`INVALID_REQUEST`。単一テナントを指す `FOR TENANT` / `TENANT` 句付き文を除く） | すべてのイベントを読み取れる（`CROSS TENANT SELECT` が要る） |
-| テナントなしのイベント | 読み書きできない | 読み書きできる（Shard 0） | 読み取れる（Shard 0） |
+| `TENANT BY` を宣言したテーブルの行 | 指定した値の行だけを読み書きできる（担当 Data Shard） | 読み書きできない（`INVALID_REQUEST`） | すべての行を読み取れる（`CROSS TENANT SELECT` が要る） |
+| テナント ID を持つイベント | 指定した値のイベントだけを読み書きできる（担当 Data Shard） | 読み書きできない（`INVALID_REQUEST`） | すべてのイベントを読み取れる（`CROSS TENANT SELECT` が要る） |
+| テナントなしのイベント | 読み書きできない（`INVALID_REQUEST`） | 読み書きできる（Shard 0） | 読み取れる（Shard 0） |
 
 * 横断の権限とは、読み取り専用の `CROSS TENANT SELECT` である（[権限](security.ja.md#権限)）。複数テナントにまたがる書き込みトランザクションは、権限があっても実行できない（`INVALID_REQUEST`）。
-* 単一テナントだけを指す操作（`PURGE TENANT <t>`、`TRUNCATE TABLE ... FOR TENANT <t>`、`TRUNCATE STREAM ... FOR TENANT <t>`、`EMIT ... TENANT <t>`、`CANCEL ... FOR TENANT <t>`、`REDRIVE ... FOR TENANT <t>`、`SEEK ... FOR TENANT <t>`）は、対象が 1 つのシャードに閉じるため、テナント ID を指定しないトランザクションからその 1 シャード宛てに実行できる（ただし複数テナントや共有テーブルへの書き込みと混ぜた場合は `INVALID_REQUEST` とする）。
+* 単一テナントのデータやイベントを対象とするすべての書き込み操作（`PURGE TENANT`、`TRUNCATE TABLE`、`TRUNCATE STREAM`、`EMIT`、`CANCEL`、`REDRIVE`、`DELETE FROM dead_letters()`、`SEEK`、DML ジョブ）は、リクエストの `tenant` で対象テナントを指定して送る。これにより、入口ノードはリクエスト開始時に `tenant` だけで担当 Data Shard を一意に決められる（[クライアントからの接続](high-availability.ja.md#クライアントからの接続)）。
 * 横断の権限が足りなければ、エラー（`PERMISSION_DENIED`）とする。対象を、黙って絞ることはしない。権限を後から与えたときに、動いている文の対象が、黙って広がるのを防ぐためである。
 * `TENANT BY` の列の値は、`UPDATE` で変更できない。変更しようとした場合はエラー（`INVALID_REQUEST`）とする。
 * `PURGE TENANT` の対象となるデータはすべて 1 つの Data Shard に存在するため、シャードをまたぐ 2 相コミットなしで 1 シャード内のトランザクションとして確定する。
@@ -89,28 +89,27 @@ CREATE TABLE invoices (
 * **`INSERT`:** `TENANT BY` の列を省略すると、トランザクションのテナント ID が自動で設定される。
 * **`EMIT`:** イベントに、必ずトランザクションのテナント ID が付く。
 * **`FOR TENANT` 句を持つ文：** 句を省略すると、トランザクションのテナント ID が使われる。
+* **`PURGE TENANT <式>`:** リクエストの `tenant` に指定したテナント ID と一致する値を指定する（異なる値を書いた場合は `TENANT_MISMATCH`）。誤って別テナントを消す事故を防ぐため、文でも対象を明示する。
 * **`ACK` / `NAK` / `TERM`:** 同じテナント ID のイベントだけを、決着できる。テナントに縛られた JWT では、決着できない（[トランザクションの外の RPC](#トランザクションの外の-rpc)）。
 * 列、`TENANT` 句、`FOR TENANT` 句に別の値を書いた場合、`FOR NO TENANT` 句を書いた場合、別のテナントのイベントやテナントなしのイベントの `receipt` を含めた場合は、エラー（`TENANT_MISMATCH`）とする。決着では、トランザクション全体をアボートする。
 * `TENANT_MISMATCH` は、リクエストの中の値が、トランザクションのテナント ID と食い違う場合のエラーである。誰が送っても、通らない。
 
 ### テナント ID を指定していないトランザクションの文
 
-Stream と Consumer への文の対象と、横断の権限が要るかどうかは、次のとおりである。
+テナント ID を指定しないトランザクションは Shard 0（共有テーブルおよびテナントなしイベント）だけを対象とする。全テナントの行やイベントを横断して読めるのは、読み取り専用の `Query` に限る。
 
-| 文 | 対象 | 横断の権限 |
-| --- | --- | --- |
-| 句のない `FROM <stream>`、`dead_letters()`、`scheduled_events()`、`REDRIVE`、`DELETE FROM dead_letters()`、`SEEK`、`TRUNCATE STREAM` | すべてのイベント | 対象に、テナント ID を持つイベントが 1 件でもあれば、要る。なければ、要らない |
-| 上の文に、`FOR NO TENANT` 句、または `tenant IS NULL` の条件を書いたもの | テナントなしのイベント | 要らない |
-| 上の文に、`FOR TENANT` 句、または `tenant` の値の条件を書いたもの | そのテナントのイベント | 要る。イベントがあるかどうかに、よらない |
-| `TENANT` 句のない `EMIT`、`FOR TENANT` 句のない `CANCEL` | テナントなしのイベント | 要らない |
-| `TENANT` 句のある `EMIT`、`FOR TENANT` 句のある `CANCEL` | そのテナントのイベント | 要る |
-| `ACK` / `NAK` / `TERM` | テナントなしのイベントだけ。テナント ID を持つイベントの `receipt` は、エラー（`TENANT_MISMATCH`）とする | 権限があっても、同じである |
-| `PURGE TENANT` | そのテナント | 要らない。`PURGE TENANT` の権限だけで判断する |
+| 文 | 送り方 | 対象 | `CROSS TENANT SELECT` 権限 |
+| --- | --- | --- | --- |
+| `FROM <stream>`、`dead_letters()`、`scheduled_events()`（`tenant IS NULL` の条件なし） | `Query` | すべてのイベント（全シャード横断） | 対象にテナント ID を持つイベントが 1 件でもあれば要る。なければ要らない |
+| 上の文に `tenant IS NULL` の条件を書いたもの | `Query` | テナントなしのイベント（Shard 0） | 要らない |
+| 上の文に特定の `tenant` の値の条件を書いたもの | `Query` | そのテナントのイベント | 要る（イベントの有無によらない） |
+| 句のない `FROM <stream>`、`dead_letters()`、`scheduled_events()`、`REDRIVE`、`DELETE FROM dead_letters()`、`SEEK`、`TRUNCATE STREAM`、`EMIT`、`CANCEL` | トランザクション（Shard 0） | テナントなしのイベントだけ（Shard 0） | 要らない |
+| 上の書き込み文に `FOR TENANT` / `TENANT` 句を書いたもの、または `PURGE TENANT` | テナント未指定トランザクション | 実行できない（`INVALID_REQUEST`）。リクエストの `tenant` を指定して送る | — |
+| `ACK` / `NAK` / `TERM` | テナント未指定トランザクション | テナントなしのイベントだけ。テナント ID を持つイベントの `receipt` はエラー（`TENANT_MISMATCH`） | 要らない |
 
-* 「対象に、テナント ID を持つイベントがあるか」は、その文が読む Stream、DLQ、または、まだ見えていないイベントの全体で判定する。判定に使う条件は、`tenant` の条件だけである。`type` や `seq` などの条件は、使わない。条件に一致するかどうかで判定すると、読めないイベントの中身や位置が、エラーの有無から分かるためである。
-* 判定の時点は、文が働く時点である。読む文、`REDRIVE`、`DELETE FROM dead_letters()` は、スナップショットの時点で判定する。`SEEK` と `TRUNCATE STREAM` は、コミットの時点で判定する。
-* テナントを使わないアプリは、横断の権限なしで、すべての文を書ける。テナント ID を持つイベントが、ないためである。
-* `EMIT` と `CANCEL` は、1 件のイベントを指す文である。そのため、句を省くと、テナントなしのイベントを指す。
+* 「対象に、テナント ID を持つイベントがあるか」は、その `Query` が読む Stream、DLQ、または、まだ見えていないイベントの全体で判定する。判定に使う条件は、`tenant` の条件だけである。`type` や `seq` などの条件は、使わない。条件に一致するかどうかで判定すると、読めないイベントの中身や位置が、エラーの有無から分かるためである。
+* テナントを使わないアプリは、横断の権限なしで、Shard 0 に対するすべての文を書ける。テナント ID を持つイベントが、ないためである。
+* 複数テナントをまとめて `REDRIVE`・DLQ 削除・`SEEK`・`TRUNCATE` したい場合は、アプリまたは CLI（`osmia dlq redrive` / `osmia dlq delete` 等）が対象テナントごとに単一テナントのトランザクションを発行する。
 
 ### トランザクションの外の RPC
 
@@ -190,11 +189,9 @@ TRUNCATE STREAM domain_events FOR NO TENANT;
 PURGE TENANT 'tenant_42';
 ```
 
-* `TRUNCATE ... FOR TENANT` は、指定したテーブルや Stream から、そのテナントのデータを消す。
-* `TRUNCATE STREAM ... FOR NO TENANT` は、指定した Stream から、テナントなしのイベントを消す。`FOR TENANT` の値が `NULL` の場合の規則は、[`SEEK`](consumers.ja.md#seek) と同じである。
-* `FOR TENANT` を省略した `TRUNCATE` は、そのトランザクションから見えるデータをすべて消す。消す範囲は、`WHERE` のない `DELETE` と同じである。
-  * テナント ID を指定したトランザクションでは、`TENANT BY` を宣言したテーブルと Stream について、そのテナントのデータだけを消す。
-  * テナント ID を指定していないトランザクションでは、すべてのテナントのデータと、テナントなしのデータを消す。要る権限は、[読み書きできる範囲](#読み書きできる範囲)と、[テナント ID を指定していないトランザクションの文](#テナント-id-を指定していないトランザクションの文)にある。
+* `TRUNCATE TABLE` と `TRUNCATE STREAM` は、そのトランザクションが対象とする 1 シャード内のデータだけを消す（全テナントを一括で消す操作は持たない）。
+  * テナント ID を指定したトランザクションでは、`TENANT BY` を宣言したテーブルと Stream について、そのテナントのデータだけを消す（`FOR TENANT` に同じテナント ID を書いても、省略してもよい。別の値は `TENANT_MISMATCH`）。
+  * テナント ID を指定していないトランザクションでは、`TENANT BY` を宣言していない共有テーブルの行、および Stream のテナントなしのイベントだけを消す（`TENANT BY` テーブルへの `TRUNCATE TABLE` や、`FOR TENANT` 句は `INVALID_REQUEST` とする）。
 * `TENANT BY` を宣言していないテーブルに `FOR TENANT` を書いた場合は、エラー（`INVALID_REQUEST`）とする。
 * `TRUNCATE TABLE` は、採番のカウンタを戻さない。`FOR TENANT` の有無によらない。
 * 他のテーブルのリンクが指すテーブルの `TRUNCATE TABLE` は、エラー（`DEPENDENTS_EXIST`）とする。`metadata` は、行の削除と同じく、指しているリンクの列を示す（[リンクの検査](tables.ja.md#リンクの検査)）。ただし、同じトランザクションが、指しているテーブルのそれぞれを先に `TRUNCATE TABLE` していれば、成功する。その `TRUNCATE TABLE` の範囲は、このテーブルの範囲を含み、その後に、そのテーブルへ行を書いていてはならない。
