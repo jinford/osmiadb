@@ -152,7 +152,7 @@ Stream と Consumer の設定項目と、時間を指定する句が取れる値
 | `VISIBLE AT` | 制限なし | 過去の時刻は、コミットと同時に見える。未来の時刻は、`TIMESTAMP` で表せればよい |
 | `cron` | 5 つの欄の cron 式、または `NULL` | 書ける式は、[cron 式](streams.ja.md#cron-式)にある。最も短い間隔は、1 分である |
 | `cron_time_zone` | IANA Time Zone Database の名前 | `TIMESTAMP` のタイムゾーン引数と同じである |
-| Append-Only テーブルの `TTL` 期間 | `1 hour` 以上、または `NULL` | 時間パーティション単位の回収に十分な長さとし、上限は設けない |
+| Append-Only テーブルの `TTL` 期間 | `1 day` 以上、または `NULL` | UTC 日単位の時間パーティションでファイル一括削除するため、パーティション粒度に合わせて最小 `1 day` とし、上限は設けない |
 
 * `retry_delay_min` と `retry_delay_max` の大小は、`CREATE` または `ALTER` を適用した後の値で確かめる。
 * 構造化 `Emit` の `visible_after` が負の場合は、過去の時刻を指定した場合と同じに扱う。

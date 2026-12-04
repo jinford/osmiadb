@@ -741,8 +741,8 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 * Meta 領域（カタログ・`ShardMap`）と複数 Data Shard（Shard 0 ＋ 既定 8 個の仮想バケットシャード）の単一ノード内構成（[シャードとテナント配置](design/high-availability.ja.md#シャードとテナント配置)、[責務と、その境界](design/architecture.ja.md#責務とその境界)）。
 * ノード共有 CommitLog（複数シャードの WAL 追記を 1 回のグループコミット `fsync` に束ねる層）。
-* シャード単位のトランザクション境界：テナント付き Tx / `Query` からの共有テーブル参照・書き込みの禁止、`CROSS TENANT` 書き込みの禁止（[テナントなしのデータ](design/tenants.ja.md#テナントなしのデータ)、[読み書きできる範囲](design/tenants.ja.md#読み書きできる範囲)、[読み取りの一貫性](design/transactions.ja.md#読み取りの一貫性)）。
-* DDL とデータ DML のトランザクション分離、`catalog_version` と `min_catalog_version` の伝播（[DDL とトランザクション](design/schema-changes.ja.md#ddl-とトランザクション)）。
+* シャード単位のトランザクション境界：テナント付き Tx / `Query` からの共有テーブル参照・書き込みの禁止、`CROSS TENANT` 書き込みと全テナント一括書き込み（句なし `TRUNCATE` 等）の禁止、単一テナント書き込みのリクエスト `tenant` 指定への統一（[テナントなしのデータ](design/tenants.ja.md#テナントなしのデータ)、[読み書きできる範囲](design/tenants.ja.md#読み書きできる範囲)、[読み取りの一貫性](design/transactions.ja.md#読み取りの一貫性)）。
+* DDL とデータ DML のトランザクション分離、DDL の `ExecuteTx` 専用化、`catalog_version` と `min_catalog_version` の伝播（[DDL とトランザクション](design/schema-changes.ja.md#ddl-とトランザクション)）。
 * `x-osmia-catalog-version` / `x-osmia-min-catalog-version` ヘッダ、シャードと CommitLog の監視指標を実装へ追加する（[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[監視指標](design/operations.ja.md#監視指標)）。
 * `CROSS TENANT` の読み取り専用 `Query` におけるシャード横断 scatter-gather 実行。
 
@@ -1077,7 +1077,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 **作るもの**
 
-* 公式 SDK（[公式 SDK の契約](design/sdk.ja.md)）。構造化 `AppendBatch` 送信と非同期マイクロバッチの `AppendBuffer` を含む。リーダーへの切り替えは、[Milestone 29](#milestone-29raft-による複製) で確かめる。
+* 公式 SDK（[公式 SDK の契約](design/sdk.ja.md)）。構造化 `AppendBatch` 送信、ジョブ完了待機ヘルパー、Consumer 自動再接続を含む。高可用性構成での再接続・`min_catalog_version` 伝播は、[Milestone 29](#milestone-29raft-による複製) で確かめる。
 * [SDK の契約テスト](#sdk-の契約テスト)。
 
 **完了の条件**
@@ -1085,7 +1085,6 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * SDK の契約テストが通る。やり直す場合と、やり直さない場合を、エラーの表（[エラー](design/api.ja.md#エラー)）のすべての行について確かめる。
 * 検証ハーネスに、公式 SDK を使う負荷を加える。自動のやり直しと、自動の冪等キーの下で、TX-6 が成り立つ。
 * Consumer ランタイムを使うワーカーで、[Milestone 20](#milestone-20consumer-の配信と決着) の完了の条件が成り立つ。処理が続いている間は、期限切れによる再配信が起きない。
-* `AppendBuffer` が有界バッファ、満杯時の各ポリシー（`Block` / `DropNewest` / `DropOldest`）、一時エラーの再試行と恒久エラーの非再試行、および `Close` 時のフラッシュを満たす。
 * 同じ失敗が、gRPC、HTTP/JSON、公式 SDK、CLI で、同じ `reason` に見える（[どの入り口でも同じに見せる](design/errors-and-logs.ja.md#どの入り口でも同じに見せる)）。
 
 ## 段階 8：高可用性と水平スケール

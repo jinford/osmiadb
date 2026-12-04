@@ -21,6 +21,8 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
    * HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`Control`、`GetServerInfo`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。
    * 認証トークンは gRPC メタデータまたは HTTP ヘッダの `Authorization: Bearer <token>` で渡す（[認証の方式](security.ja.md#認証の方式)）。
    * リクエストには、`traceparent` ヘッダ（W3C Trace Context）を付けられる（[エラーとログの突き合わせ](errors-and-logs.ja.md#エラーとログの突き合わせ)）。
+   * `x-osmia-min-catalog-version` ヘッダは、`ExecuteTx`、`Transaction`、`Query` に加え、`Consume` と `Control` でも指定できる。10 進の非負整数として不正な値は `INVALID_VALUE`、追いつき中に Meta Raft へ到達できない場合は `LEADER_UNAVAILABLE` を返す。
+   * 複数シャードにまたがる `SettleRequest` で一部シャードが処理済み・別シャードが到達不能となった場合、実行済み操作があるため RPC 全体を `UNAVAILABLE` で失敗させず、失敗した要素の `SettleResult.error_reason` に `LEADER_UNAVAILABLE` を返す。
 
 ## gRPC サービス定義
 
