@@ -172,8 +172,26 @@ events {
   name: "leader_changed"
   level: LEVEL_INFO
   message: "leader changed"
-  description: "The leader changed"
+  description: "The leader of a shard changed"
+  fields { name: "shard_id" type: TYPE_STRING }
   fields { name: "node_id" type: TYPE_STRING note: "the new leader" }
+}
+events {
+  name: "shard_moved"
+  level: LEVEL_INFO
+  message: "shard moved"
+  description: "A replica of a shard moved to another node"
+  fields { name: "shard_id" type: TYPE_STRING }
+  fields { name: "from_node_id" type: TYPE_STRING }
+  fields { name: "to_node_id" type: TYPE_STRING }
+}
+events {
+  name: "shard_split"
+  level: LEVEL_INFO
+  message: "shard split"
+  description: "A shard was split into two shards"
+  fields { name: "shard_id" type: TYPE_STRING }
+  fields { name: "epoch" type: TYPE_UNSIGNED_INTEGER }
 }
 events {
   name: "member_added"
@@ -207,7 +225,8 @@ events {
   name: "state_diverged"
   level: LEVEL_ERROR
   message: "state differs between nodes"
-  description: "In a high availability configuration, the state digest of this node differs from the digest that a majority of the nodes reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory"
+  description: "In a high availability configuration, the state digest of this node for a shard differs from the digest that a majority of the replicas reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory"
+  fields { name: "shard_id" type: TYPE_STRING }
   fields { name: "error" type: TYPE_STRING note: "the position of the comparison, and the digest that each node reported" }
 }
 events {

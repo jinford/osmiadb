@@ -175,10 +175,6 @@ func (handlers) Shards(systemviews.View) systemviews.Reader[*Context, systemview
 	return nil
 }
 
-func (handlers) ColumnarParts(systemviews.View) systemviews.Reader[*Context, systemviews.ColumnarPartsRow[types.Value]] {
-	return nil
-}
-
 func (handlers) Settings(systemviews.View) systemviews.Reader[*Context, systemviews.SettingsRow[types.Value]] {
 	return nil
 }

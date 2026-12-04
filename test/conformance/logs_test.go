@@ -58,12 +58,14 @@ func definedEvents(t *testing.T) map[string]logEvent {
 		{events.BackupDestinationInUse("", ""), events.BackupDestinationInUse("", "")},
 		{events.JwksFetchFailing(""), events.JwksFetchFailing("")},
 		{events.JwksFetchRecovered(""), events.JwksFetchRecovered("")},
-		{events.LeaderChanged(""), events.LeaderChanged("")},
+		{events.LeaderChanged("", ""), events.LeaderChanged("", "")},
+		{events.ShardMoved("", "", ""), events.ShardMoved("", "", "")},
+		{events.ShardSplit("", 0), events.ShardSplit("", 0)},
 		{events.MemberAdded(""), events.MemberAdded("")},
 		{events.MemberRemoved(""), events.MemberRemoved("")},
 		{events.NodeUnreachable(""), events.NodeUnreachable("")},
 		{events.NodeReachable(""), events.NodeReachable("")},
-		{events.StateDiverged(""), events.StateDiverged("")},
+		{events.StateDiverged("", ""), events.StateDiverged("", "")},
 		{events.UpgradeFinalized(0, 0), events.UpgradeFinalized(0, 0)},
 		{events.JobStateChanged("", "", ""), events.JobStateChanged("", "", "")},
 		{events.JobFailed("", ""), events.JobFailed("", "")},
@@ -356,9 +358,9 @@ func TestEventFieldNamesFollowTheRules(t *testing.T) {
 		}
 	}
 	// An unsigned integer field is a size with its unit, or a number that
-	// identifies a version or a level.
+	// identifies a version, a level, or an epoch.
 	sizeUnit := regexp.MustCompile(`_bytes$`)
-	identifier := regexp.MustCompile(`_(version|level)$`)
+	identifier := regexp.MustCompile(`(^epoch$|_(version|level)$)`)
 	for name, e := range definedEvents(t) {
 		for k, kind := range e.kinds {
 			if kind == slog.KindUint64 && !sizeUnit.MatchString(k) && !identifier.MatchString(k) {

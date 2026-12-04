@@ -305,13 +305,43 @@ func TlsReloadRecovered(certificate string) Record {
 
 // LeaderChanged returns a record of the event leader_changed, at the level info.
 //
-// When: The leader changed.
+// When: The leader of a shard changed.
 //
 // Message: "leader changed".
 //
+// Field shard_id (string).
+//
 // Field node_id (string): the new leader.
-func LeaderChanged(nodeID string) Record {
-	return Record{event: "leader_changed", level: slog.LevelInfo, message: "leader changed", fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
+func LeaderChanged(shardID, nodeID string) Record {
+	return Record{event: "leader_changed", level: slog.LevelInfo, message: "leader changed", fields: []slog.Attr{{Key: "shard_id", Value: slog.StringValue(shardID)}, {Key: "node_id", Value: slog.StringValue(nodeID)}}}
+}
+
+// ShardMoved returns a record of the event shard_moved, at the level info.
+//
+// When: A replica of a shard moved to another node.
+//
+// Message: "shard moved".
+//
+// Field shard_id (string).
+//
+// Field from_node_id (string).
+//
+// Field to_node_id (string).
+func ShardMoved(shardID, fromNodeID, toNodeID string) Record {
+	return Record{event: "shard_moved", level: slog.LevelInfo, message: "shard moved", fields: []slog.Attr{{Key: "shard_id", Value: slog.StringValue(shardID)}, {Key: "from_node_id", Value: slog.StringValue(fromNodeID)}, {Key: "to_node_id", Value: slog.StringValue(toNodeID)}}}
+}
+
+// ShardSplit returns a record of the event shard_split, at the level info.
+//
+// When: A shard was split into two shards.
+//
+// Message: "shard split".
+//
+// Field shard_id (string).
+//
+// Field epoch (unsigned integer).
+func ShardSplit(shardID string, epoch uint64) Record {
+	return Record{event: "shard_split", level: slog.LevelInfo, message: "shard split", fields: []slog.Attr{{Key: "shard_id", Value: slog.StringValue(shardID)}, {Key: "epoch", Value: slog.Uint64Value(epoch)}}}
 }
 
 // MemberAdded returns a record of the event member_added, at the level info.
@@ -360,13 +390,15 @@ func NodeReachable(nodeID string) Record {
 
 // StateDiverged returns a record of the event state_diverged, at the level error.
 //
-// When: In a high availability configuration, the state digest of this node differs from the digest that a majority of the nodes reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory.
+// When: In a high availability configuration, the state digest of this node for a shard differs from the digest that a majority of the replicas reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory.
 //
 // Message: "state differs between nodes".
 //
+// Field shard_id (string).
+//
 // Field error (string): the position of the comparison, and the digest that each node reported.
-func StateDiverged(error_ string) Record {
-	return Record{event: "state_diverged", level: slog.LevelError, message: "state differs between nodes", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
+func StateDiverged(shardID, error_ string) Record {
+	return Record{event: "state_diverged", level: slog.LevelError, message: "state differs between nodes", fields: []slog.Attr{{Key: "shard_id", Value: slog.StringValue(shardID)}, {Key: "error", Value: slog.StringValue(error_)}}}
 }
 
 // UpgradeFinalized returns a record of the event upgrade_finalized, at the level info.

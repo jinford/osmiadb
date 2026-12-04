@@ -47,23 +47,10 @@ metrics {
   nodes: METRIC_NODES_LEADER
 }
 metrics {
-  name: "osmia_cluster_leader"
-  type: METRIC_TYPE_GAUGE
-  description: "1 if this node is the leader, otherwise 0"
-  nodes: METRIC_NODES_ALL
-}
-metrics {
   name: "osmia_cluster_node_healthy"
   type: METRIC_TYPE_GAUGE
   labels: "node_id"
   description: "1 if the node gave a recent response, otherwise 0"
-  nodes: METRIC_NODES_LEADER
-}
-metrics {
-  name: "osmia_cluster_log_lag_entries"
-  type: METRIC_TYPE_GAUGE
-  labels: "node_id"
-  description: "The lag behind the log of the leader"
   nodes: METRIC_NODES_LEADER
 }
 metrics {

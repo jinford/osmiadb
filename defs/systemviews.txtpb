@@ -9,7 +9,7 @@ accesses {
 accesses {
   name: "tenant"
   title: "Per tenant"
-  description: "Read by the rules of a table that declares `TENANT BY tenant`. A transaction with a tenant ID sees only the rows of its tenant. A transaction without a tenant ID sees every row, and needs the privilege to read across tenants. `monitor` reads every row without that privilege"
+  description: "Read by the rules of a table that declares `TENANT BY tenant`. A transaction or `Query` with a tenant ID sees only the rows of its tenant. A `Query` without a tenant ID sees every row, and needs the privilege to read across tenants. `monitor` reads every row without that privilege"
 }
 accesses {
   name: "owner"
@@ -45,10 +45,8 @@ views {
   columns { name: "node_id" type: "STRING" description: "The ID of the node" }
   columns { name: "raft_address" type: "STRING" description: "The address for the communication between the nodes" }
   columns { name: "client_address" type: "STRING" description: "The address for clients" }
-  columns { name: "role" type: "STRING" description: "`'LEADER'` or `'FOLLOWER'`" }
+  columns { name: "version" type: "STRING" description: "The version of the binary running on the node" }
   columns { name: "healthy" type: "BOOL" description: "Whether the node gave a recent response" }
-  columns { name: "last_contact_at" type: "TIMESTAMP" nullable: true description: "The last time at which a response from the leader was confirmed" }
-  columns { name: "log_lag_entries" type: "UINT64" description: "The lag behind the log of the leader, in entries" }
   columns { name: "disk_free_bytes" type: "UINT64" description: "The free space of the data directory of the node, in bytes" }
 }
 views {
@@ -129,20 +127,6 @@ views {
   columns { name: "constraint_type" type: "STRING" description: "`'PRIMARY_KEY'`, `'UNIQUE'`, or `'CHECK'`" }
   columns { name: "definition" type: "STRING" description: "The columns of the constraint in order, or the condition of `CHECK`" }
   columns { name: "key_encoding_version" type: "UINT64" nullable: true description: "The version of the encoding of the keys. For a primary key, the version of the rows of the table. For a unique constraint, the version of its entries. `NULL` for a `CHECK` constraint" }
-}
-views {
-  name: "columnar_parts"
-  access: "authenticated"
-  columns { name: "shard_id" type: "STRING" description: "The ID of the shard" }
-  columns { name: "schema_name" type: "STRING" description: "The namespace" }
-  columns { name: "table_name" type: "STRING" description: "The name of the Append-Only table" }
-  columns { name: "partition_date" type: "DATE" description: "The day of the time partition, in UTC" }
-  columns { name: "part_name" type: "STRING" description: "The name of the `.cpart` file (its SHA-256)" }
-  columns { name: "row_count" type: "UINT64" description: "The number of the rows in the part" }
-  columns { name: "size_bytes" type: "UINT64" description: "The size of the file of the part, in bytes" }
-  columns { name: "min_time" type: "TIMESTAMP" description: "The smallest `TIME INDEX` value in the part" }
-  columns { name: "max_time" type: "TIMESTAMP" description: "The largest `TIME INDEX` value in the part" }
-  columns { name: "has_deleted_data" type: "BOOL" description: "Whether the part holds data that `PURGE TENANT` or `DROP COLUMN` left for a rewrite" }
 }
 views {
   name: "streams"
