@@ -33,9 +33,9 @@ CREATE STREAM async_jobs (
 | --- | --- | --- |
 | `retention` | `'LIMITS'` | `'LIMITS'` は期間と容量の範囲で保持し、`SEEK` ができる。`'WORKQUEUE'` は消費されたら破棄する |
 | `max_age` | `NULL`（上限なし） | 保持する期間。イベントが見えるようになった時点から数える。過ぎたイベントは未消費であっても削除する |
-| `max_size` | `NULL`（上限なし） | Stream 全体の容量の上限 |
+| `max_size` | `NULL`（上限なし） | 1 シャードあたりの Stream の容量の上限 |
 | `max_size_per_tenant` | `NULL`（上限なし） | テナントごとの容量の上限 |
-| `on_full` | `'REJECT'` | 上限に達したときの挙動。`'REJECT'` はその `EMIT` を含むトランザクションをアボートする（`STREAM_FULL`。テナントごとの上限では `TENANT_QUOTA_EXCEEDED`）。`'DROP_OLDEST'` は古いイベントから削除する |
+| `on_full` | `'REJECT'` | 上限に達したときの挙動。`'REJECT'` はその `EMIT` を含むトランザクションをアボートする（`STREAM_FULL`。テナントごとの上限では `TENANT_QUOTA_EXCEEDED`）。`'DROP_OLDEST'` はそのシャード内の古いイベントから削除する |
 | `cron` | `NULL`（出さない） | DB が合図を出す時刻を表す cron 式（[cron による合図](#cron-による合図)） |
 | `cron_time_zone` | `'UTC'` | `cron` を解釈するタイムゾーン |
 
@@ -54,8 +54,8 @@ CREATE STREAM async_jobs (
 ### 識別子
 
 * `event_id` はリーダーが生成する UUIDv7 で、インスタンス全体で一意である。
-* `seq` は Stream の中で一意である。同じテナントのイベントの中では、コミット順に増える。テナントなしのイベントの中でも、コミット順に増える。
-* `seq` が連番であることは保証しない。異なるテナントのイベントの間で、`seq` の大小がコミット順を表すことも保証しない。
+* `seq` は、同じ Stream かつ同じテナントのイベントの中、および同じ Stream のテナントなしのイベントの中で一意であり、コミット順に増える。異なるテナント（異なるシャード）の間で `seq` が一意であることや、大小がコミット順を表すことは保証しない。
+* `seq` が連番であることは保証しない。
 * DLQ に移したイベントや再投入したイベントでも、`event_id` と `seq` は変わらない。
 
 ### `TYPE`

@@ -261,8 +261,8 @@ CREATE INDEX order_facts_by_order_id ON order_facts (order_id);
   * 1 テーブルあたりの索引数の上限は通常テーブルと同じく 64 とする（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
 * `TENANT BY <列>`、`DEFAULT <式>`、`CHECK (<条件>)`、`AS (<式>) STORED` は通常テーブルと同じ規則で宣言できる。
 * **`TTL <timestamp式>`** は省略できる（省略時は自動削除しない）。
-  * 指定できる形は `<time_index列> + <正の INTERVAL 定数>` とし、期間の下限は [設定値の範囲](limits.ja.md#設定値の範囲) に従う（最小 `1 hour`）。
-  * 期限を過ぎた時間パーティションは、バックグラウンドでファイル単位に自動削除する（[列指向ストレージ](columnar-storage.ja.md#ttl-削除と範囲の削除)）。
+  * 指定できる形は `<time_index列> + <正の INTERVAL 定数>` とし、期間の下限は [設定値の範囲](limits.ja.md#設定値の範囲) に従う（最小 `1 day`）。
+  * 期限を過ぎた時間パーティション（UTC 暦日単位）は、バックグラウンドでファイル単位に自動削除する（[列指向ストレージ](columnar-storage.ja.md#ttl-削除と範囲の削除)）。パーティション単位の削除であるため、期限到達から最大 24 時間は行が残って読み取りからも見える。厳密に直近 N 日だけを読み取る場合は `WHERE` 条件で絞り込む。
 * `APPEND ONLY` の有無、`TENANT BY`、および `TIME INDEX` は作成後に変更できない（[主キーと `TENANT BY`](schema-changes.ja.md#主キーと-tenant-by)）。`TTL` は `ALTER TABLE ... SET TTL` / `DROP TTL` でオンライン変更できる。
 * Append-Only テーブルの 1 行の大きさの上限は **1 MiB** とする（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。添付ファイルのような大きな値は通常テーブルに保存し、その参照 ID を入れる。
 
