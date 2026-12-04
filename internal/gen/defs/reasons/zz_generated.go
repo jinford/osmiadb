@@ -99,6 +99,10 @@ var (
 	MetadataLimit           = MetadataField{11} // limit
 	MetadataJobId           = MetadataField{12} // jobId
 	MetadataSqlOffset       = MetadataField{13} // sqlOffset
+	MetadataKeyType         = MetadataField{14} // keyType
+	MetadataKeyName         = MetadataField{15} // keyName
+	MetadataRangeColumns    = MetadataField{16} // rangeColumns
+	MetadataPath            = MetadataField{17} // path
 )
 
 type errorEntry struct {
@@ -111,8 +115,9 @@ type errorEntry struct {
 var errorTable = [...]errorEntry{
 	{},
 	{
-		reason: "TX_CONFLICT",
-		code:   10, // ABORTED
+		reason:   "TX_CONFLICT",
+		code:     10, // ABORTED
+		metadata: []MetadataField{MetadataObjectType, MetadataObjectName, MetadataKeyType, MetadataKeyName, MetadataRangeColumns, MetadataPath},
 	},
 	{
 		reason: "LEADER_UNAVAILABLE",
@@ -299,4 +304,8 @@ var fieldTable = [...]fieldEntry{
 	{name: "limit", values: []string{"row", "request", "response", "event", "statement_memory", "computed_value", "definition", "catalog", "writes", "read_record", "transactions_in_progress"}},
 	{name: "jobId"},
 	{name: "sqlOffset"},
+	{name: "keyType", values: []string{"PRIMARY KEY", "UNIQUE", "INDEX", "REF", "TIME INDEX"}},
+	{name: "keyName"},
+	{name: "rangeColumns"},
+	{name: "path"},
 }

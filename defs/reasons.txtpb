@@ -226,7 +226,7 @@ errors {
 metadata_fields {
   name: "stepIndex"
   description: "The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0"
-  errors_with_field: "Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters"
+  errors_with_field: "Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters. `TX_CONFLICT` of `ExecuteTx`, for the statement of the read that conflicted"
 }
 metadata_fields {
   name: "appendIndex"
@@ -254,6 +254,7 @@ metadata_fields {
   reasons: "OBJECT_NOT_FOUND"
   reasons: "OBJECT_ALREADY_EXISTS"
   reasons: "DEPENDENTS_EXIST"
+  reasons: "TX_CONFLICT"
   values: "schema"
   values: "table"
   values: "column"
@@ -274,6 +275,7 @@ metadata_fields {
   reasons: "OBJECT_NOT_FOUND"
   reasons: "OBJECT_ALREADY_EXISTS"
   reasons: "DEPENDENTS_EXIST"
+  reasons: "TX_CONFLICT"
 }
 metadata_fields {
   name: "table"
@@ -323,4 +325,29 @@ metadata_fields {
   description: "The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0"
   reasons: "SQL_SYNTAX"
   reasons: "TYPE_MISMATCH"
+}
+metadata_fields {
+  name: "keyType"
+  description: "The kind of the key that the read that conflicted used, as the column `key_type` of `EXPLAIN` shows it"
+  reasons: "TX_CONFLICT"
+  values: "PRIMARY KEY"
+  values: "UNIQUE"
+  values: "INDEX"
+  values: "REF"
+  values: "TIME INDEX"
+}
+metadata_fields {
+  name: "keyName"
+  description: "The name of the unique constraint, the index, or the `REF` column whose key the read that conflicted used, as the column `key_name` of `EXPLAIN` shows it"
+  reasons: "TX_CONFLICT"
+}
+metadata_fields {
+  name: "rangeColumns"
+  description: "The columns that narrow the range of the read that conflicted, in order, separated by `,`, as the column `range_columns` of `EXPLAIN` shows them. It is empty when no condition narrows the range"
+  reasons: "TX_CONFLICT"
+}
+metadata_fields {
+  name: "path"
+  description: "Which read of the statement conflicted, as the column `path` of `EXPLAIN` shows it"
+  reasons: "TX_CONFLICT"
 }

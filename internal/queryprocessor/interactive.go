@@ -1,6 +1,7 @@
 package queryprocessor
 
 import (
+	"fmt"
 	"context"
 	"errors"
 	"sync"
@@ -277,7 +278,7 @@ func (p *Processor) conflicted(ctx context.Context, preconditions []txn.Required
 	}
 	err = p.recheck(s, kindInteractive, preconditions, c.reason == commitrequest.HistoryLimit)
 	if err == nil {
-		err = interactiveConflict(c.reason)
+		err = interactiveConflict(c)
 	}
 	if cerr := s.Close(); cerr != nil {
 		err = errors.Join(err, cerr)
@@ -286,14 +287,20 @@ func (p *Processor) conflicted(ctx context.Context, preconditions []txn.Required
 }
 
 // interactiveConflict returns the TX_CONFLICT error of an interactive
-// transaction whose commit the Adjudicator aborted for the reason reason.
-func interactiveConflict(reason commitrequest.Reason) error {
-	switch reason {
+// transaction whose commit the Adjudicator aborted, as c tells. Its
+// metadata names the read that conflicted, with no stepIndex.
+func interactiveConflict(c conflictError) error {
+	switch c.reason {
 	case commitrequest.HistoryLimit:
 		return dberr.New(reasons.TxConflict, "the transaction committed nothing, because the history of the committed writes dropped an entry after its snapshot at its budget, so its conflicts cannot be checked; run the transaction again from its begin")
 	case commitrequest.BeforeFloor:
 		return dberr.New(reasons.TxConflict, "the transaction committed nothing, because its snapshot is before the history of the committed writes of the leader, which begins at the start of its term, so its conflicts cannot be checked; run the transaction again from its begin")
 	case commitrequest.Conflict:
+	}
+	if read := conflictRead(c.read); read != "" {
+		//msgcheck:allow the words name a table, a key, and columns, which an error can hold
+		return dberr.New(reasons.TxConflict, fmt.Sprintf("the transaction committed nothing, because a transaction that committed after its snapshot wrote into a range that it read: %s; run the transaction again from its begin", read),
+			conflictFields(c.read, false)...)
 	}
 	return dberr.New(reasons.TxConflict, "the transaction committed nothing, because a transaction that committed after its snapshot wrote into a range that it read; run the transaction again from its begin")
 }

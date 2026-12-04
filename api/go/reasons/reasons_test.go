@@ -63,8 +63,11 @@ func TestMetadata(t *testing.T) {
 	if got, want := ObjectNotFound.Metadata(), []MetadataField{MetadataObjectType, MetadataObjectName}; !slices.Equal(got, want) {
 		t.Errorf("ObjectNotFound.Metadata() = %v, want %v", got, want)
 	}
-	if got := TxConflict.Metadata(); got != nil {
-		t.Errorf("TxConflict.Metadata() = %v, want nil", got)
+	if got, want := TxConflict.Metadata(), []MetadataField{MetadataObjectType, MetadataObjectName, MetadataKeyType, MetadataKeyName, MetadataRangeColumns, MetadataPath}; !slices.Equal(got, want) {
+		t.Errorf("TxConflict.Metadata() = %v, want %v", got, want)
+	}
+	if got := LeaderUnavailable.Metadata(); got != nil {
+		t.Errorf("LeaderUnavailable.Metadata() = %v, want nil", got)
 	}
 	if got := MetadataLimit.Values(); !slices.Equal(got, []string{"row", "request", "response", "event", "statement_memory", "computed_value", "definition", "catalog", "writes", "read_record", "transactions_in_progress"}) {
 		t.Errorf("MetadataLimit.Values() = %q", got)
