@@ -6,6 +6,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
@@ -53,7 +54,7 @@ func (r *run) Follow(p *bind.Path, v types.Value) ([]types.Value, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	err = access.Scan(tx, r.acct, t, key, func(read access.Row, n int) (bool, error) {
+	err = access.Scan(tx, r.acct, t, key, plan.PathSource(p), func(read access.Row, n int) (bool, error) {
 		row, size, found = read.Values, n, true
 		return false, nil
 	})

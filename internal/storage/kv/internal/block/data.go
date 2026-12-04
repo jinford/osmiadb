@@ -40,36 +40,18 @@ type Data struct {
 	ext       []byte
 }
 
-// DecodeData decodes the body of a data block.
+// DecodeData decodes the body of a data block, and checks every byte of it.
 func DecodeData(body []byte) (Data, error) {
-	r := reader{b: body}
-	n, p, s, v, e := r.u32(), r.u32(), r.u32(), r.u32(), r.u32()
-	if r.err != nil {
-		return Data{}, fmt.Errorf("the header of a data block: %w", r.err)
+	d, err := layoutData(body)
+	if err != nil {
+		return Data{}, err
 	}
-	if n == 0 {
-		return Data{}, corrupted("a data block has no item")
-	}
-	d := Data{ext: r.take(uint64(e))}
-	d.keys.n = int(n)
-	d.keys.prefix = r.take(uint64(p))
-	d.kinds = r.take(uint64(n))
-	d.keys.heads = r.take(headSize * uint64(n))
-	d.keys.ends = r.take(4 * uint64(n))
-	d.valueEnds = r.take(4 * uint64(n))
-	d.keys.suffix = r.take(uint64(s))
-	d.values = r.take(uint64(v))
-	if r.err != nil {
-		return Data{}, fmt.Errorf("a data block of %d items: %w", n, r.err)
-	}
-	if r.off != uint64(len(body)) {
-		return Data{}, corrupted("a data block of %d items has %d bytes, and its parts end at %d", n, len(body), r.off)
-	}
+	n := d.keys.n
 	if err := d.keys.check("key"); err != nil {
 		return Data{}, err
 	}
 	prev := uint32(0)
-	for i := range int(n) {
+	for i := range n {
 		end := binary.LittleEndian.Uint32(d.valueEnds[4*i:])
 		if end < prev || uint64(end) > uint64(len(d.values)) {
 			return Data{}, corrupted("the value of the item %d ends at %d, which is not from %d to %d", i, end, prev, len(d.values))
@@ -92,6 +74,47 @@ func DecodeData(body []byte) (Data, error) {
 	}
 	if int(prev) != len(d.values) {
 		return Data{}, corrupted("the values of the items end at %d, but they have %d bytes", prev, len(d.values))
+	}
+	return d, nil
+}
+
+// ViewData returns the data block of a body that DecodeData accepted. It
+// reads only the header, and checks nothing else, so its time does not grow
+// with the block. It panics on a body whose parts do not fit; other bytes
+// that DecodeData did not accept give a Data whose methods may panic.
+func ViewData(body []byte) Data {
+	d, err := layoutData(body)
+	if err != nil {
+		panic(fmt.Sprintf("block: ViewData of a body that DecodeData does not accept: %v", err))
+	}
+	return d
+}
+
+// layoutData reads the header of the body of a data block, and cuts the body
+// into its parts. It checks that the parts fill the body.
+func layoutData(body []byte) (Data, error) {
+	r := reader{b: body}
+	n, p, s, v, e := r.u32(), r.u32(), r.u32(), r.u32(), r.u32()
+	if r.err != nil {
+		return Data{}, fmt.Errorf("the header of a data block: %w", r.err)
+	}
+	if n == 0 {
+		return Data{}, corrupted("a data block has no item")
+	}
+	d := Data{ext: r.take(uint64(e))}
+	d.keys.n = int(n)
+	d.keys.prefix = r.take(uint64(p))
+	d.kinds = r.take(uint64(n))
+	d.keys.heads = r.take(headSize * uint64(n))
+	d.keys.ends = r.take(4 * uint64(n))
+	d.valueEnds = r.take(4 * uint64(n))
+	d.keys.suffix = r.take(uint64(s))
+	d.values = r.take(uint64(v))
+	if r.err != nil {
+		return Data{}, fmt.Errorf("a data block of %d items: %w", n, r.err)
+	}
+	if r.off != uint64(len(body)) {
+		return Data{}, corrupted("a data block of %d items has %d bytes, and its parts end at %d", n, len(body), r.off)
 	}
 	return d, nil
 }

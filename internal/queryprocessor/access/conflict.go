@@ -14,9 +14,10 @@ import (
 // that row with the reads that a write of the new row makes: the key of the
 // row for the primary key, and the range of the entries with the values of
 // the new row for a unique constraint, in the tenant of the new row. These
-// reads are reads of the transaction. A transaction that commits a row
-// with those values after the snapshot of this one wrote into them, so this
-// one conflicts at its commit, and its next run finds that row.
+// reads are reads of the transaction, and a conflict on them names the key.
+// A transaction that commits a row with those values after the snapshot of
+// this one wrote into them, so this one conflicts at its commit, and its
+// next run finds that row.
 
 // Conflict returns the row of t that has the values of the row row, from
 // Encode, in the columns of the key k of t: the primary key, or a unique
@@ -31,7 +32,7 @@ func Conflict(tx Txn, acct *account.Statement, t Table, k Key, row Row) (old Row
 			return Row{}, false, err
 		}
 	}
-	value, found, err := tx.Get(key)
+	value, found, err := tx.Get(keyOf(t, k), key)
 	if !found || err != nil {
 		return Row{}, false, err
 	}
@@ -69,7 +70,7 @@ func uniqueRowKey(tx Txn, acct *account.Statement, t Table, k Key, row Row) ([]b
 		return nil, err
 	}
 	var key []byte
-	err = tx.Scan(span.Start, span.End, func(entry, _ []byte) error {
+	err = tx.Scan(keyOf(t, k), span.Start, span.End, func(entry, _ []byte) error {
 		if err := acct.Pass(len(entry)); err != nil {
 			return err
 		}

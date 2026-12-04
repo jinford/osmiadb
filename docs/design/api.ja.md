@@ -526,19 +526,23 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 <!-- defgen begin: defs/reasons.txtpb#metadata_fields -->
 | 項目 | 内容 | 付く `reason` |
 | --- | --- | --- |
-| `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters |
+| `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters. `TX_CONFLICT` of `ExecuteTx`, for the statement of the read that conflicted |
 | `appendIndex` | The number of the structured `AppendBatch` that failed. It is the position in `appends` of `ExecuteTx`, counted from 0 | Errors in a structured `AppendBatch` |
 | `rowIndex` | The number of the row that failed in the batch. It is the position in `rows` of the `AppendBatch`, counted from 0 | Errors in the check or the write of one row, such as `TYPE_MISMATCH`, `NOT_NULL_VIOLATION`, `CHECK_VIOLATION`, `TENANT_MISMATCH`, `INVALID_VALUE`, and `SIZE_LIMIT_EXCEEDED` |
 | `emitIndex` | The number of the structured `Emit` that failed. It is the position in `emits`, counted from 0 | Errors in a structured `Emit` |
 | `settlementIndex` | The number of the settlement that failed. It is the position in `settlements`, counted from 0 | Errors in a settlement |
-| `objectType` | The kind of the object. One of `schema`, `table`, `column`, `index`, `constraint`, `stream`, `consumer`, `role`, `token`, `token_issuer`, `job`, `query`, `node` | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
-| `objectName` | The name of the object, with its namespace. The name of a column, an index, or a constraint is `<table>.<name>`, without the namespace | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
+| `objectType` | The kind of the object. One of `schema`, `table`, `column`, `index`, `constraint`, `stream`, `consumer`, `role`, `token`, `token_issuer`, `job`, `query`, `node` | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST`, `TX_CONFLICT` |
+| `objectName` | The name of the object, with its namespace. The name of a column, an index, or a constraint is `<table>.<name>`, without the namespace | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST`, `TX_CONFLICT` |
 | `table` | The name of the table, with its namespace | `UNIQUE_VIOLATION`, `CHECK_VIOLATION`, `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
 | `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
 | `column` | The name of the column | `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
 | `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `computed_value`, `definition`, `catalog`, `writes`, `read_record`, `transactions_in_progress` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE`, `SERVER_BUSY` |
 | `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
 | `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
+| `keyType` | The kind of the key that the read that conflicted used, as the column `key_type` of `EXPLAIN` shows it. One of `PRIMARY KEY`, `UNIQUE`, `INDEX`, `REF`, `TIME INDEX` | `TX_CONFLICT` |
+| `keyName` | The name of the unique constraint, the index, or the `REF` column whose key the read that conflicted used, as the column `key_name` of `EXPLAIN` shows it | `TX_CONFLICT` |
+| `rangeColumns` | The columns that narrow the range of the read that conflicted, in order, separated by `,`, as the column `range_columns` of `EXPLAIN` shows them. It is empty when no condition narrows the range | `TX_CONFLICT` |
+| `path` | Which read of the statement conflicted, as the column `path` of `EXPLAIN` shows it | `TX_CONFLICT` |
 <!-- defgen end: defs/reasons.txtpb#metadata_fields -->
 
 * 列、索引、制約の `objectName` に名前空間を付けないのは、どれもテーブルの中で一意な名前であり、文の中で列を `<テーブル>.<列>` の形で指すのと同じ形にするためである。
@@ -547,6 +551,16 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 * 削除されたテーブルに書き込んだトランザクションが、コミットで受け取る `OBJECT_NOT_FOUND`（[実行中のトランザクションへの影響](schema-changes.ja.md#実行中のトランザクションへの影響)）には、`stepIndex` を付けない。このエラーは、文を実行したときではなく、すべての文を実行した後のコミットで起きるためである。そのテーブルに書いた文が、2 つ以上あることもある。
 * `sqlOffset` は、エラーの位置がその文の中で分かる場合に付ける。バイト数で数えるのは、文が UTF-8 のバイト列として届き、どのクライアントでも同じ位置を指すためである。行と列の組は、タブと行の終わりの規則が要るため、使わない。
 * `SQL_SYNTAX` の `message` は、位置にあるトークンの種類を書き、トークンの文字列は書かない（[エラーとログに書かないもの](errors-and-logs.ja.md#エラーとログに書かないもの)）。CLI と公式 SDK は、自分が持つ文の写しと `sqlOffset` から、位置を示す。
+* `TX_CONFLICT` の `metadata` は、競合した読み取りを名指しする。サーバーと公式 SDK がやり直すため、競合は時間としてしか見えず、開発者はどの読み取りを直せばよいか分からないためである。
+* 読み取りは、[`EXPLAIN`](sql.ja.md#explain) の行と同じ項目で名指しする。対象（`objectType`、`objectName`）、使ったキー（`keyType`、`keyName`）、範囲を狭めた列（`rangeColumns`）、パス（`path`）である。開発者が、エラーの項目と、その文の `EXPLAIN` の行を、同じ名前で突き合わせられるようにするためである。キーの値は書かない（[エラーとログに書かないもの](errors-and-logs.ja.md#エラーとログに書かないもの)）。
+* 競合した読み取りが 2 つ以上ある場合は、そのうち最初の文の読み取りを 1 つだけ名指しする。文の順は、トランザクションが文を実行した順である。すべてを書くと、エラーの大きさの上限を超えることがあるためである。その文を直した後も競合すれば、次の読み取りが分かる。
+* 一括トランザクションでは、`stepIndex` で、競合した読み取りの文を示す。対話型トランザクションの `TX_CONFLICT` には、他のエラーと同じく `stepIndex` を付けない。アプリは途中の結果を見て次の文を選ぶので、文の番号からは、コードのどの文かが分からないためである。読み取りの項目で、文が分かる。
+* `EXPLAIN` が行を返す読み取り（走査、パス、リンクの検査）では、項目の値は、その行の値と同じである。`EXPLAIN` が `NULL` を返す項目は、付けない。
+* 文が書く行のキーの読み取りは、`EXPLAIN` が行を返さないが、名指しする。`INSERT` が、キーがまだないことを読んだとみなす読み取り（[競合の条件](transactions.ja.md#競合の条件)）などである。`keyType` は `PRIMARY KEY` か `UNIQUE` で、`rangeColumns` はキーのすべての列である。`path` は付けない。同じキーの行を、2 つのトランザクションが同時に書いたことが分かる。
+* 文が使った定義を、後からコミットした DDL が変えたために競合した場合は、`objectType` と `objectName` だけを付ける。キーを読んでいないためである。項目がそれだけであることで、行の取り合いではなく、スキーマの変更が原因だと分かる。
+* DDL と認証・権限の文の読み取り（[競合の条件](transactions.ja.md#競合の条件)の、変える定義と条件）と、冪等キーの記録の読み取りは、名指ししない。DDL は一括トランザクションでしか送れず、サーバーがやり直すため、`TX_CONFLICT` が届くことはまれだからである。一括トランザクションでは、`stepIndex` は付ける。
+* conflict history が上限のためにエントリを捨てたなど、読んだ範囲への書き込みを確かめられずに競合とした場合は、読み取りの項目を付けない。競合した読み取りがないためである。
+* `rangeColumns` は、列の名前を `,` でつないだ 1 つの文字列である。`metadata` の値は、すべて文字列だからである。列の名前は `,` を含まない（[名前の規則](limits.ja.md#名前の規則)）。条件が範囲を狭めない読み取りでは、空の文字列を付ける。項目がないことと区別し、全件の走査であることを示すためである。
 * `ErrorInfo` の `domain` は、常に `osmiadb` とする。
 * サーバーは、実行していないことが確実な場合にだけ `UNAVAILABLE` を返す。
 * 公式 SDK は、利用者が `idempotency_key` を付けていなければ自動で付ける。これにより、結果が分からない場合でも安全にやり直せる。

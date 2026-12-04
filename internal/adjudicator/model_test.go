@@ -168,19 +168,26 @@ func overlap(a, b Range) bool {
 // the state at snapshot reads the same at the end of log, when no later
 // entry wrote into what it read.
 func conflicts(log []modelEntry, snapshot logentry.LSN, reads []Range) bool {
-	for _, e := range log {
-		if e.lsn <= snapshot {
-			continue
-		}
-		for _, w := range e.writes {
-			for _, r := range reads {
+	_, ok := firstConflict(log, snapshot, reads)
+	return ok
+}
+
+// firstConflict returns the index in reads of the first read that an entry
+// of log after snapshot wrote into, and false when no entry did.
+func firstConflict(log []modelEntry, snapshot logentry.LSN, reads []Range) (int, bool) {
+	for i, r := range reads {
+		for _, e := range log {
+			if e.lsn <= snapshot {
+				continue
+			}
+			for _, w := range e.writes {
 				if overlap(w, r) {
-					return true
+					return i, true
 				}
 			}
 		}
 	}
-	return false
+	return 0, false
 }
 
 // sequences returns every sequence of up to n items of items.
@@ -306,8 +313,11 @@ func (m *model) decide(req Request) (Answer, []logentry.Mutation) {
 		return Answer{Kind: Aborted, Reason: BeforeFloor, LSN: m.appended}, nil
 	case req.Snapshot < m.limited:
 		return Answer{Kind: Aborted, Reason: HistoryLimit, LSN: m.appended}, nil
-	case conflicts(m.log, req.Snapshot, req.Reads):
-		return Answer{Kind: Aborted, Reason: Conflict, LSN: m.appended}, nil
+	}
+	if read, ok := firstConflict(m.log, req.Snapshot, req.Reads); ok {
+		return Answer{Kind: Aborted, Reason: Conflict, LSN: m.appended, Read: read}, nil
+	}
+	switch {
 	case len(req.Mutations) == 0 && len(req.Marks) == 0:
 		return Answer{Kind: Committed}, nil
 	case req.Catalog < m.catalog:

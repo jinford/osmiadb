@@ -23,9 +23,9 @@ func explain(tx Txn, acct *account.Statement, p *plan.Explain) (Result, error) {
 	useTables(tx, p.Of)
 	switch of := p.Of.(type) {
 	case *plan.Insert:
-		tx.UseTable(of.Table.Def.ID)
+		tx.UseTable(of.Table.Def.ID, of.Table.Schema, of.Table.Object)
 	case *plan.TruncateTable:
-		tx.UseTable(of.Table.Def.ID)
+		tx.UseTable(of.Table.Def.ID, of.Table.Schema, of.Table.Object)
 	}
 	res := collected{acct: acct, rows: [][]types.Value{}}
 	for _, r := range plan.Reads(p.Of) {

@@ -7,11 +7,15 @@ import (
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 )
 
-// Key names a block: the file that holds it, and the offset of the block in
-// the file.
+// Key names a block: the file that holds it, the offset of the block in the
+// file, and the kind of the block, which the caller chooses. The read
+// function of a caller can check the bytes as a block of the kind, so that a
+// hit needs no check. The bytes at one offset that are read as two kinds are
+// two blocks, so a hit never returns bytes that were checked as another kind.
 type Key struct {
 	File   base.FileName
 	Offset int64
+	Kind   uint8
 }
 
 // BlockCharge is the fixed charge of each block in the count of the bytes

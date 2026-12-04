@@ -289,8 +289,8 @@ func TestConcurrentUpsertsOfOneKeyChangeTheRowOfTheOther(t *testing.T) {
 // Two interactive transactions that upsert the same key before either
 // commits: the commit of the first succeeds, and the commit of the second
 // fails with TX_CONFLICT, because the row of the first is in the read of
-// the key. The second run of the second transaction changes the row of the
-// first.
+// the key, which the metadata names. The second run of the second
+// transaction changes the row of the first.
 func TestConcurrentInteractiveUpsertsOfOneKeyConflict(t *testing.T) {
 	parallel(t)
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
@@ -306,7 +306,7 @@ func TestConcurrentInteractiveUpsertsOfOneKeyConflict(t *testing.T) {
 		if got := first.commit(t); got.code != 0 {
 			t.Fatalf("CommitTx of the first transaction = %v, want committed", got)
 		}
-		wantError(t, "CommitTx of the second transaction", second.commit(t), connect.CodeAborted, "TX_CONFLICT", map[string]string{})
+		wantError(t, "CommitTx of the second transaction", second.commit(t), connect.CodeAborted, "TX_CONFLICT", readMetadata("public.hits", "PRIMARY KEY", "", "page", ""))
 		again := cl.begin(t, &osmiav1.BeginTx{})
 		checkResult(t, "the upsert of the second transaction again", again.run(t, sqlStep(hit)), nColumn, int64Rows(2), true)
 		if got := again.commit(t); got.code != 0 {

@@ -3,8 +3,8 @@
 //
 // # Blocks
 //
-// Cache holds blocks. A Key names a block: the name of its file and the
-// offset of the block in the file. A name is the SHA-256 of all the bytes of
+// Cache holds blocks. A Key names a block: the name of its file, the offset
+// of the block in the file, and a kind that the caller chooses. A name is the SHA-256 of all the bytes of
 // a file, and a file does not change after it is written. So the bytes of a
 // block at a Key never change, and a hit needs no check: the read function
 // checked the bytes when it read them.

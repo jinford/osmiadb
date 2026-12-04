@@ -8,6 +8,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
 )
@@ -393,12 +394,13 @@ var errRecorded = errors.New("the range is recorded")
 // no range that holds no row.
 //
 // The scan passes each range after the first through the account acct, as
-// a turn of the loop over its ranges.
-func Scan(tx Txn, acct *account.Statement, t Table, r Range, fn func(row Row, size int) (bool, error)) error {
+// a turn of the loop over its ranges. Each read of the scan has the source
+// src, the read of the statement that the scan is.
+func Scan(tx Txn, acct *account.Statement, t Table, r Range, src txn.Source, fn func(row Row, size int) (bool, error)) error {
 	if r.Key.Kind != PrimaryKey {
-		return scanEntries(tx, acct, t, r, fn)
+		return scanEntries(tx, acct, t, r, src, fn)
 	}
-	return scanKeys(tx, acct, t, r, func(key, value []byte) (bool, error) {
+	return scanKeys(tx, acct, t, r, src, func(key, value []byte) (bool, error) {
 		values, err := t.DecodeRow(key, value)
 		if err != nil {
 			return false, err
@@ -409,8 +411,9 @@ func Scan(tx Txn, acct *account.Statement, t Table, r Range, fn func(row Row, si
 
 // scanKeys reads the keys of the ranges of r in t through tx, and calls fn
 // with each key and its value, as Scan does with each row. fn returns false
-// to stop the scan, which still adds each range of r to the reads of tx.
-func scanKeys(tx Txn, acct *account.Statement, t Table, r Range, fn func(key, value []byte) (bool, error)) error {
+// to stop the scan, which still adds each range of r to the reads of tx,
+// with the source src.
+func scanKeys(tx Txn, acct *account.Statement, t Table, r Range, src txn.Source, fn func(key, value []byte) (bool, error)) error {
 	more, n := true, 0
 	return r.ranges(t, acct, func(s keyspace.Span) error {
 		if n++; n > 1 {
@@ -419,12 +422,12 @@ func scanKeys(tx Txn, acct *account.Statement, t Table, r Range, fn func(key, va
 			}
 		}
 		if !more {
-			if err := tx.Scan(s.Start, s.End, func([]byte, []byte) error { return errRecorded }); !errors.Is(err, errRecorded) {
+			if err := tx.Scan(src, s.Start, s.End, func([]byte, []byte) error { return errRecorded }); !errors.Is(err, errRecorded) {
 				return err
 			}
 			return nil
 		}
-		err := tx.Scan(s.Start, s.End, func(key, value []byte) error {
+		err := tx.Scan(src, s.Start, s.End, func(key, value []byte) error {
 			var err error
 			if more, err = fn(key, value); err == nil && !more {
 				return errRecorded

@@ -172,7 +172,7 @@ func (p *Processor) recorded(tx *txn.Tx, b batchRun) (bool, error) {
 
 // lookup is recorded for the key k.
 func (p *Processor) lookup(tx *txn.Tx, k *keyOfBatch) (bool, error) {
-	value, found, err := tx.Get(k.record)
+	value, found, err := tx.Get(nil, k.record)
 	if err != nil || !found {
 		k.replaced = 0
 		return false, err
@@ -575,7 +575,7 @@ func (it *Interactive) recorded() (bool, error) {
 	it.mu.Lock()
 	defer it.mu.Unlock()
 	k := it.key
-	value, found, err := it.tx.Get(k.record)
+	value, found, err := it.tx.Get(nil, k.record)
 	if err == nil && found {
 		var r record
 		if r, err = decodeRecord(value); err == nil {

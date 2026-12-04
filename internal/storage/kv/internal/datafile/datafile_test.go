@@ -222,11 +222,7 @@ func dataBlocks(t *testing.T, r *Reader) []block.Handle {
 				out = append(out, h)
 				continue
 			}
-			blk, err := r.read(h, uint64(r.f.Size()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			child, err := block.DecodeIndex(blk.Bytes())
+			child, blk, err := r.readIndex(h, uint64(r.f.Size()))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -256,11 +252,7 @@ func TestWithShortSeparatorsOnlyABlockOfOneItemIsLargerThanTheTarget(t *testing.
 	r := mustOpen(t, write(t, items, testOptions()))
 	large := 0
 	for _, h := range dataBlocks(t, r) {
-		blk, err := r.read(h, uint64(r.f.Size()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		d, err := block.DecodeData(blk.Bytes())
+		d, blk, err := r.readData(h, uint64(r.f.Size()))
 		if err != nil {
 			t.Fatal(err)
 		}

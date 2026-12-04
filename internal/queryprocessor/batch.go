@@ -108,6 +108,10 @@ type batchRun struct {
 	// history of the Adjudicator dropped an entry after its snapshot at its
 	// budget.
 	limited bool
+	// read is the read of the run that conflicted that a commit after its
+	// snapshot wrote into, or the zero Conflicted when the run conflicted on
+	// no read.
+	read txn.Conflicted
 	// runs is the number of the runs at the same time as the other batches.
 	runs int
 	// took is the time of the statements of the last of those runs.
@@ -147,7 +151,7 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 		// The run took a number of a counter that an entry after its
 		// snapshot deleted, so it cannot commit: it conflicts with that
 		// entry, and the next run reads a state at it or after it.
-		b.conflicted, b.limited, b.seen = tx.Preconditions(), false, max(b.seen, d.Deleted)
+		b.conflicted, b.limited, b.seen, b.read = tx.Preconditions(), false, max(b.seen, d.Deleted), txn.Conflicted{}
 		return nil, abort(tx, conflictError{last: d.Deleted, reason: commitrequest.Conflict})
 	}
 	if err != nil {
@@ -159,6 +163,7 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 			b.conflicted = tx.Preconditions()
 			b.limited = errors.Is(err, errHistoryLimit)
 			b.seen = c.last
+			b.read = c.read
 		}
 		return nil, err
 	}

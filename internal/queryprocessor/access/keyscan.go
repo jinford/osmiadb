@@ -6,6 +6,7 @@ import (
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
@@ -245,8 +246,9 @@ func (e *entryKeys) repeats(r Range) bool {
 // entries of a unique constraint or of an index, as Scan does. It passes
 // each entry through acct, as a turn of the loop over the entries, and
 // holds the key of each row that it passed while the ranges can hold two
-// entries of one row.
-func scanEntries(tx Txn, acct *account.Statement, t Table, r Range, fn func(row Row, size int) (bool, error)) error {
+// entries of one row. The reads of the entries and of the rows have the
+// source src.
+func scanEntries(tx Txn, acct *account.Statement, t Table, r Range, src txn.Source, fn func(row Row, size int) (bool, error)) error {
 	e, err := t.entryKeysOf(r.Key)
 	if err != nil {
 		return err
@@ -257,7 +259,7 @@ func scanEntries(tx Txn, acct *account.Statement, t Table, r Range, fn func(row 
 	if e.repeats(r) {
 		seen = map[string]struct{}{}
 	}
-	return scanKeys(tx, acct, t, r, func(key, _ []byte) (bool, error) {
+	return scanKeys(tx, acct, t, r, src, func(key, _ []byte) (bool, error) {
 		if err := acct.Pass(len(key)); err != nil {
 			return false, err
 		}
@@ -274,7 +276,7 @@ func scanEntries(tx Txn, acct *account.Statement, t Table, r Range, fn func(row 
 			}
 			seen[string(rowKey)] = struct{}{}
 		}
-		value, found, err := tx.Get(rowKey)
+		value, found, err := tx.Get(src, rowKey)
 		if err != nil {
 			return false, err
 		}

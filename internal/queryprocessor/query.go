@@ -129,8 +129,12 @@ func (q *queryRead) read(fn func(v View) error) error {
 	return fn(q.view)
 }
 
-// Get returns the value at key.
-func (q *queryRead) Get(key []byte) (value []byte, found bool, err error) {
+// Get returns the value at key: a query records no read, so it has no use
+// for the source of the read.
+func (q *queryRead) Get(_ txn.Source, key []byte) ([]byte, bool, error) { return q.get(key) }
+
+// get returns the value at key.
+func (q *queryRead) get(key []byte) (value []byte, found bool, err error) {
 	err = q.read(func(v View) error {
 		value, found, err = v.Get(key)
 		return err
@@ -141,7 +145,7 @@ func (q *queryRead) Get(key []byte) (value []byte, found bool, err error) {
 // Catalog returns the decoded catalog of the catalog version of the snapshot
 // of the query. It reads an object that no statement of that version used
 // yet with Get.
-func (q *queryRead) Catalog() catalog.Reader { return q.snapshot.catalog.Reader(q.Get) }
+func (q *queryRead) Catalog() catalog.Reader { return q.snapshot.catalog.Reader(q.get) }
 
 // SnapshotCatalog returns the catalog of the snapshot of the query, as
 // Catalog does: a query writes no key of the catalog.
@@ -150,13 +154,14 @@ func (q *queryRead) SnapshotCatalog() catalog.Reader { return q.Catalog() }
 // LookupRange calls fn with each key from lower up to upper and its value,
 // as Scan does: a query records no read.
 func (q *queryRead) LookupRange(lower, upper []byte, fn func(key, value []byte) error) error {
-	return q.Scan(lower, upper, fn)
+	return q.Scan(nil, lower, upper, fn)
 }
 
 // Scan calls fn with each key from lower up to upper and its value. It reads
 // the keys in chunks, and calls fn for the keys of a chunk after it has
-// read the chunk.
-func (q *queryRead) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+// read the chunk. A query records no read, so it has no use for the source
+// of the read.
+func (q *queryRead) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
 	return q.chunks(lower, upper, fn, func(v View) scanner { return v })
 }
 
@@ -215,7 +220,7 @@ func (q *queryRead) chunks(lower, upper []byte, fn func(key, value []byte) error
 // Cursor returns a cursor that reads its ranges in chunks, as Scan does,
 // through one cursor of the view. The close of the view closes it, so a
 // read after that fails as Scan does.
-func (q *queryRead) Cursor() (txn.Cursor, error) {
+func (q *queryRead) Cursor() (txn.ReadCursor, error) {
 	var c *queryCursor
 	err := q.read(func(v View) error {
 		vc, err := v.Cursor()
@@ -242,7 +247,7 @@ type queryCursor struct {
 
 // Scan calls fn with each key from lower up to upper and its value, as
 // queryRead.Scan does.
-func (c *queryCursor) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+func (c *queryCursor) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
 	return c.q.chunks(lower, upper, fn, func(View) scanner { return c.c })
 }
 
@@ -285,7 +290,7 @@ func (q *queryRead) DeleteRanges(txn.Ranges) error {
 }
 
 // Lookup returns the value at key, as Get does: a query records no read.
-func (q *queryRead) Lookup(key []byte) ([]byte, bool, error) { return q.Get(key) }
+func (q *queryRead) Lookup(key []byte) ([]byte, bool, error) { return q.get(key) }
 
 // CatalogBytes gives no size, because a query writes no definition.
 func (q *queryRead) CatalogBytes() (int64, error) {
@@ -339,7 +344,7 @@ func (q *queryRead) Tenant() tenant.ID { return q.acct.Request().Tenant() }
 func (q *queryRead) Time() time.Time { return q.snapshot.entry.Taken }
 
 // UseTable records nothing, because a query does not commit.
-func (q *queryRead) UseTable(catalog.ObjectID) {}
+func (q *queryRead) UseTable(catalog.ObjectID, string, string) {}
 
 // wroteOnce keeps the error of a write of the executor in the query.
 func (q *queryRead) wroteOnce() {

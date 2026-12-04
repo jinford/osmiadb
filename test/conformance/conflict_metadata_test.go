@@ -1,0 +1,147 @@
+package conformance
+
+import (
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+)
+
+// The tests in this file make a transaction conflict on a chosen read, and
+// check that the metadata of TX_CONFLICT names that read with the items of
+// the row of EXPLAIN that shows it.
+
+// conflictTables are the tables and the rows of the tests of the metadata
+// of TX_CONFLICT. w has an index on k, and u a unique constraint on email.
+// orders links to customers, and employees to itself. A test drops gone.
+var conflictTables = []string{
+	"CREATE TABLE w (id INT64, n INT64, k INT64, s STRING, PRIMARY KEY (id))",
+	"CREATE INDEX w_k ON w (k)",
+	"CREATE TABLE u (id INT64, email STRING, PRIMARY KEY (id), CONSTRAINT u_email UNIQUE (email))",
+	"CREATE TABLE customers (id INT64, name STRING, PRIMARY KEY (id))",
+	"CREATE TABLE orders (id INT64, customer REF(customers), PRIMARY KEY (id))",
+	"CREATE TABLE employees (id INT64, name STRING, manager Nullable(REF(employees)), PRIMARY KEY (id))",
+	"CREATE TABLE gone (id INT64, n INT64, PRIMARY KEY (id))",
+	"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
+	"INSERT INTO w (id, n, k, s) VALUES (1, 0, 1, 'a'), (2, 0, 2, 'b')",
+	"INSERT INTO customers (id, name) VALUES (1, 'c')",
+	"INSERT INTO employees (id, name, manager) VALUES (1, 'boss', NULL), (2, 'staff', 1)",
+	"INSERT INTO gone (id, n) VALUES (1, 0)",
+}
+
+// readMetadata returns the metadata of TX_CONFLICT that names a read of the
+// table object, with its namespace, by the key of the kind keyType with the
+// name keyName, whose range the columns rangeColumns narrow, by the path
+// path. An empty keyName or path is not in the metadata.
+func readMetadata(object, keyType, keyName, rangeColumns, path string) map[string]string {
+	m := map[string]string{"objectType": "table", "objectName": object, "keyType": keyType, "rangeColumns": rangeColumns}
+	if keyName != "" {
+		m["keyName"] = keyName
+	}
+	if path != "" {
+		m["path"] = path
+	}
+	return m
+}
+
+// The commit of an interactive transaction fails with TX_CONFLICT when a
+// transaction that committed after its snapshot wrote into a range that it
+// read. The metadata names that read as the row of EXPLAIN does: a read by
+// the primary key, under an alias, of every row, by an index, and of a
+// path. It also names the reads that EXPLAIN shows no row for: the key of
+// a row that an INSERT finds absent, for the primary key and for a unique
+// constraint. It names the read of the check of a link, and the definition
+// of a table that a DDL statement dropped, by the table alone. When the
+// reads of two statements conflicted, it names the read of the first
+// statement, also when the commit that wrote into it came later. The
+// metadata of an interactive transaction has no stepIndex, and no value of
+// a key.
+func TestTxConflictNamesTheReadThatConflicted(t *testing.T) {
+	parallel(t)
+	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
+		s := startIn(t, c.configuration)
+		cl := newClient(t, s, c.entryPoint)
+		steps := make([]*osmiav1.SqlStep, len(conflictTables))
+		for i, sql := range conflictTables {
+			steps[i] = sqlStep(sql)
+		}
+		cl.batch(t, steps...)
+		for i, tc := range []struct {
+			name string
+			// reads are the statements of the transaction before its write
+			// into log, and writes the batches that commit after its
+			// snapshot, in their order.
+			reads, writes []string
+			want          map[string]string
+		}{
+			{"a read by the primary key", []string{"SELECT n FROM w WHERE id = 1"}, []string{"UPDATE w SET n = 1 WHERE id = 1"}, readMetadata("public.w", "PRIMARY KEY", "", "id", "w")},
+			{"a read under an alias", []string{"SELECT x.n FROM w AS x WHERE x.id = 2"}, []string{"UPDATE w SET n = 1 WHERE id = 2"}, readMetadata("public.w", "PRIMARY KEY", "", "id", "x")},
+			{"a read of every row", []string{"SELECT id FROM w WHERE s = 'none'"}, []string{"INSERT INTO w (id, n, k, s) VALUES (3, 0, 3, 'c')"}, readMetadata("public.w", "PRIMARY KEY", "", "", "w")},
+			{"a read by an index", []string{"SELECT id FROM w WHERE k = 7"}, []string{"INSERT INTO w (id, n, k, s) VALUES (4, 0, 7, 'd')"}, readMetadata("public.w", "INDEX", "w_k", "k", "w")},
+			{"a read of a path", []string{"SELECT e.manager.name FROM employees AS e WHERE e.id = 2"}, []string{"UPDATE employees SET name = 'chief' WHERE id = 1"}, readMetadata("public.employees", "PRIMARY KEY", "", "id", "e.manager")},
+			{"the primary key of a row that an INSERT finds absent", []string{"INSERT INTO w (id, n, k, s) VALUES (5, 0, 5, 'e')"}, []string{"INSERT INTO w (id, n, k, s) VALUES (5, 1, 6, 'f')"}, readMetadata("public.w", "PRIMARY KEY", "", "id", "")},
+			{"the values of a unique constraint that an INSERT finds absent", []string{"INSERT INTO u (id, email) VALUES (1, 'a@example.com')"}, []string{"INSERT INTO u (id, email) VALUES (2, 'a@example.com')"}, readMetadata("public.u", "UNIQUE", "u_email", "email", "")},
+			{"the check of a link", []string{"INSERT INTO orders (id, customer) VALUES (1, 1)"}, []string{"UPDATE customers SET name = 'd' WHERE id = 1"}, readMetadata("public.customers", "PRIMARY KEY", "", "id", "")},
+			{"the reads of two statements", []string{"SELECT n FROM w AS first WHERE id = 1", "SELECT n FROM w AS second WHERE id = 2"}, []string{"UPDATE w SET n = 2 WHERE id = 2", "UPDATE w SET n = 2 WHERE id = 1"}, readMetadata("public.w", "PRIMARY KEY", "", "id", "first")},
+			{"the definition of a table that a DDL statement dropped", []string{"SELECT n FROM gone WHERE id = 1"}, []string{"DROP TABLE gone"}, map[string]string{"objectType": "table", "objectName": "public.gone"}},
+		} {
+			a := cl.begin(t, &osmiav1.BeginTx{})
+			for _, sql := range tc.reads {
+				a.run(t, sqlStep(sql))
+			}
+			a.run(t, sqlStep("INSERT INTO log (id) VALUES (?)", int64Value(int64(i+1))))
+			for _, sql := range tc.writes {
+				cl.batch(t, sqlStep(sql))
+			}
+			wantError(t, "the commit after "+tc.name+" conflicted", a.commit(t), connect.CodeAborted, "TX_CONFLICT", tc.want)
+		}
+	}))
+}
+
+// A long batch that conflicts in each of its runs gets TX_CONFLICT. Its
+// metadata names the read of its last run that conflicted, and the index of
+// the statement of the read in stepIndex.
+func TestTxConflictOfABatchNamesTheReadAndItsStatement(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("the server runs a batch again after a conflict, and an interactive transaction gets TX_CONFLICT"),
+		run: func(t *testing.T, c combination) {
+			r := startRetryServer(t, c)
+			r.control(`{"op":"fault","kind":"clock","name":"` + faultShortBatchLimit + `","on":true}`)
+			a := sqlBatch("SELECT n FROM w AS x WHERE id = 2", "UPDATE w SET n = n + 1 WHERE id = 1")
+			got, _ := r.conflictEachRun(t, a, addTen)
+			want := readMetadata("public.w", "PRIMARY KEY", "", "id", "w")
+			want["stepIndex"] = "1"
+			wantError(t, "the long batch that keeps conflicting", got, connect.CodeAborted, "TX_CONFLICT", want)
+			r.wantN(t, 10*concurrentRuns)
+		},
+	})
+}
+
+// A batch whose read by an index conflicts once runs again on the state with
+// the commit that it conflicted with, and commits.
+func TestABatchWhoseReadByAnIndexConflictsCommitsWhenItRunsAgain(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("the server runs a batch again after a conflict, and an interactive transaction gets TX_CONFLICT"),
+		run: func(t *testing.T, c combination) {
+			r := startRetryServer(t, c)
+			r.cl.batch(t, sqlStep("CREATE TABLE x (id INT64, k INT64, n INT64, PRIMARY KEY (id))"), sqlStep("CREATE INDEX x_k ON x (k)"), sqlStep("INSERT INTO x (id, k, n) VALUES (1, 7, 0)"))
+			got, res := heldBatch(t, r.cl, r.control, sqlBatch("UPDATE x SET n = n + 1 WHERE k = 7"), func() {
+				r.cl.batch(t, sqlStep("UPDATE x SET n = n + 10 WHERE id = 1"))
+			})
+			wantCount(t, "the batch that reads by the index", got, res)
+			q, rows := r.cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT n FROM x"})
+			if q.code != 0 || len(rows.GetRows()) != 1 || rows.GetRows()[0].GetValues()[0].GetInt64Value() != 11 {
+				t.Errorf("SELECT n FROM x = %v with the rows %v, want the row 11", q, rows.GetRows())
+			}
+			if conflicts, _, retried := r.counts(t); conflicts != 1 || retried != 1 {
+				t.Errorf("the metrics count %v conflicts, and the scene %s has the count %v; want 1 conflict and 1 run again", conflicts, sceneBatchRetried, retried)
+			}
+		},
+	})
+}

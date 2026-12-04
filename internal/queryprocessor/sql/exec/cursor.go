@@ -30,13 +30,13 @@ type cursor struct {
 // cursorTxn is the Txn whose Scan reads through the cursor c.
 type cursorTxn struct {
 	Txn
-	c txn.Cursor
+	c txn.ReadCursor
 }
 
 // Scan calls fn with each key from lower up to upper and its value, as the
 // Scan of the Txn does, through the cursor.
-func (t cursorTxn) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
-	return t.c.Scan(lower, upper, fn)
+func (t cursorTxn) Scan(src txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return t.c.Scan(src, lower, upper, fn)
 }
 
 // pathCursor is the key of the cursor of the path with an Index in the
