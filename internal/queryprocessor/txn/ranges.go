@@ -44,6 +44,7 @@ func (b *buffer) delRanges(d deletion) {
 			b.acct.Unwrite([]byte(k), b.writes[k].value)
 			delete(b.writes, k)
 		}
+		b.order.remove(string(r.Lower), r.Upper)
 	}
 	b.deletes = append(b.deletes, d)
 }

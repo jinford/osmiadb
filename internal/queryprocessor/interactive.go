@@ -1,9 +1,9 @@
 package queryprocessor
 
 import (
-	"fmt"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 

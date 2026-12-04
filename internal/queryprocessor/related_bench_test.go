@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 )
 
 // The benchmarks of this file measure the reads of related rows: a parent
@@ -94,6 +95,59 @@ func BenchmarkRelatedRows(b *testing.B) {
 						return fmt.Sprintf("SELECT o.id, o.customer.s FROM o WHERE o.id >= %d ORDER BY o.id LIMIT 50", i*7919%(relatedParents-50))
 					})
 				})
+			}
+		})
+	}
+}
+
+// BenchmarkRelatedRowsAfterWrites measures a page of 50 parents with their
+// children, read in a transaction that wrote 10, 1,000, or 100,000 rows of
+// another table before. The writes are outside the ranges that the page
+// reads.
+func BenchmarkRelatedRowsAfterWrites(b *testing.B) {
+	for _, n := range []int{10, 1000, 100000} {
+		b.Run(fmt.Sprintf("writes=%d", n), func(b *testing.B) {
+			e := newEnv(b, true)
+			l := e.start(b, clock.Real{})
+			relatedFill(b, e, l, 1)
+			batch(b, l, step("CREATE TABLE w (id INT64, s STRING, PRIMARY KEY (id))"))
+			tx := begin(b, l)
+			run := func(sql string) []exec.Result {
+				res, err := run(tx, batchRun{parsed: parseSteps(b, []Step{step(sql)}), steps: []Step{step(sql)}}, nil)
+				if err != nil {
+					b.Fatalf("run %s: %v", sql, err)
+				}
+				return res
+			}
+			pad := strings.Repeat("x", 90)
+			for first := 0; first < n; first += 500 {
+				var sql strings.Builder
+				sql.WriteString("INSERT INTO w (id, s) VALUES ")
+				for r := first; r < min(first+500, n); r++ {
+					if r > first {
+						sql.WriteString(", ")
+					}
+					// The ids are out of order, as the keys of an index
+					// often are.
+					fmt.Fprintf(&sql, "(%d, '%s')", r*7919%n, pad)
+				}
+				run(sql.String())
+			}
+			page := func(i int) string {
+				return fmt.Sprintf("SELECT p.id, p.s, ARRAY(SELECT c.seq, c.s FROM c WHERE c.parent = p.id ORDER BY c.seq) FROM p WHERE p.id >= %d ORDER BY p.id LIMIT 50", i*7919%(relatedParents-50))
+			}
+			for i := range 200 {
+				run(page(i))
+			}
+			i := 0
+			for b.Loop() {
+				if res := run(page(i)); len(res[0].Rows) != 50 {
+					b.Fatalf("%d rows, want 50", len(res[0].Rows))
+				}
+				i++
+			}
+			if err := tx.Recount(); err != nil {
+				b.Fatal(err)
 			}
 		})
 	}
