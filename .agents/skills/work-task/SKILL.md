@@ -28,7 +28,7 @@ Deliver one end-to-end slice cleanly on top of OsmiaDB's shared primitives.
 
 Check each axis that applies to this slice:
 
-* **Single source of truth:** Add or update `defs/*.txtpb` and `proto/` entries first, and regenerate derived code and tables. Never maintain a second list by hand.
+* **Single source of truth:** Add or update `defs/*.txtpb` and `proto/` entries first, and regenerate derived code with `go run ./tools/defgen`. Never maintain a second list by hand.
 * **Transactions and OCC:** Support batch transactions (including server retry and serial fallback), interactive transactions, and `Query`. Keep read and write ranges consistent with `EXPLAIN` and conflict rules. Leave no partial state on abort.
 * **Tenants and lifecycle:** Enforce `TENANT BY` and shared-object rules. Handle concurrent `DROP`, `TRUNCATE`, and `PURGE TENANT` so concurrent statements conflict cleanly and leave no orphaned entries.
 * **Bounds and resources:** Bound every growing in-memory or on-disk quantity ([/AGENTS.md](/AGENTS.md#rules-for-limits)). Enforce specification limits at the exact boundary with the right `reason`, preserved `metadata` (wrap errors without dropping metadata), and metrics.
@@ -43,7 +43,7 @@ Check each axis that applies to this slice:
 * **Use strong oracles:** Prefer reference-model, metamorphic, and generated-input checks over a few hand-written happy-path cases.
 * **Prove sensitivity:** Temporarily disable each new conflict check, invariant check, or bound you added, confirm that a test fails, and restore it. When a check passes too easily, suspect the test setup before trusting the result.
 * **Vet every measurement:** For scale checks ([/docs/roadmap.ja.md](/docs/roadmap.ja.md#規模の検査)) and performance changes, verify on the release build that the work actually ran inside the measured region, error counts are zero, and the result agrees with the resource limiter.
-* **Ratchet `tools/milestone`:** When the slice completes or extends a milestone completion condition or harness scene, register the check in `tools/milestone` in the same change so later pull requests cannot regress it.
+* **Extend the verification harness:** When the slice adds a new invariant, fault, or scene from [/docs/roadmap.ja.md](/docs/roadmap.ja.md), wire it into `test/harness` (including `TestCompletionRun` where applicable) in the same change so CI keeps checking it.
 
 ## 5. Settle documentation, verify, and open a pull request
 
@@ -54,7 +54,7 @@ Check each axis that applies to this slice:
   * `go run ./tools/detcheck ./internal/storage/statemachine/... ./internal/format/logentry/...` (default and `GOFLAGS=-tags=osmiatest`)
   * `go run ./tools/testcheck ./... ./api/go/... ./sdk/go/...` (default and `GOFLAGS=-tags=osmiatest`)
   * `go run ./tools/msgcheck ./...` (default and `GOFLAGS=-tags=osmiatest`)
-  * `go test -count=2 -shuffle=on` and `go test -race -count=1 -shuffle=on -tags osmiatest` on affected packages, plus the relevant `test/conformance`, `test/harness`, and `tools/milestone` checks.
+  * `go test -count=2 -shuffle=on` and `go test -race -count=1 -shuffle=on -tags osmiatest` on affected packages, plus the relevant `test/conformance` and `test/harness` suites.
 * **Open the PR ready for review (`draft: false`), under 40 lines**, using these `##` headings in order (drop empty ones):
   * `## Why`: start with the goal and `Closes #<issue>`.
   * `## What changed`: concise summary of the change.
@@ -64,7 +64,7 @@ Check each axis that applies to this slice:
 
 ## What done looks like
 
-* The closing condition of the `task` issue holds on `main`, and its check is registered in `tools/milestone` where applicable.
+* The closing condition of the `task` issue holds on `main`.
 * The diff stays inside `Touched paths`, adds no special-case workarounds or redundant inline comments, and explains current internals in package documentation.
 * Conformance tests check only promises, package tests check code decisions, measurements verified real work with zero errors, and disabling the new guards makes tests fail.
 * Every static check and test passes on both builds, and the PR body is a crisp under-40-line briefing.

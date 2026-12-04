@@ -179,9 +179,10 @@ func TestARequestInProgressEndsWithItsConnectionWhenTheServerStopsItself(t *test
 		t.Skip("the permissions of a directory do not stop root from writing in it")
 	}
 	runScenario(t, scenario{
-		entryPoints:    entryPoints,
-		configurations: []configuration{configSingleNode},
-		sends:          eachSendMode,
+		entryPoints:         entryPoints,
+		configurations:      []configuration{configSingleNode},
+		configurationReason: "the server stops itself when it cannot write its checkpoint, which a server with --in-memory does not write",
+		sends:               eachSendMode,
 		run: func(t *testing.T, c combination) {
 			dir := t.TempDir()
 			p, ask := startAsked(t, []string{"--listen", listenAnyPort, "--data-dir", dir})

@@ -476,9 +476,10 @@ func TestRunnerMatrixReportsFailures(t *testing.T) {
 	if runsAsChild(t) {
 		t.Run("failing", func(t *testing.T) {
 			runScenario(t, scenario{
-				entryPoints:    entryPoints,
-				configurations: []configuration{configInMemory},
-				sends:          eachSendMode,
+				entryPoints:         entryPoints,
+				configurations:      []configuration{configInMemory},
+				configurationReason: "deliberate",
+				sends:               eachSendMode,
 				run: func(t *testing.T, c combination) {
 					if c.sendMode == sendInteractive {
 						t.Error("deliberate failure")
@@ -495,14 +496,22 @@ func TestRunnerMatrixReportsFailures(t *testing.T) {
 		})
 		t.Run("batch only", func(t *testing.T) {
 			runScenario(t, scenario{
-				entryPoints:    entryPoints,
-				configurations: []configuration{configInMemory},
-				sends:          batchOnly("deliberate"),
+				entryPoints:         entryPoints,
+				configurations:      []configuration{configInMemory},
+				configurationReason: "deliberate",
+				sends:               batchOnly("deliberate"),
 				run: func(t *testing.T, c combination) {
 					if c.sendMode != sendBatch {
 						t.Errorf("the combination %s runs, want only the batch mode", c.name())
 					}
 				},
+			})
+		})
+		t.Run("one configuration with no reason", func(t *testing.T) {
+			runScenario(t, scenario{
+				entryPoints:    []entryPoint{entryGRPC},
+				configurations: []configuration{configSingleNode},
+				run:            func(*testing.T, combination) {},
 			})
 		})
 		t.Run("one send mode with no reason", func(t *testing.T) {
@@ -538,6 +547,7 @@ func TestRunnerMatrixReportsFailures(t *testing.T) {
 		name + "/batch_only/grpc,in-memory,batch":       "PASS",
 		name + "/batch_only/grpc,in-memory,interactive": "SKIP",
 		name + "/batch_only/http-json,in-memory,batch":  "PASS",
+		name + "/one_configuration_with_no_reason":      "FAIL",
 		name + "/one_send_mode_with_no_reason":          "FAIL",
 	}
 	if !maps.Equal(got, want) {

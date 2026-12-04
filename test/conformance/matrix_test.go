@@ -79,8 +79,9 @@ func (c combination) possible() bool {
 // scenario is the steps of one test, and the values on each axis that the
 // steps support. An axis with no values does not apply to the scenario.
 type scenario struct {
-	entryPoints    []entryPoint
-	configurations []configuration
+	entryPoints         []entryPoint
+	configurations      []configuration
+	configurationReason string
 	// sends is the send modes of the transactions of the scenario. Its zero
 	// value says that the scenario sends no transaction: its client then
 	// fails the test when the scenario sends one.
@@ -185,6 +186,9 @@ func runScenario(t *testing.T, s scenario) {
 	cs := s.combinations()
 	if len(cs) == 0 {
 		t.Fatal("the scenario supports no combination that can run")
+	}
+	if slices.Contains(s.configurations, configInMemory) != slices.Contains(s.configurations, configSingleNode) && s.configurationReason == "" {
+		t.Fatalf("the scenario runs in the configurations %v and not in both %s and %s, and names no reason", s.configurations, configInMemory, configSingleNode)
 	}
 	if !slices.Equal(s.sends.modes, sendModes) && len(s.sends.modes) > 0 && s.sends.reason == "" {
 		t.Fatalf("the scenario runs in the send modes %v and not in each of %v, and names no reason", s.sends.modes, sendModes)

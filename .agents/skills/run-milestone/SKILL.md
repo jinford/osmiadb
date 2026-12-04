@@ -10,7 +10,7 @@ argument-hint: "<milestone number>"
 
 # Run a Milestone
 
-Drive the open issues of a milestone from foundation to green `tools/milestone <n>` without writing feature diffs inline when workers can run them.
+Drive the open issues of a milestone from foundation to green CI and completion verification on `main` without writing feature diffs inline when workers can run them.
 
 ## 1. Load the queue and pick the dispatch backend
 
@@ -23,7 +23,7 @@ Drive the open issues of a milestone from foundation to green `tools/milestone <
 ## 2. Sequence waves by dependencies and disjoint write sets
 
 * **Foundation wave first:** Run blocking foundation tasks (such as Task 1's shared types, interfaces, and `defs/`) before fanning out slices that build on them. Do not start downstream tasks until the foundation lands on `main`.
-* **Parallelize only disjoint write sets:** Within a wave, run up to 4 ready tasks in parallel only when their `Touched paths` do not overlap. Serialize tasks that touch the same shared file, registry, or `tools/milestone` block, or let one land on `main` before rebasing or starting the other.
+* **Parallelize only disjoint write sets:** Within a wave, run up to 4 ready tasks in parallel only when their `Touched paths` do not overlap. Serialize tasks that touch the same shared file or registry, or let one land on `main` before rebasing or starting the other.
 * **Branch from `main`:** Every worker branches directly from current `main` unless its `Depends on` explicitly requires an unmerged branch.
 
 ## 3. Brief each worker with `work-task`
@@ -51,17 +51,17 @@ Include in each self-contained brief:
 Never trust a worker's summary alone. Before approving or merging any worker PR:
 
 * Read `git diff` against `main` and check CI status at the exact PR head SHA.
-* **Prove or drop findings:** Block or send back a PR only for (a) a defect proven by a failing command or test at its head, (b) a broken specification promise, (c) a missing falsifiability check or `tools/milestone` ratchet required by the issue, or (d) a clear violation of `Design`, `Touched paths`, or [/AGENTS.md](/AGENTS.md). Ignore subjective style nitpicks and pre-existing issues on `main` outside the diff. "No findings" is a valid verdict.
+* **Prove or drop findings:** Block or send back a PR only for (a) a defect proven by a failing command or test at its head, (b) a broken specification promise, (c) a missing falsifiability check or harness scene required by the issue, or (d) a clear violation of `Design`, `Touched paths`, or [/AGENTS.md](/AGENTS.md). Ignore subjective style nitpicks and pre-existing issues on `main` outside the diff. "No findings" is a valid verdict.
 * **Check `main` drift right before merge:** Fetch `main` and check whether `main` changed overlapping files, callers, dependencies, or CI checks since the PR's base. Rebase and re-run verification only when the merge result would otherwise land untested code.
 
 ## 6. Gate milestone completion
 
-* When every issue in the GitHub milestone is closed (or moved to `deferred` per [/CONTRIBUTING.md](/CONTRIBUTING.md#closing)), run `go run ./tools/milestone <n>` on a clean `main` tree (or verify the `judge` job on `main`).
-* Report to the maintainer: each task's outcome and PR link, any redesigned tasks or `deferred` / problem issues opened along the way, and the `tools/milestone <n>` result.
+* When every issue in the GitHub milestone is closed (or moved to `deferred` per [/CONTRIBUTING.md](/CONTRIBUTING.md#closing)), verify that every completion condition of the milestone in [/docs/roadmap.ja.md](/docs/roadmap.ja.md) holds and that CI (including the `judge` completion run) passes on `main`.
+* Report to the maintainer: each task's outcome and PR link, any redesigned tasks or `deferred` / problem issues opened along the way, and the verification result on `main`.
 
 ## What done looks like
 
 * Every wave ran with disjoint write sets, with Task 1 landed on `main` before parallel fan-out.
 * Design conflicts were solved by updating `Design` from first principles rather than patching workarounds into worker branches.
 * Every merged PR passed adversarial diff audit and green CI on the code that landed.
-* No open issue remains in the GitHub milestone, and `go run ./tools/milestone <n>` passes on `main`.
+* No open issue remains in the GitHub milestone, every completion condition of the milestone holds, and CI passes on `main`.

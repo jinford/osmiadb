@@ -33,7 +33,7 @@ Design the milestone as one coherent whole and produce its task issues. Do not w
 
 * **Foundation first (Task 1):** Put shared types, interfaces, package boundaries, and `defs/` or `proto/` additions into Task 1. Once Task 1 lands on `main`, the compiler, `archcheck`, and `defgen` keep parallel workers on the rails.
 * **Architectural replacements in three stages:** When the milestone replaces an internal layer or rewires responsibilities, split it into (a) building and crash-testing the new component in isolation, (b) migrating all callers and deleting the legacy internal API in one change with zero behavior change while earlier milestone checks keep passing, and (c) adding new rules on top. Never mix structural rewiring with behavior changes in one task.
-* **Vertical slices for features:** Follow [/CONTRIBUTING.md](/CONTRIBUTING.md#task-issues). Split large sections by feature scope, never by horizontal layer. Each slice carries its own entry points, OCC ranges, tenant and `DROP` / `TRUNCATE` / `PURGE TENANT` rules, bounds, checkpoints, errors and metrics, oracle tests, and `tools/milestone` check.
+* **Vertical slices for features:** Follow [/CONTRIBUTING.md](/CONTRIBUTING.md#task-issues). Split large sections by feature scope, never by horizontal layer. Each slice carries its own entry points, OCC ranges, tenant and `DROP` / `TRUNCATE` / `PURGE TENANT` rules, bounds, checkpoints, errors and metrics, and oracle tests.
 * **Oracles with or before features:** Place invariant checkers, reference models, and harness scene checks before or inside the slices they verify, not in a single cleanup task at the end of the milestone.
 * **Disjoint write sets for parallel tasks:** Name the touched packages and files for every task. Run two tasks in parallel only when their write sets do not collide. When several slices would edit one shared switch or registry, restructure that registry in Task 1 so each slice adds its own file or table entry, or serialize the colliding tasks.
 * **Branch off `main`:** Have independent tasks branch directly from `main` after Task 1 merges. Stack a task on another task's branch only when it directly imports uncommitted types from that task.
@@ -79,11 +79,10 @@ Before creating GitHub issues or writing production code, present a concise blue
 - Conformance tests across active axes (gRPC/HTTP, `--in-memory`/disk, batch/interactive), including boundary values and failure paths.
 - Reference-model, metamorphic, or harness checks, plus forced-order tests for concurrent races.
 - Package tests in `internal/` for code-decided details and internal bounds.
-- Step added or extended in `tools/milestone`.
 
 ### Closing condition
 
-<One verifiable sentence naming the promises, the boundary and concurrency cases, the bounds, and the check in `tools/milestone` that gates them on `main`.>
+<One verifiable sentence naming the promises, the boundary and concurrency cases, the bounds, and the tests that gate them on `main`.>
 ```
 
 ## What done looks like
