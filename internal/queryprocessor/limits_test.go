@@ -80,7 +80,7 @@ func TestTheTransactionsAndQueriesInProgressHaveALimit(t *testing.T) {
 	if !maps.Equal(m.inProgress, want) {
 		t.Errorf("the metrics have %v in progress at the limit, want %v", m.inProgress, want)
 	}
-	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO n VALUES (1)")}, nil, nil)
+	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO n (id) VALUES (1)")}, nil, nil)
 	wantLimit(t, "ExecuteTx at the limit", err, reasons.ServerBusy, "transactions_in_progress")
 	err = l.Query(t.Context(), tenant.ID{}, "SELECT * FROM n", nil, &queryRows{})
 	wantLimit(t, "Query at the limit", err, reasons.ServerBusy, "transactions_in_progress")
@@ -89,7 +89,7 @@ func TestTheTransactionsAndQueriesInProgressHaveALimit(t *testing.T) {
 	}
 
 	l.end(kindQuery)
-	batch(t, l, step("INSERT INTO n VALUES (2)"))
+	batch(t, l, step("INSERT INTO n (id) VALUES (2)"))
 	for i := range maxInProgress {
 		if i != 1 {
 			l.end(kinds[i%2])
@@ -111,7 +111,7 @@ func TestABatchAbortedAtTheBudgetOfTheHistoryRunsAgain(t *testing.T) {
 	l := startWith(t, m)
 	batch(t, l, step("CREATE TABLE x (id INT64, PRIMARY KEY (id))"))
 	a := begin(t, l)
-	runIn(t, a, step("INSERT INTO x VALUES (1)"))
+	runIn(t, a, step("INSERT INTO x (id) VALUES (1)"))
 	r := begin(t, l)
 	runIn(t, r, step("SELECT * FROM x"))
 	if err := l.commit(t.Context(), r, l.adj.Commit); err != nil {
@@ -124,7 +124,7 @@ func TestABatchAbortedAtTheBudgetOfTheHistoryRunsAgain(t *testing.T) {
 	if !errors.Is(err, errHistoryLimit) || !errors.Is(err, errConflict) {
 		t.Fatalf("the commit of A at the budget of the history = %v, want errHistoryLimit, which is a conflict", err)
 	}
-	writes := []Step{step("INSERT INTO x VALUES (1)")}
+	writes := []Step{step("INSERT INTO x (id) VALUES (1)")}
 	if _, err := l.runConcurrent(t.Context(), &batchRun{req: newRequest(t.Context(), tenant.ID{}), parsed: parseSteps(t, writes), steps: writes, limited: true, runs: 1}); err != nil {
 		t.Fatalf("the run of A again: %v", err)
 	}

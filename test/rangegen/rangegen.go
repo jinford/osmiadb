@@ -234,11 +234,13 @@ func (t Table) Create() []string {
 // Insert returns the INSERT of the row of t with the values row of the key
 // and of x.
 func (t Table) Insert(row []Value) string {
+	cols := make([]string, len(row))
 	vs := make([]string, len(row))
 	for i, v := range row {
+		cols[i] = t.Column(i)
 		vs[i] = v.SQL()
 	}
-	return "INSERT INTO " + t.Name + " VALUES (" + strings.Join(vs, ", ") + ", 0)"
+	return "INSERT INTO " + t.Name + " (" + strings.Join(cols, ", ") + ", v) VALUES (" + strings.Join(vs, ", ") + ", 0)"
 }
 
 // Update returns the UPDATE of the row of t with the key key, which writes x

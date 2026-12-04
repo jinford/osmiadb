@@ -18,7 +18,7 @@ import (
 // allows NULL, an index in descending order, and a multi-valued index.
 var createTwins = func() []Step {
 	const columns = " (id INT64, s Nullable(STRING), n INT64, tags Array(STRING), PRIMARY KEY (id))"
-	const rows = " VALUES (1, 'a', 1, ARRAY['x']), (2, 'b', 2, ARRAY['x', 'y']), (3, NULL, 3, ARRAY[]), (4, 'a', 2, ARRAY['y', 'y']), (5, 'c', 1, ARRAY['z', 'x', 'y']), (6, NULL, 2, ARRAY['z'])"
+	const rows = " (id, s, n, tags) VALUES (1, 'a', 1, ARRAY['x']), (2, 'b', 2, ARRAY['x', 'y']), (3, NULL, 3, ARRAY[]), (4, 'a', 2, ARRAY['y', 'y']), (5, 'c', 1, ARRAY['z', 'x', 'y']), (6, NULL, 2, ARRAY['z'])"
 	return []Step{
 		step("CREATE TABLE plain" + columns),
 		step("CREATE TABLE idx" + columns),
@@ -115,8 +115,8 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 		a, b     string
 		conflict bool
 	}{
-		{"an insert of a row out of the range", byS, "INSERT INTO d VALUES (4, 'b', 0, ARRAY['x'])", false},
-		{"an insert of a row in the range", byS, "INSERT INTO d VALUES (4, 'a', 0, ARRAY[])", true},
+		{"an insert of a row out of the range", byS, "INSERT INTO d (id, s, v, tags) VALUES (4, 'b', 0, ARRAY['x'])", false},
+		{"an insert of a row in the range", byS, "INSERT INTO d (id, s, v, tags) VALUES (4, 'a', 0, ARRAY[])", true},
 		{"a change of a row out of the range", byS, "UPDATE d SET v = 1 WHERE id = 2", false},
 		{"a change of a row out of the range, read by the primary key", "SELECT id FROM d WHERE v = 0", "UPDATE d SET v = 1 WHERE id = 2", true},
 		{"a change of a row that the read read", byS, "UPDATE d SET v = 1 WHERE id = 1", true},
@@ -125,18 +125,18 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 		{"a row that moves out of the range", byS, "UPDATE d SET s = 'c' WHERE id = 2", false},
 		{"a change of the entries of another index", byS, "UPDATE d SET tags = ARRAY['x'] WHERE id = 2", false},
 		{"a delete of a row out of the range", byS, "DELETE FROM d WHERE id = 2", false},
-		{"IS NULL, and an insert of NULL", "SELECT id FROM d WHERE s IS NULL", "INSERT INTO d VALUES (4, NULL, 0, ARRAY[])", true},
-		{"IS NULL, and an insert of a value", "SELECT id FROM d WHERE s IS NULL", "INSERT INTO d VALUES (4, 'z', 0, ARRAY[])", false},
-		{"IN with NULL, and an insert of NULL", "SELECT id FROM d WHERE s IN ('q', NULL)", "INSERT INTO d VALUES (4, NULL, 0, ARRAY[])", false},
-		{"a range, and an insert before it", "SELECT id FROM d WHERE s > 'a'", "INSERT INTO d VALUES (4, 'a', 0, ARRAY[])", false},
-		{"a range, and an insert in it", "SELECT id FROM d WHERE s > 'a'", "INSERT INTO d VALUES (4, 'c', 0, ARRAY[])", true},
-		{"a range, and an insert of NULL", "SELECT id FROM d WHERE s > 'a'", "INSERT INTO d VALUES (4, NULL, 0, ARRAY[])", false},
-		{"has, and an insert without the element", byTags, "INSERT INTO d VALUES (4, 'a', 0, ARRAY['y'])", false},
-		{"has, and an insert with the element", byTags, "INSERT INTO d VALUES (4, 'b', 0, ARRAY['y', 'x'])", true},
+		{"IS NULL, and an insert of NULL", "SELECT id FROM d WHERE s IS NULL", "INSERT INTO d (id, s, v, tags) VALUES (4, NULL, 0, ARRAY[])", true},
+		{"IS NULL, and an insert of a value", "SELECT id FROM d WHERE s IS NULL", "INSERT INTO d (id, s, v, tags) VALUES (4, 'z', 0, ARRAY[])", false},
+		{"IN with NULL, and an insert of NULL", "SELECT id FROM d WHERE s IN ('q', NULL)", "INSERT INTO d (id, s, v, tags) VALUES (4, NULL, 0, ARRAY[])", false},
+		{"a range, and an insert before it", "SELECT id FROM d WHERE s > 'a'", "INSERT INTO d (id, s, v, tags) VALUES (4, 'a', 0, ARRAY[])", false},
+		{"a range, and an insert in it", "SELECT id FROM d WHERE s > 'a'", "INSERT INTO d (id, s, v, tags) VALUES (4, 'c', 0, ARRAY[])", true},
+		{"a range, and an insert of NULL", "SELECT id FROM d WHERE s > 'a'", "INSERT INTO d (id, s, v, tags) VALUES (4, NULL, 0, ARRAY[])", false},
+		{"has, and an insert without the element", byTags, "INSERT INTO d (id, s, v, tags) VALUES (4, 'a', 0, ARRAY['y'])", false},
+		{"has, and an insert with the element", byTags, "INSERT INTO d (id, s, v, tags) VALUES (4, 'b', 0, ARRAY['y', 'x'])", true},
 		{"has, and a row that gets the element", byTags, "UPDATE d SET tags = ARRAY['y', 'x'] WHERE id = 2", true},
 		{"has, and a change of a row without the element", byTags, "UPDATE d SET v = 1 WHERE id = 2", false},
-		{"an update by an index, and an insert out of its range", "UPDATE d SET v = 5 WHERE s = 'a'", "INSERT INTO d VALUES (4, 'b', 0, ARRAY[])", false},
-		{"a delete by an index, and an insert in its range", "DELETE FROM d WHERE s = 'a'", "INSERT INTO d VALUES (4, 'a', 0, ARRAY[])", true},
+		{"an update by an index, and an insert out of its range", "UPDATE d SET v = 5 WHERE s = 'a'", "INSERT INTO d (id, s, v, tags) VALUES (4, 'b', 0, ARRAY[])", false},
+		{"a delete by an index, and an insert in its range", "DELETE FROM d WHERE s = 'a'", "INSERT INTO d (id, s, v, tags) VALUES (4, 'a', 0, ARRAY[])", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l := newEnv(t, true).start(t, &fixedClock{t0})
@@ -145,12 +145,12 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 				step("CREATE INDEX by_s ON d (s)"),
 				step("CREATE INDEX by_tags ON d (tags)"),
 				step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"),
-				step("INSERT INTO d VALUES (1, 'a', 0, ARRAY['x']), (2, 'b', 0, ARRAY['y']), (3, NULL, 0, ARRAY[])"))
+				step("INSERT INTO d (id, s, v, tags) VALUES (1, 'a', 0, ARRAY['x']), (2, 'b', 0, ARRAY['y']), (3, NULL, 0, ARRAY[])"))
 			a := begin(t, l)
 			steps := []Step{step(c.a)}
 			if strings.HasPrefix(c.a, "SELECT") {
 				// A writes, so that its commit checks its reads.
-				steps = append(steps, step("INSERT INTO u VALUES (1)"))
+				steps = append(steps, step("INSERT INTO u (id) VALUES (1)"))
 			}
 			runIn(t, a, steps...)
 			batch(t, l, step(c.b))
@@ -175,7 +175,7 @@ func TestAReadByAnIndexOfATenantReadsTheRowsOfTheTenant(t *testing.T) {
 	batch(t, l,
 		step("CREATE TABLE docs (id INT64, s STRING, tn STRING, PRIMARY KEY (id)) TENANT BY tn"),
 		step("CREATE INDEX by_s ON docs (s)"),
-		step("INSERT INTO docs VALUES (1, 'a', 'x'), (2, 'a', 'y'), (3, 'b', 'x'), (4, 'a', 'x')"))
+		step("INSERT INTO docs (id, s, tn) VALUES (1, 'a', 'x'), (2, 'a', 'y'), (3, 'b', 'x'), (4, 'a', 'x')"))
 	x, err := tenant.Parse("x", "the tenant of the test")
 	if err != nil {
 		t.Fatal(err)
@@ -206,9 +206,9 @@ func TestABatchReadsByTheIndexThatItCreated(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
 	res := batch(t, l,
 		step("CREATE TABLE d (id INT64, s STRING, PRIMARY KEY (id))"),
-		step("INSERT INTO d VALUES (1, 'a'), (2, 'b')"),
+		step("INSERT INTO d (id, s) VALUES (1, 'a'), (2, 'b')"),
 		step("CREATE INDEX by_s ON d (s)"),
-		step("INSERT INTO d VALUES (3, 'a')"),
+		step("INSERT INTO d (id, s) VALUES (3, 'a')"),
 		step("UPDATE d SET s = 'a' WHERE id = 2"),
 		step("DELETE FROM d WHERE id = 1"),
 		step("SELECT id FROM d WHERE s = 'a' ORDER BY id"),

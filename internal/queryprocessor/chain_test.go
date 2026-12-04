@@ -20,8 +20,8 @@ const chainStack = 4 << 20
 // with the stack limited to chainStack. Both run.
 func TestAStatementOfOneLongChainRunsInASmallStack(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (3, 'a', NULL)"),
-		step("CREATE TABLE j (id INT64, doc JSON, PRIMARY KEY (id))"), step(`INSERT INTO j VALUES (1, '{"k":{"k":1}}')`))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (3, 'a', NULL)"),
+		step("CREATE TABLE j (id INT64, doc JSON, PRIMARY KEY (id))"), step(`INSERT INTO j (id, doc) VALUES (1, '{"k":{"k":1}}')`))
 
 	old := debug.SetMaxStack(chainStack)
 	defer debug.SetMaxStack(old)

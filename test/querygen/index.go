@@ -283,7 +283,14 @@ func (g *IndexGen) Insert(n int) []Twin {
 			g.fill(i, row)
 			rows = append(rows, "("+strings.Join(g.rowValues(i, row), ", ")+")")
 		}
-		stmt := " VALUES " + strings.Join(rows, ", ")
+		var names []string
+		for _, c := range icols {
+			names = append(names, c.name)
+		}
+		for _, l := range tb.links {
+			names = append(names, l.name)
+		}
+		stmt := " (" + strings.Join(names, ", ") + ") VALUES " + strings.Join(rows, ", ")
 		name := g.tableName(i)
 		out = append(out, Twin{Indexed: "INSERT INTO " + name[0] + stmt, Plain: "INSERT INTO " + name[1] + stmt})
 	}

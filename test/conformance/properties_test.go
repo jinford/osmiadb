@@ -57,6 +57,10 @@ func (tt typeTable) create() *osmiav1.SqlStep {
 // insert returns one statement that inserts every row, with its number as
 // its id, and a parameter for each value.
 func (tt typeTable) insert() *osmiav1.SqlStep {
+	names := []string{"id"}
+	for i := range tt.types {
+		names = append(names, column(i))
+	}
 	marks := "(" + strings.Repeat("?, ", len(tt.types)) + "?)"
 	var rows []string
 	var params []*osmiav1.Value
@@ -67,7 +71,7 @@ func (tt typeTable) insert() *osmiav1.SqlStep {
 			params = append(params, v.sent)
 		}
 	}
-	return sqlStep("INSERT INTO "+tt.name+" VALUES "+strings.Join(rows, ", "), params...)
+	return sqlStep("INSERT INTO "+tt.name+" ("+strings.Join(names, ", ")+") VALUES "+strings.Join(rows, ", "), params...)
 }
 
 // result returns the columns and the rows of a query that returns id and
@@ -255,7 +259,7 @@ func TestTheComparisonsOfEachTypeAgreeWithTheOrderOfAPrimaryKey(t *testing.T) {
 				}
 				steps = append(steps,
 					sqlStep("CREATE TABLE "+table+" (k "+typ.String()+", PRIMARY KEY (k))"),
-					sqlStep("INSERT INTO "+table+" VALUES "+strings.TrimSuffix(strings.Repeat("(?), ", len(params)), ", "), params...))
+					sqlStep("INSERT INTO "+table+" (k) VALUES "+strings.TrimSuffix(strings.Repeat("(?), ", len(params)), ", "), params...))
 			}
 			cl.batch(t, steps...)
 			for i, typ := range types {

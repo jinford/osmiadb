@@ -63,9 +63,9 @@ func TestEachStatementOfABatchReturnsItsCountAndRows(t *testing.T) {
 			steps := sqlSteps(
 				createAccounts,
 				"SELECT * FROM accounts",
-				"INSERT INTO accounts VALUES (?, ?, ?), (1, '"+markerSQLLiteral+"', ?)",
+				"INSERT INTO accounts (id, owner, active) VALUES (?, ?, ?), (1, '"+markerSQLLiteral+"', ?)",
 				"SELECT * FROM accounts",
-				"INSERT INTO accounts VALUES (3, '"+markerSQLLiteral+"', FALSE)",
+				"INSERT INTO accounts (id, owner, active) VALUES (3, '"+markerSQLLiteral+"', FALSE)",
 				"SELECT * FROM accounts",
 			)
 			steps[2].Params = []*osmiav1.Value{int64Value(2), stringValue(markerParameter), boolValue(true), nullValue()}
@@ -106,7 +106,7 @@ func TestUpdateAndDeleteCountTheirRows(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			steps := sqlSteps(
 				createAccounts,
-				"INSERT INTO accounts VALUES (1, '"+markerSQLLiteral+"', NULL), (2, '"+markerSQLLiteral+"', TRUE), (3, '"+markerSQLLiteral+"', FALSE)",
+				"INSERT INTO accounts (id, owner, active) VALUES (1, '"+markerSQLLiteral+"', NULL), (2, '"+markerSQLLiteral+"', TRUE), (3, '"+markerSQLLiteral+"', FALSE)",
 				// The row 2 already has TRUE, and is counted.
 				"UPDATE accounts SET active = TRUE WHERE id >= 2",
 				"UPDATE accounts SET active = TRUE WHERE id = 2",
@@ -159,7 +159,7 @@ func TestABatchOfManyStatementsReturnsEachResult(t *testing.T) {
 			steps := sqlSteps(createAccounts)
 			for i := range manyStatements {
 				steps = append(steps, &osmiav1.SqlStep{
-					Sql:    "INSERT INTO accounts VALUES (?, '" + markerSQLLiteral + "', NULL)",
+					Sql:    "INSERT INTO accounts (id, owner, active) VALUES (?, '" + markerSQLLiteral + "', NULL)",
 					Params: []*osmiav1.Value{int64Value(int64(i))},
 				})
 			}
@@ -192,12 +192,12 @@ func TestAFailedBatchReturnsTheErrorAloneAndAppliesNothing(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			setup := sqlSteps(createAccounts, "INSERT INTO accounts VALUES (?, ?, ?), (1, '"+markerSQLLiteral+"', ?)")
+			setup := sqlSteps(createAccounts, "INSERT INTO accounts (id, owner, active) VALUES (?, ?, ?), (1, '"+markerSQLLiteral+"', ?)")
 			setup[1].Params = []*osmiav1.Value{int64Value(2), stringValue(markerParameter), boolValue(true), nullValue()}
 			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: setup}); got.code != 0 {
 				t.Fatalf("ExecuteTx of the setup = %v, want a response", got)
 			}
-			badValue := sqlSteps("SELECT * FROM accounts", "SELECT * FROM accounts", "INSERT INTO accounts VALUES (?, ?, ?)")
+			badValue := sqlSteps("SELECT * FROM accounts", "SELECT * FROM accounts", "INSERT INTO accounts (id, owner, active) VALUES (?, ?, ?)")
 			badValue[2].Params = []*osmiav1.Value{int64Value(4), {}, nullValue()}
 			for _, c := range []struct {
 				name   string
@@ -210,15 +210,15 @@ func TestAFailedBatchReturnsTheErrorAloneAndAppliesNothing(t *testing.T) {
 					"a primary key that exists",
 					sqlSteps(
 						"CREATE TABLE others (id INT64, PRIMARY KEY (id))",
-						"INSERT INTO accounts VALUES (3, '"+markerSQLLiteral+"', FALSE)",
+						"INSERT INTO accounts (id, owner, active) VALUES (3, '"+markerSQLLiteral+"', FALSE)",
 						"SELECT * FROM accounts",
-						"INSERT INTO accounts VALUES (1, '"+markerSQLLiteral+"', NULL)",
+						"INSERT INTO accounts (id, owner, active) VALUES (1, '"+markerSQLLiteral+"', NULL)",
 						"SELECT * FROM accounts",
 					),
 					connect.CodeAlreadyExists, "UNIQUE_VIOLATION", "3",
 				},
-				{"a syntax error", sqlSteps("INSERT INTO accounts VALUES (3, '"+markerSQLLiteral+"', FALSE)", "SELEC * FROM accounts"), connect.CodeInvalidArgument, "SQL_SYNTAX", "1"},
-				{"a missing table", sqlSteps("INSERT INTO accounts VALUES (3, '"+markerSQLLiteral+"', FALSE)", "SELECT * FROM missing"), connect.CodeNotFound, "OBJECT_NOT_FOUND", "1"},
+				{"a syntax error", sqlSteps("INSERT INTO accounts (id, owner, active) VALUES (3, '"+markerSQLLiteral+"', FALSE)", "SELEC * FROM accounts"), connect.CodeInvalidArgument, "SQL_SYNTAX", "1"},
+				{"a missing table", sqlSteps("INSERT INTO accounts (id, owner, active) VALUES (3, '"+markerSQLLiteral+"', FALSE)", "SELECT * FROM missing"), connect.CodeNotFound, "OBJECT_NOT_FOUND", "1"},
 				{"a parameter with no value", badValue, connect.CodeInvalidArgument, "INVALID_REQUEST", "2"},
 			} {
 				got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: c.steps})
@@ -277,7 +277,7 @@ func sizedResponse(t *testing.T, big string, n int) (*osmiav1.ExecuteTxRequest, 
 		}
 		small.Rows.Rows[0].Values[1] = stringValue(strings.Repeat("s", pad))
 	}
-	steps := []*osmiav1.SqlStep{{Sql: "INSERT INTO small VALUES (1, ?)", Params: []*osmiav1.Value{small.Rows.Rows[0].Values[1]}}}
+	steps := []*osmiav1.SqlStep{{Sql: "INSERT INTO small (id, v) VALUES (1, ?)", Params: []*osmiav1.Value{small.Rows.Rows[0].Values[1]}}}
 	for range bigCopies {
 		steps = append(steps, &osmiav1.SqlStep{Sql: "SELECT * FROM big"})
 	}
@@ -300,7 +300,7 @@ func TestAResponseOverTheSizeLimitFails(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			big := strings.Repeat("b", bigValueBytes)
-			setup := sqlSteps(createBig, createSmall, "INSERT INTO big VALUES (1, ?)")
+			setup := sqlSteps(createBig, createSmall, "INSERT INTO big (id, v) VALUES (1, ?)")
 			setup[2].Params = []*osmiav1.Value{stringValue(big)}
 			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: setup}); got.code != 0 {
 				t.Fatalf("ExecuteTx of the setup = %v, want a response", got)

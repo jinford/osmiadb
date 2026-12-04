@@ -76,7 +76,7 @@ func TestSQLScopeSyntaxTheDBDoesNotHaveFails(t *testing.T) {
 			cl.batch(t, sqlStep(createAccounts))
 			for _, f := range forms {
 				at := strings.Index(f.sql, f.at)
-				got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: sqlSteps("INSERT INTO accounts VALUES (1, 'a', NULL)", f.sql)})
+				got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: sqlSteps("INSERT INTO accounts (id, owner, active) VALUES (1, 'a', NULL)", f.sql)})
 				if !isSyntaxError(got, at) {
 					t.Errorf("ExecuteTx of %s = %v, want INVALID_ARGUMENT with SQL_SYNTAX and sqlOffset=%d", f.sql, got, at)
 				}
@@ -165,7 +165,7 @@ func TestAKeywordThatIsNotReservedIsAName(t *testing.T) {
 				sqlStep("CREATE TABLE emit (type INT64, stream STRING, tenant STRING, key INT64, values INT64, PRIMARY KEY (type))"),
 				sqlStep("INSERT INTO emit (type, stream, tenant, key, values) VALUES (1, 's', 't', 2, 3)"),
 				sqlStep("CREATE TABLE stream (consumer INT64, PRIMARY KEY (consumer))"),
-				sqlStep("INSERT INTO stream VALUES (4)"),
+				sqlStep("INSERT INTO stream (consumer) VALUES (4)"),
 			)
 			cl.checkBoth(t, "SELECT emit.type, stream, tenant, key, values FROM emit WHERE key = 2", nil,
 				cols("type", "INT64", "stream", "STRING", "tenant", "STRING", "key", "INT64", "values", "INT64"),
@@ -190,7 +190,7 @@ func TestFunctionAndTypeNamesMatchInAnyCase(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t,
 				sqlStep("create table cased (id int64, tags array(string), price Decimal(10, 2), note nullable(String), primary key (id))"),
-				sqlStep("insert into cased values (1, array['a'], 1.50, null)"),
+				sqlStep("insert into cased (id, tags, price, note) values (1, array['a'], 1.50, null)"),
 			)
 			cl.checkBoth(t, "SELECT * FROM cased", nil,
 				cols("id", "INT64", "tags", "Array(STRING)", "price", "DECIMAL(10, 2)", "note", "Nullable(STRING)"),
@@ -223,7 +223,7 @@ func TestASemicolonMayEndTheOneStatementOfAStep(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createAccounts+";"), sqlStep("INSERT INTO accounts VALUES (1, 'a', NULL) ; -- the end\n"))
+			cl.batch(t, sqlStep(createAccounts+";"), sqlStep("INSERT INTO accounts (id, owner, active) VALUES (1, 'a', NULL) ; -- the end\n"))
 			row := []*osmiav1.Row{values(int64Value(1), stringValue("a"), nullValue())}
 			for _, sql := range []string{"SELECT * FROM accounts", "SELECT * FROM accounts;", "SELECT * FROM accounts ;\n", "SELECT * FROM accounts; /* the end */"} {
 				cl.checkBoth(t, sql, nil, accountsColumns, row, false)
@@ -231,7 +231,7 @@ func TestASemicolonMayEndTheOneStatementOfAStep(t *testing.T) {
 			for _, sql := range []string{
 				"SELECT * FROM accounts; SELECT * FROM accounts",
 				"SELECT * FROM accounts;;",
-				"INSERT INTO accounts VALUES (2, 'b', NULL); DELETE FROM accounts",
+				"INSERT INTO accounts (id, owner, active) VALUES (2, 'b', NULL); DELETE FROM accounts",
 			} {
 				got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: sqlSteps(sql)})
 				if got.code != connect.CodeInvalidArgument || got.reason != "INVALID_REQUEST" {

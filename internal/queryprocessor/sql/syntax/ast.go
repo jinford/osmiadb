@@ -606,7 +606,8 @@ const (
 type Insert struct {
 	At    int
 	Table *ObjectName
-	// Columns is nil when the statement gives no list of columns.
+	// Columns are the columns that the statement writes. The list is not
+	// empty.
 	Columns []*Ident
 	// The statement has either Values or Query.
 	Values     [][]Expr

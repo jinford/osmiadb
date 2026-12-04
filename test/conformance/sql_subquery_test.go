@@ -183,7 +183,7 @@ func TestASubqueryGivesTheValuesOfItsQueryForEachRow(t *testing.T) {
 				sqlStep("UPDATE skus SET price = price + 1 WHERE sku IN (SELECT l.sku FROM lines AS l WHERE l.order_id = 2)"),
 				sqlStep("UPDATE lines SET note = (SELECT o.customer FROM orders AS o WHERE o.id = order_id) WHERE n = 1"),
 				sqlStep("DELETE FROM lines WHERE NOT EXISTS (SELECT 1 FROM orders AS o WHERE o.id = order_id)"),
-				sqlStep("INSERT INTO orders VALUES ((SELECT l.n + 3 FROM lines AS l WHERE l.order_id = 1 AND l.sku = 'ink'), 'dan')"),
+				sqlStep("INSERT INTO orders (id, customer) VALUES ((SELECT l.n + 3 FROM lines AS l WHERE l.order_id = 1 AND l.sku = 'ink'), 'dan')"),
 				sqlStep("SELECT l.order_id AS id, l.n, l.note, (SELECT s.price FROM skus AS s WHERE s.sku = l.sku) AS price FROM lines AS l WHERE EXISTS (SELECT 1 FROM orders AS o WHERE o.id = l.order_id) "+
 					"UNION ALL SELECT o.id, CAST(NULL AS Nullable(INT64)), CAST(NULL AS Nullable(STRING)), CAST(NULL AS Nullable(INT64)) FROM orders AS o WHERE NOT EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id) ORDER BY id, n"),
 			)
@@ -234,7 +234,7 @@ func TestASubqueryFailsOnlyWhereItRuns(t *testing.T) {
 				"SELECT o.id FROM orders AS o WHERE o.id = (SELECT l.order_id FROM lines AS l WHERE l.n = 1)",
 				"UPDATE skus SET price = (SELECT l.n FROM lines AS l WHERE l.sku = skus.sku)",
 			} {
-				cl.fails(t, tooMany, sqlStep("INSERT INTO orders VALUES (7, 'eve')"), sqlStep(sql))
+				cl.fails(t, tooMany, sqlStep("INSERT INTO orders (id, customer) VALUES (7, 'eve')"), sqlStep(sql))
 				if !strings.HasPrefix(sql, "UPDATE") {
 					got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: sql})
 					checkFailure(t, "Query of "+sql, got, tooMany)
@@ -276,8 +276,8 @@ func TestASubqueryConflictsOnTheRangesThatTheRowsAroundItNarrow(t *testing.T) {
 				"CREATE TABLE orders (id INT64, PRIMARY KEY (id))",
 				"CREATE TABLE lines (order_id INT64, n INT64, PRIMARY KEY (order_id, n))",
 				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO orders VALUES (1), (2)",
-				"INSERT INTO lines VALUES (1, 1), (2, 1), (5, 1)",
+				"INSERT INTO orders (id) VALUES (1), (2)",
+				"INSERT INTO lines (order_id, n) VALUES (1, 1), (2, 1), (5, 1)",
 			)); got.code != 0 {
 				t.Fatalf("the batch that creates the tables = %v, want its results", got)
 			}
@@ -292,14 +292,14 @@ func TestASubqueryConflictsOnTheRangesThatTheRowsAroundItNarrow(t *testing.T) {
 				{
 					name:     "EXISTS for each order, and an insert of a line of an order that it read",
 					a:        sqlBatch(exists),
-					b:        sqlBatch("INSERT INTO lines VALUES (2, 2)"),
+					b:        sqlBatch("INSERT INTO lines (order_id, n) VALUES (2, 2)"),
 					conflict: true,
 					check:    wantSelect(1, 2),
 				},
 				{
 					name:  "EXISTS for each order, and an insert of a line of an order that the table of the orders does not have",
 					a:     sqlBatch(exists),
-					b:     sqlBatch("INSERT INTO lines VALUES (5, 2)"),
+					b:     sqlBatch("INSERT INTO lines (order_id, n) VALUES (5, 2)"),
 					check: wantSelect(1, 2),
 				},
 				{
@@ -312,26 +312,26 @@ func TestASubqueryConflictsOnTheRangesThatTheRowsAroundItNarrow(t *testing.T) {
 				{
 					name:  "the line 1 of each order, and an insert of the line 2 of an order",
 					a:     sqlBatch(first),
-					b:     sqlBatch("INSERT INTO lines VALUES (2, 3)"),
+					b:     sqlBatch("INSERT INTO lines (order_id, n) VALUES (2, 3)"),
 					check: wantSelect(2),
 				},
 				{
 					name:     "the line 1 of each order, and an insert of the line 1 of an order",
 					a:        sqlBatch(first),
-					b:        sqlBatch("INSERT INTO lines VALUES (1, 1)"),
+					b:        sqlBatch("INSERT INTO lines (order_id, n) VALUES (1, 1)"),
 					conflict: true,
 					check:    wantSelect(1, 2),
 				},
 				{
 					name:  "IN with the lines of the order 1, and an insert of a line of the order 2",
 					a:     sqlBatch(fixed),
-					b:     sqlBatch("INSERT INTO lines VALUES (2, 5)"),
+					b:     sqlBatch("INSERT INTO lines (order_id, n) VALUES (2, 5)"),
 					check: wantSelect(1),
 				},
 				{
 					name:     "IN with the lines of the order 1, and an insert of a line of the order 1",
 					a:        sqlBatch(fixed),
-					b:        sqlBatch("INSERT INTO lines VALUES (1, 5)"),
+					b:        sqlBatch("INSERT INTO lines (order_id, n) VALUES (1, 5)"),
 					conflict: true,
 					check:    wantSelect(1),
 				},
@@ -339,7 +339,7 @@ func TestASubqueryConflictsOnTheRangesThatTheRowsAroundItNarrow(t *testing.T) {
 				// Batch A writes a row of its own, so that its commit checks
 				// its reads.
 				log++
-				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log VALUES (?)", int64Value(log)))
+				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log (id) VALUES (?)", int64Value(log)))
 				got, res := heldBatch(t, cl, control, cc.a, func() {
 					if got := cl.executeTx(t, cc.b); got.code != 0 {
 						t.Fatalf("%s: batch B = %v, want its results", cc.name, got)
@@ -388,9 +388,9 @@ func TestTheValuesThatAStatementKeepsOfASubqueryCountInTheWorkingMemory(t *testi
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(first)))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (2, ?)", stringValue(second)))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (3, ?)", stringValue(third)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(first)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, ?)", stringValue(second)))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (3, ?)", stringValue(third)))
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
 			idColumn := cols("id", "INT64")
 			for _, q := range []struct{ at, over string }{

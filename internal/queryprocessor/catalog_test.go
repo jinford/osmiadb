@@ -74,7 +74,7 @@ func (v countingView) Get(key []byte) ([]byte, bool, error) {
 // version, whose first statement on the table decodes the definition again.
 func TestAStatementOnAnUnchangedTableDecodesNoDefinition(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	s := countCatalog(l)
 	query(t, l, "SELECT * FROM t")
 	if n := s.reads(); n == 0 {
@@ -84,14 +84,14 @@ func TestAStatementOnAnUnchangedTableDecodesNoDefinition(t *testing.T) {
 	query(t, l, "SELECT * FROM t")
 	tx := begin(t, l)
 	runIn(t, tx,
-		step("INSERT INTO t VALUES (2, 'b', NULL)"),
+		step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)"),
 		step("UPDATE t SET ok = true WHERE id = 1"),
 		step("DELETE FROM t WHERE id = 2"),
 		step("SELECT * FROM t"))
 	if n := s.reads(); n != 0 {
 		t.Errorf("the statements on t read %d keys of the catalog after the first statement of the version, want none", n)
 	}
-	batch(t, l, step("INSERT INTO t VALUES (3, 'c', NULL)"))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (3, 'c', NULL)"))
 	// The commit of the batch checks on its snapshot that t still exists:
 	// one read of the definition of t, which it does not decode.
 	if n := s.reads(); n != 1 {
@@ -122,7 +122,7 @@ func TestAStatementOnAnUnchangedTableDecodesNoDefinition(t *testing.T) {
 func TestAStatementReadsTheDefinitionsOfItsOwnSnapshot(t *testing.T) {
 	e := newEnv(t, true)
 	l := e.start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	query(t, l, "SELECT * FROM t")
 	before := begin(t, l)
 	s := countCatalog(l)
@@ -140,7 +140,7 @@ func TestAStatementReadsTheDefinitionsOfItsOwnSnapshot(t *testing.T) {
 		}
 	})
 
-	batch(t, l, step("DROP TABLE t"), step("CREATE TABLE t (id INT64, n INT64, PRIMARY KEY (id))"), step("INSERT INTO t VALUES (1, 5)"))
+	batch(t, l, step("DROP TABLE t"), step("CREATE TABLE t (id INT64, n INT64, PRIMARY KEY (id))"), step("INSERT INTO t (id, n) VALUES (1, 5)"))
 	checkNew := func(what string, res exec.Result) {
 		t.Helper()
 		columns := []exec.Column{{Name: "id", Type: types.Of(types.Int64)}, {Name: "n", Type: types.Of(types.Int64)}}

@@ -60,7 +60,7 @@ func TestAFailedFitCommitsNothing(t *testing.T) {
 	before := e.log.CommittedLSN()
 	refused := dberr.New(reasons.SizeLimitExceeded, "the response is too large")
 	var got []exec.Result
-	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (1, 'a', NULL)"), step("SELECT * FROM t")}, func(res []exec.Result) error {
+	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"), step("SELECT * FROM t")}, func(res []exec.Result) error {
 		got = res
 		return refused
 	}, nil)

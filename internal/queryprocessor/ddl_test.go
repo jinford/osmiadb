@@ -121,7 +121,7 @@ func keysIn(t *testing.T, state kv.Reader, lower, upper []byte) []string {
 func TestTheEntryOfADropDeletesTheRangesOfTheTable(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
 	id := definitionIn(t, lastState(t, e), "t").ID
 	if got := keysIn(t, lastState(t, e), access.RowSpan(id).Start, access.RowSpan(id).End); len(got) != 2 {
 		t.Fatalf("the table has %d rows before the drop, want 2", len(got))
@@ -156,9 +156,9 @@ func TestTheEntryOfADropDeletesTheRangesOfTheTable(t *testing.T) {
 func TestTheEntryOfATruncateDeletesTheRowsAndKeepsTheCounters(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
 	tbl := definitionIn(t, lastState(t, e), "t")
-	batch(t, l, step("TRUNCATE TABLE t"), step("INSERT INTO t VALUES (3, 'c', NULL)"))
+	batch(t, l, step("TRUNCATE TABLE t"), step("INSERT INTO t (id, name, ok) VALUES (3, 'c', NULL)"))
 
 	spans := access.TableSpans(tbl.ID)
 	key, value, err := access.Table{Def: tbl}.EncodeRow(row(i64(3), str("c"), types.Null()))
@@ -189,7 +189,7 @@ func TestABatchThatDropsItsNewTableWritesNoRow(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
 	before := highestID(t, lastState(t, e))
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"), step("DROP TABLE t"))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"), step("DROP TABLE t"))
 	id := before + 1
 	rows := access.RowSpan(id)
 	for _, eff := range lastEntry(t, e).Mutations {
@@ -249,7 +249,7 @@ func TestTheIDOfADroppedTableIsNotGivenAgain(t *testing.T) {
 func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL), (2, 'b', NULL)"))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL), (2, 'b', NULL)"))
 	tbl := definitionIn(t, lastState(t, e), "t")
 	key := func(id int64) []byte {
 		k, _, err := access.Table{Def: tbl}.EncodeRow(row(i64(id), str("x"), types.Null()))
@@ -306,7 +306,7 @@ func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	s, err := l.snapshot(t.Context(), l.journal.CommittedLSN(), false)
 	if err != nil {
 		t.Fatal(err)
@@ -337,14 +337,14 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 		"UPDATE t SET name = 'b' WHERE id = 9",
 		"DELETE FROM t WHERE id = 9",
 		"CREATE TABLE u (id INT64, PRIMARY KEY (id))",
-		"INSERT INTO u VALUES (1)",
+		"INSERT INTO u (id) VALUES (1)",
 	} {
 		runIn(sql)
 		if n := len(tx.Preconditions()); n != 0 {
 			t.Fatalf("after %s, the transaction has %d conditions, want none", sql, n)
 		}
 	}
-	for _, sql := range []string{"INSERT INTO t VALUES (2, 'b', NULL)", "UPDATE t SET name = 'c' WHERE id = 1", "DELETE FROM t WHERE id = 1"} {
+	for _, sql := range []string{"INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)", "UPDATE t SET name = 'c' WHERE id = 1", "DELETE FROM t WHERE id = 1"} {
 		before := len(tx.Preconditions())
 		runIn(sql)
 		if n := len(tx.Preconditions()); n != before+1 {
@@ -382,8 +382,8 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 func TestAWriterOfADroppedTableFailsAndDoesNotRunAgain(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
-	steps := []Step{step("INSERT INTO t VALUES (2, 'b', NULL)")}
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+	steps := []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)")}
 	a := begin(t, l)
 	runIn(t, a, steps...)
 	batch(t, l, step("DROP TABLE t"), step(createT))
@@ -404,7 +404,7 @@ func TestAWriterOfADroppedTableFailsAndDoesNotRunAgain(t *testing.T) {
 func TestAReaderOfADroppedTableCommits(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	a := begin(t, l)
 	res := runIn(t, a, step("SELECT * FROM t"), step("UPDATE t SET name = 'b' WHERE id = 9"))
 	checkRows(t, "the SELECT of A", res[0], [][]types.Value{{i64(1), str("a"), types.Null()}})
@@ -435,9 +435,9 @@ func TestAReaderOfADroppedTableThatWroteConflicts(t *testing.T) {
 		{"DELETE FROM t WHERE id = 9", true},
 		{"SELECT * FROM t WHERE id > 5 AND id < 3", false},
 	} {
-		batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+		batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 		id := uint64(tableOf(t, l, "t").ID)
-		steps := []Step{step(c.read), step("INSERT INTO u VALUES (?)", i64(int64(i)))}
+		steps := []Step{step(c.read), step("INSERT INTO u (id) VALUES (?)", i64(int64(i)))}
 		a := begin(t, l)
 		runIn(t, a, steps...)
 		readKeys := slices.ContainsFunc(a.Reads(), func(r txn.Read) bool { return r.Kind == keys.TableRow && r.Object == id })

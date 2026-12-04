@@ -191,8 +191,8 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 				"CREATE TABLE t (id INT64, PRIMARY KEY (id))",
 				"CREATE TABLE u (id INT64, PRIMARY KEY (id))",
 				"CREATE TABLE w (id INT64, n INT64, PRIMARY KEY (id))",
-				"INSERT INTO t VALUES (1)",
-				"INSERT INTO w VALUES (1, 0)",
+				"INSERT INTO t (id) VALUES (1)",
+				"INSERT INTO w (id, n) VALUES (1, 0)",
 			)); got.code != 0 {
 				t.Fatalf("the batch that creates the tables = %v, want its results", got)
 			}
@@ -219,28 +219,28 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 			for _, cc := range []conflictCase{
 				{
 					name:     "a scan, and an insert into its table",
-					a:        sqlBatch("SELECT * FROM t", "INSERT INTO u VALUES (1)"),
-					b:        sqlBatch("INSERT INTO t VALUES (2)"),
+					a:        sqlBatch("SELECT * FROM t", "INSERT INTO u (id) VALUES (1)"),
+					b:        sqlBatch("INSERT INTO t (id) VALUES (2)"),
 					conflict: true,
 					check:    wantSelect(1, 2),
 				},
 				{
 					name:  "a scan, and an insert into another table",
-					a:     sqlBatch("SELECT * FROM t", "INSERT INTO u VALUES (2)"),
-					b:     sqlBatch("INSERT INTO u VALUES (3)"),
+					a:     sqlBatch("SELECT * FROM t", "INSERT INTO u (id) VALUES (2)"),
+					b:     sqlBatch("INSERT INTO u (id) VALUES (3)"),
 					check: wantSelect(1, 2),
 				},
 				{
 					name:     "an insert, and an insert of its primary key",
-					a:        sqlBatch("INSERT INTO t VALUES (5)"),
-					b:        sqlBatch("INSERT INTO t VALUES (5)"),
+					a:        sqlBatch("INSERT INTO t (id) VALUES (5)"),
+					b:        sqlBatch("INSERT INTO t (id) VALUES (5)"),
 					conflict: true,
 					check:    wantReasonOf(connect.CodeAlreadyExists, "UNIQUE_VIOLATION"),
 				},
 				{
 					name:  "an insert, and an insert of another primary key",
-					a:     sqlBatch("INSERT INTO t VALUES (6)"),
-					b:     sqlBatch("INSERT INTO t VALUES (7)"),
+					a:     sqlBatch("INSERT INTO t (id) VALUES (6)"),
+					b:     sqlBatch("INSERT INTO t (id) VALUES (7)"),
 					check: wantCommit,
 				},
 				{
@@ -253,13 +253,13 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 				{
 					name:  "a create, and an insert",
 					a:     sqlBatch("CREATE TABLE y (id INT64, PRIMARY KEY (id))"),
-					b:     sqlBatch("INSERT INTO t VALUES (8)"),
+					b:     sqlBatch("INSERT INTO t (id) VALUES (8)"),
 					check: wantCommit,
 				},
 				{
 					name:  "a scan narrowed by the primary key, and an insert of another key",
-					a:     sqlBatch("SELECT * FROM t WHERE id = 1", "INSERT INTO u VALUES (5)"),
-					b:     sqlBatch("INSERT INTO t VALUES (30)"),
+					a:     sqlBatch("SELECT * FROM t WHERE id = 1", "INSERT INTO u (id) VALUES (5)"),
+					b:     sqlBatch("INSERT INTO t (id) VALUES (30)"),
 					check: wantSelect(1),
 				},
 				{
@@ -272,46 +272,46 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 				{
 					name:  "an update narrowed by the primary key, and an insert of another key",
 					a:     sqlBatch("UPDATE w SET n = n + 1 WHERE id = 1"),
-					b:     sqlBatch("INSERT INTO w VALUES (2, 0)"),
+					b:     sqlBatch("INSERT INTO w (id, n) VALUES (2, 0)"),
 					check: wantW(1, [2]int64{1, 12}, [2]int64{2, 0}),
 				},
 				{
 					name:     "a delete of a range, and an insert into the range",
 					a:        sqlBatch("DELETE FROM w WHERE id >= 2"),
-					b:        sqlBatch("INSERT INTO w VALUES (11, 0)"),
+					b:        sqlBatch("INSERT INTO w (id, n) VALUES (11, 0)"),
 					conflict: true,
 					check:    wantW(2, [2]int64{1, 12}),
 				},
 				{
 					name:  "a delete narrowed by the primary key, and an insert of another key",
 					a:     sqlBatch("DELETE FROM w WHERE id = 1"),
-					b:     sqlBatch("INSERT INTO w VALUES (3, 0)"),
+					b:     sqlBatch("INSERT INTO w (id, n) VALUES (3, 0)"),
 					check: wantW(1, [2]int64{3, 0}),
 				},
 				{
 					name:     "a batch that only reads, and an insert into its table",
 					a:        sqlBatch("SELECT * FROM u"),
-					b:        sqlBatch("INSERT INTO u VALUES (4)"),
+					b:        sqlBatch("INSERT INTO u (id) VALUES (4)"),
 					readOnly: true,
 					check:    wantSelect(1, 2, 3, 5),
 				},
 				{
 					name:     "a scan narrowed by the primary key, and a truncate of its table",
-					a:        sqlBatch("SELECT * FROM t WHERE id = 1", "INSERT INTO w VALUES (20, 0)"),
+					a:        sqlBatch("SELECT * FROM t WHERE id = 1", "INSERT INTO w (id, n) VALUES (20, 0)"),
 					b:        sqlBatch("TRUNCATE TABLE t"),
 					conflict: true,
 					check:    wantSelect(),
 				},
 				{
 					name:  "a scan, and a truncate of another table",
-					a:     sqlBatch("SELECT * FROM u", "INSERT INTO w VALUES (21, 0)"),
+					a:     sqlBatch("SELECT * FROM u", "INSERT INTO w (id, n) VALUES (21, 0)"),
 					b:     sqlBatch("TRUNCATE TABLE t"),
 					check: wantSelect(1, 2, 3, 4, 5),
 				},
 				{
 					name: "a truncate, and an insert into its table",
 					a:    sqlBatch("TRUNCATE TABLE u"),
-					b:    sqlBatch("INSERT INTO u VALUES (6)"),
+					b:    sqlBatch("INSERT INTO u (id) VALUES (6)"),
 					check: func(t *testing.T, got outcome, res *osmiav1.ExecuteTxResponse) {
 						t.Helper()
 						wantCommit(t, got, res)
@@ -360,7 +360,7 @@ func TestAQueryDoesNotWaitForABatchAndReadsTheLastCommit(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch("CREATE TABLE t (id INT64, PRIMARY KEY (id))", "INSERT INTO t VALUES (1)")); got.code != 0 {
+			if got := cl.executeTx(t, sqlBatch("CREATE TABLE t (id INT64, PRIMARY KEY (id))", "INSERT INTO t (id) VALUES (1)")); got.code != 0 {
 				t.Fatalf("the batch that creates the table = %v, want its results", got)
 			}
 			read := func(what string, ids ...int64) {
@@ -372,7 +372,7 @@ func TestAQueryDoesNotWaitForABatchAndReadsTheLastCommit(t *testing.T) {
 			}
 			got, _ := heldBatch(t, cl, control, sqlBatch("SELECT * FROM t"), func() {
 				read("while a batch waits", 1)
-				if got := cl.executeTx(t, sqlBatch("INSERT INTO t VALUES (2)")); got.code != 0 {
+				if got := cl.executeTx(t, sqlBatch("INSERT INTO t (id) VALUES (2)")); got.code != 0 {
 					t.Fatalf("batch B = %v, want its results", got)
 				}
 				read("after the commit of B", 1, 2)

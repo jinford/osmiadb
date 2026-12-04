@@ -54,7 +54,7 @@ func TestSystemViewsListTheDefinitions(t *testing.T) {
 				sqlStep(createViewDocs),
 				sqlStep("CREATE INDEX by_total ON docs (total DESC, id)"),
 				sqlStep("CREATE INDEX by_tags ON docs (tags)"),
-				sqlStep("INSERT INTO docs VALUES ('a', 1, 2.50, ARRAY['x']), ('b', 2, NULL, ARRAY[])"),
+				sqlStep("INSERT INTO docs (tenant_id, id, total, tags) VALUES ('a', 1, 2.50, ARRAY['x']), ('b', 2, NULL, ARRAY[])"),
 				sqlStep(createViewPlans),
 			)
 			str, u64, null := stringValue, uint64Value, nullValue
@@ -104,7 +104,7 @@ func TestSystemTableTenantsShowsTheTenantsOfTheTransaction(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createViewDocs), sqlStep(createViewPlans), sqlStep("INSERT INTO plans VALUES (1, 'p')"))
+			cl.batch(t, sqlStep(createViewDocs), sqlStep(createViewPlans), sqlStep("INSERT INTO plans (id, name) VALUES (1, 'p')"))
 			cl.batchIn(t, "a", sqlStep("INSERT INTO docs (id, total, tags) VALUES (1, NULL, ARRAY[]), (2, 1, ARRAY['y'])"))
 			cl.batchIn(t, "b", sqlStep("INSERT INTO docs (id, total, tags) VALUES (3, NULL, ARRAY[])"))
 
@@ -171,8 +171,8 @@ func TestSystemViewsAreReadOnly(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			readOnly := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
 			for _, sql := range []string{
-				"INSERT INTO system.schemas VALUES ('x', FALSE)",
-				"INSERT INTO system.schemas SELECT * FROM system.schemas",
+				"INSERT INTO system.schemas (schema_name, built_in) VALUES ('x', FALSE)",
+				"INSERT INTO system.schemas (schema_name, built_in) SELECT * FROM system.schemas",
 				"UPDATE system.tables SET row_count = 0",
 				"DELETE FROM system.columns",
 				"TRUNCATE TABLE system.indexes",
@@ -253,7 +253,7 @@ func TestAReadOfASystemViewDecidesNoConflict(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep(createViewDocs), sqlStep(createViewPlans), sqlStep("INSERT INTO plans VALUES (1, 'p')"))
+		cl.batch(t, sqlStep(createViewDocs), sqlStep(createViewPlans), sqlStep("INSERT INTO plans (id, name) VALUES (1, 'p')"))
 
 		tx := cl.begin(t, &osmiav1.BeginTx{})
 		for _, v := range []string{"schemas", "tables", "table_tenants", "columns", "indexes", "constraints", "server"} {
@@ -261,9 +261,9 @@ func TestAReadOfASystemViewDecidesNoConflict(t *testing.T) {
 		}
 		explain := tx.run(t, sqlStep("EXPLAIN SELECT * FROM system.tables WHERE EXISTS (SELECT 1 FROM system.columns)"))
 		checkResult(t, "EXPLAIN of a query of views", explain, explainColumns, nil, true)
-		cl.batch(t, sqlStep("CREATE TABLE later (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO plans VALUES (2, 'q')"))
+		cl.batch(t, sqlStep("CREATE TABLE later (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO plans (id, name) VALUES (2, 'q')"))
 		cl.batchIn(t, "a", sqlStep("INSERT INTO docs (id, total, tags) VALUES (1, NULL, ARRAY[])"))
-		tx.run(t, sqlStep("INSERT INTO plans VALUES (3, 'r')"))
+		tx.run(t, sqlStep("INSERT INTO plans (id, name) VALUES (3, 'r')"))
 		if got := tx.commit(t); got.code != 0 {
 			t.Fatalf("the commit of the transaction that read the views = %v, want committed", got)
 		}

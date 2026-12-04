@@ -931,15 +931,17 @@ func forEachIn[T any](lists [][]T, fn func([]T) bool) bool {
 // precTable returns the statements that create the table of the test and
 // its row.
 func precTable() []*osmiav1.SqlStep {
+	names := []string{"id"}
 	cols := []string{"id INT64"}
 	vals := []string{"1"}
 	for _, c := range precColumns {
+		names = append(names, c.name)
 		cols = append(cols, c.name+" "+c.sqlType)
 		vals = append(vals, c.literal)
 	}
 	return []*osmiav1.SqlStep{
 		sqlStep("CREATE TABLE p (" + strings.Join(cols, ", ") + ", PRIMARY KEY (id))"),
-		sqlStep("INSERT INTO p VALUES (" + strings.Join(vals, ", ") + ")"),
+		sqlStep("INSERT INTO p (" + strings.Join(names, ", ") + ") VALUES (" + strings.Join(vals, ", ") + ")"),
 	}
 }
 

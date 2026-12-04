@@ -230,7 +230,7 @@ func TestSelectFiltersSortsAndLimitsTheRows(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t,
 				sqlStep(createItems),
-				sqlStep("INSERT INTO items VALUES (1, 'b', 5), (2, 'a', NULL), (3, 'c', 5), (4, 'a', 1), (5, 'B', 7)"),
+				sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'b', 5), (2, 'a', NULL), (3, 'c', 5), (4, 'a', 1), (5, 'B', 7)"),
 			)
 			ids := func(ids ...int64) []*osmiav1.Row {
 				rows := make([]*osmiav1.Row, len(ids))

@@ -20,14 +20,14 @@ func TestTheRowThatAnUpsertWouldInsertMeetsTheRulesOfTheTable(t *testing.T) {
 	l := startLeader(t, e)
 	batch(t, l,
 		step("CREATE TABLE items (id INT64, name STRING, qty INT64, PRIMARY KEY (id), CONSTRAINT qty_min CHECK (qty >= 0))"),
-		step("INSERT INTO items VALUES (1, 'a', 1)"),
+		step("INSERT INTO items (id, name, qty) VALUES (1, 'a', 1)"),
 	)
 	for _, c := range []struct {
 		sql  string
 		want reasons.Error
 	}{
-		{"INSERT INTO items VALUES (1, 'a', -1) ON CONFLICT (id) DO NOTHING", reasons.CheckViolation},
-		{"INSERT INTO items VALUES (1, 'a', -1) ON CONFLICT (id) DO UPDATE SET qty = 2", reasons.CheckViolation},
+		{"INSERT INTO items (id, name, qty) VALUES (1, 'a', -1) ON CONFLICT (id) DO NOTHING", reasons.CheckViolation},
+		{"INSERT INTO items (id, name, qty) VALUES (1, 'a', -1) ON CONFLICT (id) DO UPDATE SET qty = 2", reasons.CheckViolation},
 		{"INSERT INTO items (id, qty) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET qty = items.qty + excluded.qty", reasons.NotNullViolation},
 	} {
 		_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step(c.sql)}, nil, nil)
@@ -100,7 +100,7 @@ func TestAnUpsertNumbersTheRowsThatItInserts(t *testing.T) {
 // none, and the rows of its query count only while it decides them.
 func TestAnUpsertCountsTheKeysOfItsRows(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, step("CREATE TABLE kv (k STRING, v INT64, PRIMARY KEY (k))"), step("INSERT INTO kv VALUES ('a', 1)"))
+	batch(t, l, step("CREATE TABLE kv (k STRING, v INT64, PRIMARY KEY (k))"), step("INSERT INTO kv (k, v) VALUES ('a', 1)"))
 	def := tableOf(t, l, "kv")
 	var keys int64
 	for _, k := range []string{"a", "bb"} {
@@ -115,8 +115,8 @@ func TestAnUpsertCountsTheKeysOfItsRows(t *testing.T) {
 		sql  string
 		want int64
 	}{
-		{"INSERT INTO kv VALUES ('a', 2), ('bb', 3) ON CONFLICT (k) DO UPDATE SET v = excluded.v", keys},
-		{"INSERT INTO kv SELECT k, v FROM kv ON CONFLICT (k) DO NOTHING", 0},
+		{"INSERT INTO kv (k, v) VALUES ('a', 2), ('bb', 3) ON CONFLICT (k) DO UPDATE SET v = excluded.v", keys},
+		{"INSERT INTO kv (k, v) SELECT k, v FROM kv ON CONFLICT (k) DO NOTHING", 0},
 	} {
 		parsed, err := parse(c.sql, 0, statements.RpcTransaction, tenant.ID{})
 		if err != nil {
@@ -145,9 +145,9 @@ func TestAnUpsertFollowsTheLinksOfBothRows(t *testing.T) {
 	batch(t, l,
 		step("CREATE TABLE shelves (tenant_id STRING, id INT64, name STRING, PRIMARY KEY (id)) TENANT BY tenant_id"),
 		step("CREATE TABLE stock (tenant_id STRING, id INT64, shelf REF(shelves), label Nullable(STRING), PRIMARY KEY (id)) TENANT BY tenant_id"),
-		step("INSERT INTO shelves VALUES ('a', 1, 'a1'), ('b', 1, 'b1'), ('a', 2, 'a2'), ('b', 2, 'b2')"),
-		step("INSERT INTO stock VALUES ('a', 1, 1, NULL), ('b', 1, 1, NULL)"),
+		step("INSERT INTO shelves (tenant_id, id, name) VALUES ('a', 1, 'a1'), ('b', 1, 'b1'), ('a', 2, 'a2'), ('b', 2, 'b2')"),
+		step("INSERT INTO stock (tenant_id, id, shelf, label) VALUES ('a', 1, 1, NULL), ('b', 1, 1, NULL)"),
 	)
-	res := batch(t, l, step("INSERT INTO stock VALUES ('a', 1, 2, NULL), ('b', 1, 2, NULL) ON CONFLICT (id) DO UPDATE SET label = stock.shelf.name || '>' || excluded.shelf.name, shelf = excluded.shelf RETURNING tenant_id, label, shelf.name"))
+	res := batch(t, l, step("INSERT INTO stock (tenant_id, id, shelf, label) VALUES ('a', 1, 2, NULL), ('b', 1, 2, NULL) ON CONFLICT (id) DO UPDATE SET label = stock.shelf.name || '>' || excluded.shelf.name, shelf = excluded.shelf RETURNING tenant_id, label, shelf.name"))
 	wantRows(t, "RETURNING", res[0], [][]types.Value{{str("a"), str("a1>a2"), str("a2")}, {str("b"), str("b1>b2"), str("b2")}})
 }

@@ -127,9 +127,9 @@ func TestAnUpsertFindsTheRowOfAUniqueConstraint(t *testing.T) {
 			want := []*osmiav1.Row{login3(stringValue("a"), "A2", 2), login3(nullValue(), "N", 1), login3(nullValue(), "N", 1), login3(stringValue("b"), "B", 1)}
 			cl.checkBoth(t, "SELECT email, name, logins FROM users", nil, nameColumns, want, false)
 
-			cl.fails(t, wantUniqueViolation("public.users", "_pkey"), sqlStep("INSERT INTO users VALUES (1, 'c', 'C', 1) ON CONFLICT (email) DO NOTHING"))
+			cl.fails(t, wantUniqueViolation("public.users", "_pkey"), sqlStep("INSERT INTO users (id, email, name, logins) VALUES (1, 'c', 'C', 1) ON CONFLICT (email) DO NOTHING"))
 			cl.fails(t, wantUniqueViolation("public.users", "_email_key"), sqlStep("INSERT INTO users (email, name, logins) VALUES ('a', 'A', 1) ON CONFLICT (email) DO UPDATE SET email = 'b'"))
-			r := cl.batch(t, sqlStep("INSERT INTO users VALUES (1, 'c', 'C', 1), (100, 'b', 'B', 1) ON CONFLICT DO NOTHING"))
+			r := cl.batch(t, sqlStep("INSERT INTO users (id, email, name, logins) VALUES (1, 'c', 'C', 1), (100, 'b', 'B', 1) ON CONFLICT DO NOTHING"))
 			if r[0].GetCount() != 0 {
 				t.Errorf("DO NOTHING of rows that conflict on the primary key and on email has the count %d, want 0", r[0].GetCount())
 			}
@@ -159,7 +159,7 @@ func TestAnUpsertKeepsTheRulesOfTheTable(t *testing.T) {
 			cl.batch(t,
 				sqlStep("CREATE TABLE shelves (id INT64, PRIMARY KEY (id))"),
 				sqlStep("CREATE TABLE stock (id INT64, shelf REF(shelves), price INT64, qty INT64, total INT64 AS (price * qty) STORED, PRIMARY KEY (id), CONSTRAINT qty_min CHECK (qty >= 0))"),
-				sqlStep("INSERT INTO shelves VALUES (1), (2)"),
+				sqlStep("INSERT INTO shelves (id) VALUES (1), (2)"),
 				sqlStep("INSERT INTO stock (id, shelf, price, qty) VALUES (1, 1, 10, 5)"),
 			)
 			columns := []*osmiav1.Column{{Name: "qty", Type: "INT64"}, {Name: "total", Type: "INT64"}, {Name: "price", Type: "INT64"}}
@@ -171,8 +171,8 @@ func TestAnUpsertKeepsTheRulesOfTheTable(t *testing.T) {
 			cl.fails(t, wantReferenceViolation("public.stock", "shelf"), sqlStep("INSERT INTO stock (id, shelf, price, qty) VALUES (2, 9, 20, 3) ON CONFLICT (id) DO NOTHING"))
 			cl.batch(t, sqlStep("INSERT INTO stock (id, shelf, price, qty) VALUES (1, 9, 20, 3) ON CONFLICT (id) DO UPDATE SET qty = 7"))
 
-			cl.fails(t, wantLinked("stock.shelf"), sqlStep("INSERT INTO shelves VALUES (2) ON CONFLICT (id) DO UPDATE SET id = 3"))
-			cl.batch(t, sqlStep("INSERT INTO shelves VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 3"))
+			cl.fails(t, wantLinked("stock.shelf"), sqlStep("INSERT INTO shelves (id) VALUES (2) ON CONFLICT (id) DO UPDATE SET id = 3"))
+			cl.batch(t, sqlStep("INSERT INTO shelves (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 3"))
 
 			want := []*osmiav1.Row{values(int64Value(1), int64Value(2), int64Value(7), int64Value(70))}
 			cl.checkBoth(t, "SELECT id, shelf, qty, total FROM stock", nil, []*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "shelf", Type: "REF(public.shelves)"}, {Name: "qty", Type: "INT64"}, {Name: "total", Type: "INT64"}}, want, false)
@@ -190,7 +190,7 @@ func TestAnUpsertKeepsTheRulesOfTheTable(t *testing.T) {
 			}{
 				{"EXPLAIN INSERT INTO stock (id, shelf, price, qty) VALUES (1, 2, 20, 3) ON CONFLICT (id) DO NOTHING", []*osmiav1.Row{target}},
 				{"EXPLAIN INSERT INTO stock (id, shelf, price, qty) VALUES (1, 2, 20, 3) ON CONFLICT (id) DO UPDATE SET qty = 1", []*osmiav1.Row{target}},
-				{"EXPLAIN INSERT INTO shelves VALUES (2) ON CONFLICT (id) DO UPDATE SET id = 3", []*osmiav1.Row{check("stock", "REF", "shelf", "shelf")}},
+				{"EXPLAIN INSERT INTO shelves (id) VALUES (2) ON CONFLICT (id) DO UPDATE SET id = 3", []*osmiav1.Row{check("stock", "REF", "shelf", "shelf")}},
 			} {
 				cl.checkBoth(t, q.sql, nil, explainColumns, q.want, true)
 			}
@@ -221,25 +221,25 @@ func TestAnUpsertChecksItsConflictTargetAndItsSet(t *testing.T) {
 				sql  string
 				want failure
 			}{
-				{"INSERT INTO pairs VALUES (1, 2, 3) ON CONFLICT DO UPDATE SET c = 4", invalid},
-				{"INSERT INTO pairs VALUES (1, 2, 3) ON CONFLICT (a) DO UPDATE SET c = 4", invalid},
-				{"INSERT INTO pairs VALUES (1, 2, 3) ON CONFLICT (a, b, c) DO NOTHING", invalid},
-				{"INSERT INTO pairs VALUES (1, 2, 3) ON CONFLICT (a, a, b) DO NOTHING", invalid},
-				{"INSERT INTO pairs VALUES (1, 2, 3) ON CONFLICT (a, nope) DO NOTHING", failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "column", "objectName": "pairs.nope"}}},
-				{"INSERT INTO pairs VALUES (1, 2, 3) ON CONFLICT (b, a) DO UPDATE SET d = 4", invalid},
-				{"INSERT INTO pairs VALUES (1, 2, 3) ON CONFLICT (b, a) DO UPDATE SET c = 4, c = 5", invalid},
-				{"INSERT INTO pairs VALUES (1, 2, 3) ON CONFLICT (c) DO UPDATE SET c = c + 1", invalid},
-				{"INSERT INTO pairs VALUES (1, 2, 3) ON CONFLICT (c) DO UPDATE SET nope = 1", failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "column", "objectName": "pairs.nope"}}},
-				{"INSERT INTO pairs VALUES (1, 2, 3) ON CONFLICT (c) DO UPDATE SET c = TRUE", failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: map[string]string{"sqlOffset": "69"}}},
-				{"INSERT INTO excluded VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET n = 3", invalid},
+				{"INSERT INTO pairs (a, b, c) VALUES (1, 2, 3) ON CONFLICT DO UPDATE SET c = 4", invalid},
+				{"INSERT INTO pairs (a, b, c) VALUES (1, 2, 3) ON CONFLICT (a) DO UPDATE SET c = 4", invalid},
+				{"INSERT INTO pairs (a, b, c) VALUES (1, 2, 3) ON CONFLICT (a, b, c) DO NOTHING", invalid},
+				{"INSERT INTO pairs (a, b, c) VALUES (1, 2, 3) ON CONFLICT (a, a, b) DO NOTHING", invalid},
+				{"INSERT INTO pairs (a, b, c) VALUES (1, 2, 3) ON CONFLICT (a, nope) DO NOTHING", failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "column", "objectName": "pairs.nope"}}},
+				{"INSERT INTO pairs (a, b, c) VALUES (1, 2, 3) ON CONFLICT (b, a) DO UPDATE SET d = 4", invalid},
+				{"INSERT INTO pairs (a, b, c) VALUES (1, 2, 3) ON CONFLICT (b, a) DO UPDATE SET c = 4, c = 5", invalid},
+				{"INSERT INTO pairs (a, b, c) VALUES (1, 2, 3) ON CONFLICT (c) DO UPDATE SET c = c + 1", invalid},
+				{"INSERT INTO pairs (a, b, c) VALUES (1, 2, 3) ON CONFLICT (c) DO UPDATE SET nope = 1", failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "column", "objectName": "pairs.nope"}}},
+				{"INSERT INTO pairs (a, b, c) VALUES (1, 2, 3) ON CONFLICT (c) DO UPDATE SET c = TRUE", failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: map[string]string{"sqlOffset": "79"}}},
+				{"INSERT INTO excluded (id, n) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET n = 3", invalid},
 			} {
 				cl.fails(t, tc.want, sqlStep(tc.sql))
 			}
 			cl.batch(t,
-				sqlStep("INSERT INTO pairs VALUES (1, 2, 3)"),
-				sqlStep("INSERT INTO pairs VALUES (2, 1, 3) ON CONFLICT (c) DO UPDATE SET c = pairs.c + excluded.c"),
-				sqlStep("INSERT INTO pairs VALUES (1, 2, 0) ON CONFLICT (b, a) DO UPDATE SET b = 5"),
-				sqlStep("INSERT INTO excluded VALUES (1, 2) ON CONFLICT (id) DO NOTHING"),
+				sqlStep("INSERT INTO pairs (a, b, c) VALUES (1, 2, 3)"),
+				sqlStep("INSERT INTO pairs (a, b, c) VALUES (2, 1, 3) ON CONFLICT (c) DO UPDATE SET c = pairs.c + excluded.c"),
+				sqlStep("INSERT INTO pairs (a, b, c) VALUES (1, 2, 0) ON CONFLICT (b, a) DO UPDATE SET b = 5"),
+				sqlStep("INSERT INTO excluded (id, n) VALUES (1, 2) ON CONFLICT (id) DO NOTHING"),
 			)
 			cl.checkBoth(t, "SELECT a, b, c, d FROM pairs", nil, []*osmiav1.Column{{Name: "a", Type: "INT64"}, {Name: "b", Type: "INT64"}, {Name: "c", Type: "INT64"}, {Name: "d", Type: "INT64"}},
 				[]*osmiav1.Row{values(int64Value(1), int64Value(5), int64Value(6), int64Value(7))}, false)
@@ -266,8 +266,8 @@ func TestConcurrentUpsertsOfOneKeyChangeTheRowOfTheOther(t *testing.T) {
 				sqlStep("CREATE TABLE tags (id INT64, label STRING, n INT64, PRIMARY KEY (id), UNIQUE (label))"),
 			)
 			for _, tc := range []struct{ a, b, read string }{
-				{"INSERT INTO hits VALUES ('p', 1) ON CONFLICT (page) DO UPDATE SET n = hits.n + excluded.n", "INSERT INTO hits VALUES ('p', 10) ON CONFLICT (page) DO UPDATE SET n = hits.n + excluded.n", "SELECT n FROM hits"},
-				{"INSERT INTO tags VALUES (1, 't', 1) ON CONFLICT (label) DO UPDATE SET n = tags.n + excluded.n", "INSERT INTO tags VALUES (2, 't', 10) ON CONFLICT (label) DO UPDATE SET n = tags.n + excluded.n", "SELECT n FROM tags WHERE id = 2"},
+				{"INSERT INTO hits (page, n) VALUES ('p', 1) ON CONFLICT (page) DO UPDATE SET n = hits.n + excluded.n", "INSERT INTO hits (page, n) VALUES ('p', 10) ON CONFLICT (page) DO UPDATE SET n = hits.n + excluded.n", "SELECT n FROM hits"},
+				{"INSERT INTO tags (id, label, n) VALUES (1, 't', 1) ON CONFLICT (label) DO UPDATE SET n = tags.n + excluded.n", "INSERT INTO tags (id, label, n) VALUES (2, 't', 10) ON CONFLICT (label) DO UPDATE SET n = tags.n + excluded.n", "SELECT n FROM tags WHERE id = 2"},
 			} {
 				// The first round inserts the row, and the second changes it.
 				for _, want := range []int64{11, 22} {
@@ -297,7 +297,7 @@ func TestConcurrentInteractiveUpsertsOfOneKeyConflict(t *testing.T) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
 		cl.batch(t, sqlStep("CREATE TABLE hits (page STRING, n INT64, PRIMARY KEY (page))"))
-		const hit = "INSERT INTO hits VALUES ('p', 1) ON CONFLICT (page) DO UPDATE SET n = hits.n + excluded.n RETURNING n"
+		const hit = "INSERT INTO hits (page, n) VALUES ('p', 1) ON CONFLICT (page) DO UPDATE SET n = hits.n + excluded.n RETURNING n"
 		first := cl.begin(t, &osmiav1.BeginTx{})
 		second := cl.begin(t, &osmiav1.BeginTx{})
 		nColumn := []*osmiav1.Column{{Name: "n", Type: "INT64"}}

@@ -243,7 +243,7 @@ func TestTheRecordOfTheReadsOfATransactionHasALimit(t *testing.T) {
 				}
 				req := sqlBatch("SELECT * FROM empty")
 				for _, id := range ids {
-					req.Statements = append(req.Statements, &osmiav1.SqlStep{Sql: "INSERT INTO keys VALUES (?)", Params: []*osmiav1.Value{stringValue(id)}})
+					req.Statements = append(req.Statements, &osmiav1.SqlStep{Sql: "INSERT INTO keys (id) VALUES (?)", Params: []*osmiav1.Value{stringValue(id)}})
 				}
 				got, res := cl.executeTxResponse(t, req)
 				if over == 0 {

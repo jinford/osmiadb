@@ -87,8 +87,8 @@ func fillGone(t *testing.T, lead *queryprocessor.Processor) []string {
 			kept, gone := letters(rnd, bodyBytes), letters(rnd, bodyBytes)
 			bodies = append(bodies, gone)
 			steps = append(steps,
-				queryprocessor.Step{SQL: "INSERT INTO kept VALUES (?, ?)", Params: []types.Value{id, types.StringValue(kept)}},
-				queryprocessor.Step{SQL: "INSERT INTO gone VALUES (?, ?)", Params: []types.Value{id, types.StringValue(gone)}})
+				queryprocessor.Step{SQL: "INSERT INTO kept (id, body) VALUES (?, ?)", Params: []types.Value{id, types.StringValue(kept)}},
+				queryprocessor.Step{SQL: "INSERT INTO gone (id, body) VALUES (?, ?)", Params: []types.Value{id, types.StringValue(gone)}})
 		}
 		runBatch(t, lead, steps...)
 	}

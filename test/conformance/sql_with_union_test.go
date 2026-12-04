@@ -15,7 +15,7 @@ import (
 // joins.
 const (
 	createVals = "CREATE TABLE vals (id INT64, d DECIMAL(10, 2), j JSON, n Nullable(INT64), PRIMARY KEY (id))"
-	insertVals = `INSERT INTO vals VALUES (1, 1.50, JSON '{"a":1}', NULL), (2, 2.00, JSON '{"a":1.0}', 7), (3, 1.50, JSON '[1]', NULL)`
+	insertVals = `INSERT INTO vals (id, d, j, n) VALUES (1, 1.50, JSON '{"a":1}', NULL), (2, 2.00, JSON '{"a":1.0}', 7), (3, 1.50, JSON '[1]', NULL)`
 )
 
 // A query of WITH is a named query, which FROM reads as a table: by its
@@ -161,7 +161,7 @@ func TestAWithConflictsOnTheRangesThatItReads(t *testing.T) {
 			if got := cl.executeTx(t, sqlBatch(
 				"CREATE TABLE lines (order_id INT64, n INT64, PRIMARY KEY (order_id, n))",
 				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO lines VALUES (1, 1), (2, 1)",
+				"INSERT INTO lines (order_id, n) VALUES (1, 1), (2, 1)",
 			)); got.code != 0 {
 				t.Fatalf("the batch that creates the tables = %v, want its results", got)
 			}
@@ -175,27 +175,27 @@ func TestAWithConflictsOnTheRangesThatItReads(t *testing.T) {
 				{
 					name:     "a query of WITH of one order, and an insert of a line of the order",
 					a:        sqlBatch(named),
-					b:        sqlBatch("INSERT INTO lines VALUES (1, 2)"),
+					b:        sqlBatch("INSERT INTO lines (order_id, n) VALUES (1, 2)"),
 					conflict: true,
 					check:    wantSelect(11, 12),
 				},
 				{
 					name:  "a query of WITH of one order, and an insert of a line of another order",
 					a:     sqlBatch(named),
-					b:     sqlBatch("INSERT INTO lines VALUES (2, 2)"),
+					b:     sqlBatch("INSERT INTO lines (order_id, n) VALUES (2, 2)"),
 					check: wantSelect(11, 12),
 				},
 				{
 					name:  "a query of WITH that no item names, and an insert of a line",
 					a:     sqlBatch(unused),
-					b:     sqlBatch("INSERT INTO lines VALUES (3, 1)"),
+					b:     sqlBatch("INSERT INTO lines (order_id, n) VALUES (3, 1)"),
 					check: wantSelect(11),
 				},
 			} {
 				// Batch A writes a row of its own, so that its commit checks
 				// its reads.
 				log++
-				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log VALUES (?)", int64Value(log)))
+				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log (id) VALUES (?)", int64Value(log)))
 				got, res := heldBatch(t, cl, control, cc.a, func() {
 					if got := cl.executeTx(t, cc.b); got.code != 0 {
 						t.Fatalf("%s: batch B = %v, want its results", cc.name, got)
@@ -274,7 +274,7 @@ func TestUnionJoinsTheRowsOfItsSelects(t *testing.T) {
 			}
 			// INSERT ... SELECT writes the rows of a UNION, and a literal of
 			// each SELECT takes the type of its column of the table.
-			cl.batch(t, sqlStep("INSERT INTO vals SELECT id + 10, d, j, n FROM vals WHERE id = 1 UNION ALL SELECT 20, 3, JSON '1', 4"))
+			cl.batch(t, sqlStep("INSERT INTO vals (id, d, j, n) SELECT id + 10, d, j, n FROM vals WHERE id = 1 UNION ALL SELECT 20, 3, JSON '1', 4"))
 			cl.checkBoth(t, "SELECT id, d, n FROM vals WHERE id >= 10", nil, cols("id", "INT64", "d", "DECIMAL(10, 2)", "n", "Nullable(INT64)"),
 				[]*osmiav1.Row{values(i(11), dec("1.50"), null), values(i(20), dec("3.00"), i(4))}, false)
 			// LIMIT without ORDER BY stops the UNION after its rows.
@@ -362,14 +362,14 @@ func TestAUnionOverTheWorkingMemoryLimitFails(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
 			for id, body := range []string{first, second, third} {
-				cl.batch(t, sqlStep("INSERT INTO blobs VALUES (?, ?)", int64Value(int64(id+1)), stringValue(body)))
+				cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (?, ?)", int64Value(int64(id+1)), stringValue(body)))
 			}
 
 			const deduped = "WITH u AS (SELECT body FROM blobs UNION SELECT body FROM blobs WHERE id = 0) SELECT count(*) AS n FROM u"
 			countColumn := cols("n", "INT64")
 			cl.checkBoth(t, deduped, nil, countColumn, []*osmiav1.Row{values(int64Value(3))}, false)
 
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (4, 'dddd')"))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (4, 'dddd')"))
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
 			cl.fails(t, want, sqlStep(deduped))
 			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: deduped})

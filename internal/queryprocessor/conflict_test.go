@@ -129,7 +129,7 @@ func TestTheRecordKeepsEachReadWithItsStatementAndObject(t *testing.T) {
 
 	tab := tableOf(t, l, "t")
 	tx := begin(t, l)
-	runIn(t, tx, step("SELECT * FROM t"), step("INSERT INTO t VALUES (7)"))
+	runIn(t, tx, step("SELECT * FROM t"), step("INSERT INTO t (id) VALUES (7)"))
 	span := access.RowSpan(tab.ID)
 	key := rowKey(t, tab, 7)
 	got := tx.Reads()
@@ -164,25 +164,25 @@ func TestAConflictNeedsAWriteIntoARangeThatTheTransactionRead(t *testing.T) {
 		a, b     []Step
 		conflict bool
 	}{
-		{"a scan, and an insert into its table", []Step{step("SELECT * FROM t"), step("INSERT INTO u VALUES (1)")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, true},
-		{"a scan, and an insert into another table", []Step{step("SELECT * FROM t"), step("INSERT INTO u VALUES (1)")}, []Step{step("INSERT INTO u VALUES (2)")}, false},
-		{"an insert, and an insert of its key", []Step{step("INSERT INTO t VALUES (5, 'a')")}, []Step{step("INSERT INTO t VALUES (5, 'b')")}, true},
-		{"an insert, and an insert of another key", []Step{step("INSERT INTO t VALUES (5, 'a')")}, []Step{step("INSERT INTO t VALUES (6, 'b')")}, false},
+		{"a scan, and an insert into its table", []Step{step("SELECT * FROM t"), step("INSERT INTO u (id) VALUES (1)")}, []Step{step("INSERT INTO t (id, name) VALUES (2, 'b')")}, true},
+		{"a scan, and an insert into another table", []Step{step("SELECT * FROM t"), step("INSERT INTO u (id) VALUES (1)")}, []Step{step("INSERT INTO u (id) VALUES (2)")}, false},
+		{"an insert, and an insert of its key", []Step{step("INSERT INTO t (id, name) VALUES (5, 'a')")}, []Step{step("INSERT INTO t (id, name) VALUES (5, 'b')")}, true},
+		{"an insert, and an insert of another key", []Step{step("INSERT INTO t (id, name) VALUES (5, 'a')")}, []Step{step("INSERT INTO t (id, name) VALUES (6, 'b')")}, false},
 		{"a create, and a create of its name", []Step{step("CREATE TABLE x (id INT64, PRIMARY KEY (id))")}, []Step{step("CREATE TABLE x (k STRING, PRIMARY KEY (k))")}, true},
-		{"a create, and an insert", []Step{step("CREATE TABLE x (id INT64, PRIMARY KEY (id))")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
-		{"a scan by the primary key, and an insert of another key", []Step{step("SELECT * FROM t WHERE id = 1"), step("INSERT INTO u VALUES (1)")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
+		{"a create, and an insert", []Step{step("CREATE TABLE x (id INT64, PRIMARY KEY (id))")}, []Step{step("INSERT INTO t (id, name) VALUES (2, 'b')")}, false},
+		{"a scan by the primary key, and an insert of another key", []Step{step("SELECT * FROM t WHERE id = 1"), step("INSERT INTO u (id) VALUES (1)")}, []Step{step("INSERT INTO t (id, name) VALUES (2, 'b')")}, false},
 		{"an update by the primary key, and an update of its row", []Step{step("UPDATE t SET name = 'x' WHERE id = 1")}, []Step{step("UPDATE t SET name = 'y' WHERE id = 1")}, true},
-		{"an update by the primary key, and an insert of another key", []Step{step("UPDATE t SET name = 'x' WHERE id = 1")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
-		{"a delete of a range, and an insert into the range", []Step{step("DELETE FROM t WHERE id >= 1")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, true},
-		{"a delete by the primary key, and an insert of another key", []Step{step("DELETE FROM t WHERE id = 1")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
-		{"only reads, and an insert into its table", []Step{step("SELECT * FROM t")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
-		{"a scan by the primary key, and a truncate of its table", []Step{step("SELECT * FROM t WHERE id = 1"), step("INSERT INTO u VALUES (1)")}, []Step{step("TRUNCATE TABLE t")}, true},
-		{"a scan, and a truncate of another table", []Step{step("SELECT * FROM t"), step("INSERT INTO t VALUES (3, 'c')")}, []Step{step("TRUNCATE TABLE u")}, false},
-		{"a truncate, and an insert into its table", []Step{step("TRUNCATE TABLE t")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
+		{"an update by the primary key, and an insert of another key", []Step{step("UPDATE t SET name = 'x' WHERE id = 1")}, []Step{step("INSERT INTO t (id, name) VALUES (2, 'b')")}, false},
+		{"a delete of a range, and an insert into the range", []Step{step("DELETE FROM t WHERE id >= 1")}, []Step{step("INSERT INTO t (id, name) VALUES (2, 'b')")}, true},
+		{"a delete by the primary key, and an insert of another key", []Step{step("DELETE FROM t WHERE id = 1")}, []Step{step("INSERT INTO t (id, name) VALUES (2, 'b')")}, false},
+		{"only reads, and an insert into its table", []Step{step("SELECT * FROM t")}, []Step{step("INSERT INTO t (id, name) VALUES (2, 'b')")}, false},
+		{"a scan by the primary key, and a truncate of its table", []Step{step("SELECT * FROM t WHERE id = 1"), step("INSERT INTO u (id) VALUES (1)")}, []Step{step("TRUNCATE TABLE t")}, true},
+		{"a scan, and a truncate of another table", []Step{step("SELECT * FROM t"), step("INSERT INTO t (id, name) VALUES (3, 'c')")}, []Step{step("TRUNCATE TABLE u")}, false},
+		{"a truncate, and an insert into its table", []Step{step("TRUNCATE TABLE t")}, []Step{step("INSERT INTO t (id, name) VALUES (2, 'b')")}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l := newEnv(t, true).start(t, &fixedClock{t0})
-			batch(t, l, step("CREATE TABLE t (id INT64, name STRING, PRIMARY KEY (id))"), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO t VALUES (1, 'a')"))
+			batch(t, l, step("CREATE TABLE t (id INT64, name STRING, PRIMARY KEY (id))"), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO t (id, name) VALUES (1, 'a')"))
 			a := begin(t, l)
 			runIn(t, a, c.a...)
 			batch(t, l, c.b...)
@@ -205,13 +205,13 @@ func TestAConflictNeedsAWriteIntoARangeThatTheTransactionRead(t *testing.T) {
 // again alone, on the state with the commit, and commits.
 func TestAConflictingBatchRunsAgainAlone(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO t VALUES (1, 'a', NULL)"))
-	steps := []Step{step("SELECT * FROM t"), step("INSERT INTO u VALUES (1)")}
+	batch(t, l, step(createT), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+	steps := []Step{step("SELECT * FROM t"), step("INSERT INTO u (id) VALUES (1)")}
 	a := begin(t, l)
 	if res := runIn(t, a, steps...); len(res[0].Rows) != 1 {
 		t.Fatalf("the first run of A read %d rows, want 1", len(res[0].Rows))
 	}
-	batch(t, l, step("INSERT INTO t VALUES (2, 'b', NULL)"))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)"))
 	if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, errConflict) {
 		t.Fatalf("the commit of A = %v, want a conflict", err)
 	}
@@ -345,12 +345,12 @@ func TestACommitAfterAChangeOfTheCatalogIsBuiltAgain(t *testing.T) {
 		// conflict is true when the commit conflicts.
 		conflict bool
 	}{
-		{"a write of rows", []Step{step("INSERT INTO t VALUES (2, 'b', NULL)")}, false},
-		{"a write of rows and a read of the name", []Step{step("INSERT INTO t VALUES (2, 'b', NULL)"), step("DROP TABLE IF EXISTS u")}, true},
+		{"a write of rows", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)")}, false},
+		{"a write of rows and a read of the name", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)"), step("DROP TABLE IF EXISTS u")}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l := newEnv(t, true).start(t, &fixedClock{t0})
-			batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+			batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 			a := begin(t, l)
 			runIn(t, a, c.steps...)
 			batch(t, l, step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
@@ -394,7 +394,7 @@ func TestACommitAfterAChangeOfTheCatalogIsBuiltAgain(t *testing.T) {
 func TestAQueryRunsWithoutTheAdjudicator(t *testing.T) {
 	e := newEnv(t, true)
 	l := e.start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	r := newReader(e.log, stateViews{e.machine.Views()}, (&fixedClock{t0}).Now, nil)
 	parsed, err := parse("SELECT * FROM t", 0, statements.RpcQuery, tenant.ID{})
 	if err != nil {

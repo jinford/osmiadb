@@ -109,7 +109,7 @@ func TestAColumnOfEachTypeReturnsTheValuesOfItsParameters(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			const insert = "INSERT INTO every VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+			const insert = "INSERT INTO every (id, b, u, f, d, s, by, uu, ts, tz, dt, iv, j, a, m, ns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 			first := []*osmiav1.Value{
 				int64Value(1),
 				boolValue(true), uint64Value(math.MaxUint64), float64Value(-1.5e300), decimalValue("1.5"),
@@ -224,7 +224,7 @@ func TestAPrimaryKeyOfEachTypeKeepsTheOrderOfItsValues(t *testing.T) {
 				// The rows go in from the middle out, so that no order of the
 				// inserts is the order of the keys.
 				for _, j := range outOfOrder(len(kc.sent)) {
-					steps = append(steps, sqlStep("INSERT INTO "+table+" VALUES (?, ?)", kc.sent[j], int64Value(int64(j))))
+					steps = append(steps, sqlStep("INSERT INTO "+table+" (k, n) VALUES (?, ?)", kc.sent[j], int64Value(int64(j))))
 				}
 				cl.batch(t, steps...)
 				columns := []*osmiav1.Column{{Name: "k", Type: kc.typ}}
@@ -254,7 +254,7 @@ func TestAPrimaryKeyOfEachTypeKeepsTheOrderOfItsValues(t *testing.T) {
 			cl.checkBoth(t, "SELECT k FROM k3 WHERE k > ? ORDER BY k", []*osmiav1.Value{decimalValue("1000")}, dec, nil, true)
 			cl.checkBoth(t, "SELECT k FROM k3 WHERE k = ?", []*osmiav1.Value{decimalValue("1.251")}, dec, nil, true)
 			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.k3", "constraint": "_pkey"}},
-				sqlStep("INSERT INTO k3 VALUES (?, 9)", decimalValue("1.250")))
+				sqlStep("INSERT INTO k3 (k, n) VALUES (?, 9)", decimalValue("1.250")))
 		},
 	})
 }
@@ -400,7 +400,7 @@ func TestAParameterThatBreaksTheCheckOfItsTypeFails(t *testing.T) {
 
 // insertEvery inserts a row of the table every with a parameter for each
 // column.
-const insertEvery = "INSERT INTO every VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+const insertEvery = "INSERT INTO every (id, b, u, f, d, s, by, uu, ts, tz, dt, iv, j, a, m, ns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 // validEvery returns the values of a row of the table every.
 func validEvery() []*osmiav1.Value {
