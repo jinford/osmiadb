@@ -262,6 +262,20 @@ func TestRunFaultsReportsANullInAColumnThatDoesNotAllowNull(t *testing.T) {
 	runDefect(t, "null_in_not_null_column", "TX-5", harness.Size{ClockJumps: 40})
 }
 
+// TestRunFaultsReportsAnEntryThatAnUpdateKeeps runs clock jumps with a
+// defect of the entries: an UPDATE that changes the values of the columns
+// of an index, of a unique constraint, or of the key of a link keeps the
+// entry of the old values of the row. The load updates the indexed column
+// and the unique column of npTable, the column of apTable that its indexed
+// generated column follows, and the link of emTable, so the state check
+// reports TX-5 for an entry that no row gives. The check of the entries of
+// each commit reports TX-2 for the delete of the entry that the entry lacks.
+// About half of the runs of the clock jumps are runs on a server, and
+// almost every one of them meets the defect.
+func TestRunFaultsReportsAnEntryThatAnUpdateKeeps(t *testing.T) {
+	runDefect(t, "entry_kept_on_update", "TX-5", harness.Size{ClockJumps: 30})
+}
+
 // TestRunFaultsReportsAStatementThatIgnoresItsTenant runs clock jumps with a
 // defect of the statements: the tables of a statement of a transaction with
 // a tenant ID do not get the tenant ID. A read of a table with a tenant

@@ -12,6 +12,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // The rows of a table decide the entries of its indexes, of its unique
@@ -38,6 +39,11 @@ import (
 // conflicts when an entry after the snapshot wrote the definition of a
 // table that the transaction used, so the definitions that built the
 // entries are the definitions at the commit.
+
+// defectEntryKeptOnUpdate is the defect of the test-only build that makes a
+// change of a row keep the entries of the old row that the new row does not
+// have.
+const defectEntryKeptOnUpdate = "entry_kept_on_update"
 
 // entrySet is the entries of one index, one unique constraint, or the key
 // of one REF column of a table.
@@ -340,7 +346,7 @@ func without(a, b []writtenEntry) []writtenEntry {
 // removeEntries removes the entries of the sets of t that the change c
 // takes from its row. It passes each write through acct.
 func removeEntries(tx Txn, acct *account.Statement, t Table, sets []entrySet, c Change) error {
-	if len(sets) == 0 || c.Old == nil {
+	if len(sets) == 0 || c.Old == nil || c.New != nil && testport.Enabled && testport.Defect(defectEntryKeptOnUpdate) {
 		return nil
 	}
 	held := acct.Scope()
