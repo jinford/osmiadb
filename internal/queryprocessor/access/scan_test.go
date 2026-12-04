@@ -10,6 +10,7 @@ import (
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
@@ -147,7 +148,7 @@ func TestAScanReadsEachOfItsRangesInTheOrderOfTheKeys(t *testing.T) {
 	read := func(stop int, fail error) ([][2]types.Value, error) {
 		var got [][2]types.Value
 		m.reads = nil
-		err := Scan(m, statementAccount(t), tbl, r, func(row Row, _ int) (bool, error) {
+		err := Scan(m, statementAccount(t), tbl, r, nil, func(row Row, _ int) (bool, error) {
 			got = append(got, [2]types.Value{row.Values[0], row.Values[1]})
 			if len(got) == stop {
 				return false, fail
@@ -179,7 +180,7 @@ type recordingTxn struct {
 	reads [][2][]byte
 }
 
-func (m *recordingTxn) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+func (m *recordingTxn) Scan(src txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
 	m.reads = append(m.reads, [2][]byte{lower, upper})
-	return m.memTxn.Scan(lower, upper, fn)
+	return m.memTxn.Scan(src, lower, upper, fn)
 }

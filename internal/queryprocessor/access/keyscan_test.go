@@ -172,7 +172,7 @@ func TestAScanByAnEntryKeyPassesEachRowOfItsRangesOnce(t *testing.T) {
 				}
 			}
 			var got []int64
-			err := Scan(m, statement(t), read, rng, func(row Row, _ int) (bool, error) {
+			err := Scan(m, statement(t), read, rng, nil, func(row Row, _ int) (bool, error) {
 				got = append(got, row.Values[0].AsInt64())
 				return true, nil
 			})
@@ -219,7 +219,7 @@ func TestAScanThatCanMeetARowTwiceHoldsTheKeysOfItsRows(t *testing.T) {
 			t.Fatal(err)
 		}
 		n := 0
-		err := Scan(m, acct, tbl, Range{Key: Key{IndexKey, 3}, Columns: []Column{{Equal: [][]types.Value{c.equal}}}}, func(Row, int) (bool, error) {
+		err := Scan(m, acct, tbl, Range{Key: Key{IndexKey, 3}, Columns: []Column{{Equal: [][]types.Value{c.equal}}}}, nil, func(Row, int) (bool, error) {
 			n++
 			return true, nil
 		})
@@ -248,19 +248,19 @@ func TestAScanOfABrokenKeyFails(t *testing.T) {
 	}
 	pass := func(Row, int) (bool, error) { return true, nil }
 	bySA := Range{Key: Key{IndexKey, 1}, Columns: []Column{{Equal: [][]types.Value{{types.StringValue("a")}}}}}
-	if err := Scan(m, statement(t), tbl, bySA, pass); err != nil {
+	if err := Scan(m, statement(t), tbl, bySA, nil, pass); err != nil {
 		t.Fatalf("the scan by the index of a row = %v, want nil", err)
 	}
 	for name, r := range map[string]Range{
 		"an index that the table does not have":            {Key: Key{IndexKey, 9}},
 		"a unique constraint that the table does not have": {Key: Key{UniqueKey, 1}},
 	} {
-		if err := Scan(m, statement(t), tbl, r, pass); err == nil {
+		if err := Scan(m, statement(t), tbl, r, nil, pass); err == nil {
 			t.Errorf("the scan by %s = nil, want an error", name)
 		}
 	}
 	every := docs(t, 9, true)
-	if err := Scan(m, statement(t), every, Range{Key: Key{IndexKey, 1}}, pass); err == nil {
+	if err := Scan(m, statement(t), every, Range{Key: Key{IndexKey, 1}}, nil, pass); err == nil {
 		t.Errorf("the scan of every tenant by an index = nil, want an error")
 	}
 	key, err := tbl.RowKey([]types.Value{types.Int64Value(1)})
@@ -268,7 +268,7 @@ func TestAScanOfABrokenKeyFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Delete(key)
-	if err := Scan(m, statement(t), tbl, bySA, pass); err == nil {
+	if err := Scan(m, statement(t), tbl, bySA, nil, pass); err == nil {
 		t.Errorf("the scan of an entry without its row = nil, want an error")
 	}
 }

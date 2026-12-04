@@ -82,10 +82,11 @@ type Txn interface {
 	Inserted(def *catalog.Table, values []types.Value)
 	bind.Inserts
 	// UseTable records that a statement used the definition of the table
-	// id, which bind read from the catalog of the transaction. A
-	// transaction that wrote conflicts at its commit when a transaction that
-	// committed after its snapshot dropped the table.
-	UseTable(id catalog.ObjectID)
+	// id, which bind read from the catalog of the transaction, and whose
+	// namespace and name are schema and object. A transaction that wrote
+	// conflicts at its commit when a transaction that committed after its
+	// snapshot dropped the table, and the conflict names the table.
+	UseTable(id catalog.ObjectID, schema, object string)
 	// DeleteRanges removes the ranges that r builds in the catalog of the
 	// transaction. The commit builds them again in the catalog of the
 	// commit when the catalog changed after the snapshot.
@@ -211,10 +212,10 @@ func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, 
 // each table that it scans, and of each table that a path of it reads.
 func useTables(tx Txn, p plan.Plan) {
 	for _, s := range plan.Scans(p) {
-		tx.UseTable(s.Table.Def.ID)
+		tx.UseTable(s.Table.Def.ID, s.Table.Schema, s.Table.Object)
 	}
 	for _, path := range plan.Paths(p) {
-		tx.UseTable(path.Target.Def.ID)
+		tx.UseTable(path.Target.Def.ID, path.Target.Schema, path.Target.Object)
 	}
 }
 

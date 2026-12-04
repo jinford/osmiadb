@@ -28,7 +28,7 @@ func TestTheAccountOfAStatementCountsTheRowsThatItHolds(t *testing.T) {
 	// of their ids alone.
 	var held, values, ids int64
 	span := access.RowSpan(tbl.ID)
-	err := tx.Scan(span.Start, span.End, func(key, value []byte) error {
+	err := tx.Scan(nil, span.Start, span.End, func(key, value []byte) error {
 		row, err := access.Table{Def: tbl}.DecodeRow(key, value)
 		if err == nil && row[0].AsInt64() <= 25 {
 			held += int64(len(key) + len(value))

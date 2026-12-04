@@ -98,7 +98,7 @@ func TestTheSizeOfATableCountsEachKeyOfTheTable(t *testing.T) {
 			}
 			m.keys[string(key)] = []byte{1, 2, 3}
 		}
-		look := catalog.Scan(m.Scan)
+		look := catalog.Scan(m.scan)
 		total, tenants := wantSizes(t, m, tbl)
 		if got, err := TableSize(look, statement(t), tbl.Def); err != nil || got != total {
 			t.Errorf("tenanted %v: TableSize = %+v, %v, want %+v", tenanted, got, err, total)

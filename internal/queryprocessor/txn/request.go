@@ -1,6 +1,7 @@
 package txn
 
 import (
+	"iter"
 	"slices"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
@@ -54,13 +55,15 @@ func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
 	if t.writes.empty() && len(t.counterOrder) == 0 && t.record != nil {
 		req = commitrequest.Request{Snapshot: t.snapshot.LSN(), Reads: []commitrequest.Range{commitrequest.Point(t.record.Key)}, Catalog: t.snapshot.Catalog().Version()}
 		t.addRecord(&req)
+		t.checked, t.onlyRecord = nil, true
 		return req, nil, nil
 	}
 	checks, failure, err := t.checkPreconditions()
 	if err != nil {
 		return commitrequest.Request{}, nil, err
 	}
-	req = commitrequest.Request{Snapshot: t.snapshot.LSN(), Reads: t.conflictReads(checks), Catalog: t.snapshot.Catalog().Version()}
+	t.checked, t.onlyRecord = checks, false
+	req = commitrequest.Request{Snapshot: t.snapshot.LSN(), Reads: t.conflictReads(), Catalog: t.snapshot.Catalog().Version()}
 	if failure != nil {
 		return req, failure, nil
 	}
@@ -144,24 +147,83 @@ func (t *Tx) addRecord(req *commitrequest.Request) {
 	req.Writes = append(req.Writes, commitrequest.Point(t.record.Key))
 }
 
-// conflictReads returns the ranges that decide the conflicts of t: the reads
-// of its statements, the reads of the checks of its preconditions, and the
-// definition of each table that its statements used.
-func (t *Tx) conflictReads(checks []Read) []commitrequest.Range {
-	ranges := make([]commitrequest.Range, 0, len(t.reads.reads)+len(checks)+len(t.used))
+// conflictReads returns the ranges that decide the conflicts of t, in the
+// order of requested. The defect defectNoConflictCheck gives an empty range
+// in place of a read of the rows of a table, so that each read keeps its
+// index in the reads of the request.
+func (t *Tx) conflictReads() []commitrequest.Range {
+	ranges := make([]commitrequest.Range, 0, len(t.reads.reads)+len(t.definitions)+len(t.checked))
 	noRows := testport.Enabled && testport.Defect(defectNoConflictCheck)
-	for _, reads := range [][]Read{t.reads.reads, checks} {
-		for _, r := range reads {
-			if noRows && tableData(r.Kind) {
-				continue
-			}
-			ranges = append(ranges, commitrequest.Range{Lower: r.Lower, Upper: r.Upper})
+	for r := range t.requested() {
+		if noRows && tableData(r.Kind) {
+			ranges = append(ranges, commitrequest.Range{Lower: r.Lower, Upper: r.Lower})
+			continue
 		}
-	}
-	for id := range t.used {
-		ranges = append(ranges, commitrequest.Point(catalog.DescriptorKey(id)))
+		ranges = append(ranges, commitrequest.Range{Lower: r.Lower, Upper: r.Upper})
 	}
 	return ranges
+}
+
+// requested returns the reads that decide the conflicts of t, in the order
+// of the reads of its request: the reads of its statements and the
+// definitions that they used, in the order of the statements, with the
+// definitions of a statement before its other reads, and then the reads of
+// the checks of its preconditions at its last request. So the first read in
+// this order that a later commit wrote into is a read of the first
+// statement whose reads met such a commit.
+func (t *Tx) requested() iter.Seq[Read] {
+	return func(yield func(Read) bool) {
+		reads, defs := t.reads.reads, t.definitions
+		for len(reads) > 0 || len(defs) > 0 {
+			var r Read
+			if len(defs) > 0 && (len(reads) == 0 || defs[0].Step <= reads[0].Step) {
+				r, defs = defs[0], defs[1:]
+			} else {
+				r, reads = reads[0], reads[1:]
+			}
+			if !yield(r) {
+				return
+			}
+		}
+		for _, r := range t.checked {
+			if !yield(r) {
+				return
+			}
+		}
+	}
+}
+
+// Conflicted is a read of a transaction that a commit after its snapshot
+// wrote into.
+type Conflicted struct {
+	// Step is the index of the statement that made the read, in its batch.
+	// InStep is false for a read that no statement made, such as the read
+	// of the record of an idempotency key.
+	Step   int
+	InStep bool
+	// Name names the read. Named is false for a read with no name, such as
+	// a read of a DDL statement, or of a check of a precondition.
+	Name  ReadName
+	Named bool
+}
+
+// Conflicted returns the read at the index i of the reads of the last
+// request of t, which a commit after the snapshot of t wrote into, as the
+// answer of the Adjudicator gives i. t can be closed.
+func (t *Tx) Conflicted(i int) Conflicted {
+	if t.onlyRecord {
+		return Conflicted{}
+	}
+	n := 0
+	for r := range t.requested() {
+		if n == i {
+			c := Conflicted{Step: r.Step, InStep: r.Step >= 0}
+			c.Name, c.Named = t.reads.named(r)
+			return c
+		}
+		n++
+	}
+	return Conflicted{}
 }
 
 // checkPreconditions checks the preconditions of t on the state at its
@@ -194,7 +256,7 @@ type recorder struct {
 }
 
 func (r *recorder) Get(key []byte) ([]byte, bool, error) {
-	r.reads = append(r.reads, pointRead(r.step, key))
+	r.reads = append(r.reads, pointRead(r.step, 0, key))
 	value, found, err := r.state.Get(key)
 	if err != nil {
 		return nil, false, r.failed(err)
@@ -203,7 +265,7 @@ func (r *recorder) Get(key []byte) ([]byte, bool, error) {
 }
 
 func (r *recorder) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
-	r.reads = append(r.reads, spanRead(r.step, lower, upper))
+	r.reads = append(r.reads, spanRead(r.step, 0, lower, upper))
 	failed := false
 	err := r.state.Scan(lower, upper, func(key, value []byte) error {
 		if err := fn(key, value); err != nil {

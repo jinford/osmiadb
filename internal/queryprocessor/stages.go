@@ -41,7 +41,10 @@ func prepare(tx statementTx, parsed *syntax.Parsed, params []types.Value) (plan.
 		}
 		typs[i] = t
 	}
-	c := bind.Catalog{Uses: tx.Catalog(), Reads: catalog.Get(tx.Get), Snapshot: tx.SnapshotCatalog()}
+	// The statements that change the definitions read the catalog through
+	// the transaction, and those reads have no source.
+	reads := catalog.Get(func(key []byte) ([]byte, bool, error) { return tx.Get(nil, key) })
+	c := bind.Catalog{Uses: tx.Catalog(), Reads: reads, Snapshot: tx.SnapshotCatalog()}
 	s, err := bind.Bind(parsed, c, bind.Request{Params: typs, Tenant: tx.Tenant()})
 	if err != nil {
 		return nil, err

@@ -31,7 +31,7 @@ import (
 // INSERT ... SELECT gives its last row after it wrote them all.
 func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 	t := p.Table.Table
-	r.tx.UseTable(t.Def.ID)
+	r.tx.UseTable(t.Def.ID, p.Table.Schema, p.Table.Object)
 	if p.OnConflict != nil {
 		return r.upsert(p, env)
 	}
@@ -320,7 +320,7 @@ func (r *run) returned(ret bind.Returning, n uint64, rows []access.Row, env *bin
 // transaction writes after it stay. The statement has no count.
 func (r *run) truncateTable(p *plan.TruncateTable, env *bind.Env) (Result, error) {
 	t := p.Table.Table
-	r.tx.UseTable(t.Def.ID)
+	r.tx.UseTable(t.Def.ID, p.Table.Schema, p.Table.Object)
 	if p.Tenant == nil {
 		if err := access.TruncateTable(r.tx, t); err != nil {
 			return Result{}, err

@@ -281,7 +281,7 @@ func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 		}
 	}
 	var got [][]byte
-	err = tx.Scan(rows.Start, rows.End, func(k, _ []byte) error {
+	err = tx.Scan(nil, rows.Start, rows.End, func(k, _ []byte) error {
 		got = append(got, bytes.Clone(k))
 		return nil
 	})

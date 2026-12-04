@@ -159,12 +159,20 @@ func TestEncodeChecksTheTenantIDOfTheRow(t *testing.T) {
 // memTxn is a Txn over a map of keys. Its writes go to the map at once.
 type memTxn struct{ keys map[string][]byte }
 
-func (m *memTxn) Get(key []byte) ([]byte, bool, error) {
+func (m *memTxn) Get(_ txn.Source, key []byte) ([]byte, bool, error) { return m.get(key) }
+
+func (m *memTxn) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return m.scan(lower, upper, fn)
+}
+
+// get returns the value at key.
+func (m *memTxn) get(key []byte) ([]byte, bool, error) {
 	v, ok := m.keys[string(key)]
 	return v, ok, nil
 }
 
-func (m *memTxn) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+// scan calls fn with each key from lower up to upper and its value.
+func (m *memTxn) scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	var in []string
 	for k := range m.keys {
 		if k >= string(lower) && (upper == nil || k < string(upper)) {
@@ -186,8 +194,8 @@ func (m *memTxn) PutRow(key, value []byte, _ txn.Rows)          { m.Put(key, val
 func (m *memTxn) DeleteRow(key []byte, _ txn.Rows)              { m.Delete(key) }
 func (m *memTxn) DeleteRange(_, _ []byte)                       {}
 func (m *memTxn) Wrote([]byte) bool                             { return false }
-func (m *memTxn) CatalogBytes() (int64, error)                  { return catalog.Scan(m.Scan).Bytes() }
-func (m *memTxn) Lookup(key []byte) ([]byte, bool, error)       { return m.Get(key) }
+func (m *memTxn) CatalogBytes() (int64, error)                  { return catalog.Scan(m.scan).Bytes() }
+func (m *memTxn) Lookup(key []byte) ([]byte, bool, error)       { return m.get(key) }
 func (m *memTxn) Require(_ txn.Precondition)                    {}
 func (m *memTxn) Truncated(catalog.ObjectID, tenant.ID)         {}
 func (m *memTxn) HasTruncated(catalog.ObjectID, tenant.ID) bool { return false }
@@ -220,7 +228,7 @@ func TestAScanReadsTheRowsOfTheTenantOfTheTransaction(t *testing.T) {
 	}
 	read := func(tbl Table, r Range) [][]types.Value {
 		var got [][]types.Value
-		if err := Scan(m, statementAccount(t), tbl, r, func(row Row, _ int) (bool, error) {
+		if err := Scan(m, statementAccount(t), tbl, r, nil, func(row Row, _ int) (bool, error) {
 			got = append(got, row.Values)
 			return true, nil
 		}); err != nil {

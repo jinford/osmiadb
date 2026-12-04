@@ -31,12 +31,20 @@ type state struct{ keys map[string][]byte }
 
 func newState() *state { return &state{keys: map[string][]byte{}} }
 
-func (s *state) Get(key []byte) ([]byte, bool, error) {
+func (s *state) Get(_ txn.Source, key []byte) ([]byte, bool, error) { return s.get(key) }
+
+func (s *state) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return s.scan(lower, upper, fn)
+}
+
+// get returns the value at key.
+func (s *state) get(key []byte) ([]byte, bool, error) {
 	v, ok := s.keys[string(key)]
 	return v, ok, nil
 }
 
-func (s *state) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+// scan calls fn with each key from lower up to upper and its value.
+func (s *state) scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	var in []string
 	for k := range s.keys {
 		if k >= string(lower) && (upper == nil || k < string(upper)) {
@@ -58,8 +66,8 @@ func (s *state) PutRow(key, value []byte, _ txn.Rows)          { s.Put(key, valu
 func (s *state) DeleteRow(key []byte, _ txn.Rows)              { s.Delete(key) }
 func (s *state) DeleteRange(_, _ []byte)                       {}
 func (s *state) Wrote([]byte) bool                             { return false }
-func (s *state) CatalogBytes() (int64, error)                  { return catalog.Scan(s.Scan).Bytes() }
-func (s *state) Lookup(key []byte) ([]byte, bool, error)       { return s.Get(key) }
+func (s *state) CatalogBytes() (int64, error)                  { return catalog.Scan(s.scan).Bytes() }
+func (s *state) Lookup(key []byte) ([]byte, bool, error)       { return s.get(key) }
 func (s *state) Require(txn.Precondition)                      {}
 func (s *state) Truncated(catalog.ObjectID, tenant.ID)         {}
 func (s *state) HasTruncated(catalog.ObjectID, tenant.ID) bool { return false }
@@ -111,7 +119,7 @@ func (s *state) context(t *testing.T, tn string) *Context {
 			t.Fatal(err)
 		}
 	}
-	return &Context{Catalog: catalog.Get(s.Get), Look: s.Scan, Tenant: id, Acct: statementOf(t, nil)}
+	return &Context{Catalog: catalog.Get(s.get), Look: s.scan, Tenant: id, Acct: statementOf(t, nil)}
 }
 
 // read returns the rows of the view v in c, each as its values in SQL.
@@ -323,7 +331,7 @@ func TestTheViewsOfTheDefinitionsListTheCatalog(t *testing.T) {
 
 	sizes := map[string]access.Size{}
 	for i, name := range []string{"accounts", "empty", "invoices"} {
-		size, err := access.TableSize(s.Scan, statementOf(t, nil), tables[i])
+		size, err := access.TableSize(s.scan, statementOf(t, nil), tables[i])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -354,7 +362,7 @@ func TestTheTenantsOfATableAddUpToTheTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	total, err := access.TableSize(s.Scan, statementOf(t, nil), tables[0])
+	total, err := access.TableSize(s.scan, statementOf(t, nil), tables[0])
 	if err != nil {
 		t.Fatal(err)
 	}

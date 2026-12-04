@@ -14,8 +14,8 @@ import (
 // writeCounter is a Txn with no row. It counts the puts and the deletes.
 type writeCounter struct{ puts, deletes int }
 
-func (w *writeCounter) Get([]byte) ([]byte, bool, error) { return nil, false, nil }
-func (w *writeCounter) Scan(_, _ []byte, _ func(key, value []byte) error) error {
+func (w *writeCounter) Get(txn.Source, []byte) ([]byte, bool, error) { return nil, false, nil }
+func (w *writeCounter) Scan(_ txn.Source, _, _ []byte, _ func(key, value []byte) error) error {
 	return nil
 }
 func (w *writeCounter) Put(_, _ []byte)                               { w.puts++ }
@@ -25,7 +25,7 @@ func (w *writeCounter) DeleteRow(_ []byte, _ txn.Rows)                { w.delete
 func (w *writeCounter) DeleteRange(_, _ []byte)                       {}
 func (w *writeCounter) Wrote([]byte) bool                             { return false }
 func (w *writeCounter) CatalogBytes() (int64, error)                  { return 0, nil }
-func (w *writeCounter) Lookup(key []byte) ([]byte, bool, error)       { return w.Get(key) }
+func (w *writeCounter) Lookup(key []byte) ([]byte, bool, error)       { return w.Get(nil, key) }
 func (w *writeCounter) Require(_ txn.Precondition)                    {}
 func (w *writeCounter) Truncated(catalog.ObjectID, tenant.ID)         {}
 func (w *writeCounter) HasTruncated(catalog.ObjectID, tenant.ID) bool { return false }

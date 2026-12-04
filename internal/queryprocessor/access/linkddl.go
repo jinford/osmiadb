@@ -74,7 +74,7 @@ func (ts *linkedTargets) put(tx Txn) error {
 
 // tableDef returns the definition of the table id, which tx reads.
 func tableDef(tx Txn, id catalog.ObjectID) (*catalog.Table, error) {
-	d, found, err := catalog.Get(tx.Get).Descriptor(id)
+	d, found, err := catalog.Get(unnamed(tx)).Descriptor(id)
 	if err != nil {
 		return nil, err
 	}
