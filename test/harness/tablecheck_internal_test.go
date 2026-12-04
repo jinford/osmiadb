@@ -1,0 +1,369 @@
+package harness
+
+import (
+	"bytes"
+	"slices"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/format/keyspace"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/gen/defs/keys"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+// The operations of ruleRequests, by their numbers in the history.
+const (
+	rSetup = iota
+	rPaths
+	rChildren
+	rChildPaths
+	rIn
+	rUnique
+	rCheck
+	rReference
+	rDependents
+	rNumbers
+	rIndexed
+	rManager
+	rAfter
+)
+
+// ruleRequests are requests on the tables of the rules that one worker sends
+// one after the other, so that the history and the commits are the same in
+// each run. The tenants ta and tb each number their rows of apTable from 1,
+// so both have a row at the key 1, and each has a child of it in acTable.
+// In emTable, the tenant ta has the row 0, its reports 1 and 2, and 3, the
+// report of 1.
+func ruleRequests() []txOp {
+	i, s, null := Int64Value, StringValue, NullValue()
+	step := func(sql string, params ...Value) Step { return Step{SQL: sql, Params: params} }
+	query := func(sql string, params ...Value) txOp {
+		return txOp{method: MethodQuery, steps: []Step{step(sql, params...)}}
+	}
+	batch := func(tn string, steps ...Step) txOp { return txOp{method: MethodExecuteTx, tenant: tn, steps: steps} }
+	setup := []Step{{SQL: createMarkerTable}}
+	for _, sql := range createRuleTables {
+		setup = append(setup, Step{SQL: sql})
+	}
+	setup = append(setup,
+		step("INSERT INTO np (id, u, c, w) VALUES (?, ?, ?, ?), (?, ?, ?, ?)", i(0), i(0), i(0), s("a"), i(1), i(1), i(1), s("b")),
+		step("INSERT INTO nc (id, p, w) VALUES (?, ?, ?)", i(10), i(0), s("c")),
+		step("INSERT INTO ap (g, n, w) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)", s("ta"), i(100), s("a1"), s("ta"), i(90), s("a2"), s("tb"), i(100), s("b1")),
+		step("INSERT INTO ac (g, p, k, w) VALUES (?, ?, ?, ?), (?, ?, ?, ?)", s("ta"), i(1), i(0), s("x"), s("tb"), i(1), i(0), s("y")),
+		step("INSERT INTO em (g, id, m, w) VALUES (?, ?, ?, ?), (?, ?, ?, ?), (?, ?, ?, ?), (?, ?, ?, ?)",
+			s("ta"), i(0), null, s("e0"), s("ta"), i(1), i(0), s("e1"), s("ta"), i(2), i(0), s("e2"), s("ta"), i(3), i(1), s("e3")),
+		markerStep(1))
+	return []txOp{
+		rSetup:      batch("", setup...),
+		rPaths:      query(pathsAndChildren),
+		rChildren:   query("SELECT x.g, x.id, x.n, x.d, ARRAY(SELECT c.k FROM ac AS c WHERE c.p = x.id ORDER BY k) AS ks FROM ap AS x"),
+		rChildPaths: query("SELECT c.g, c.p, c.p.n, c.p.d FROM ac AS c"),
+		rIn:         query("SELECT c.id FROM nc AS c WHERE c.p IN (SELECT x.id FROM np AS x WHERE x.c = ?)", i(0)),
+		rUnique:     batch("", step("INSERT INTO np (id, u, c, w) VALUES (?, ?, ?, ?)", i(5), i(1), i(0), s("f")), markerStep(2)),
+		rCheck:      batch("ta", step("UPDATE ap SET n = n + ?, w = ? WHERE id = ?", i(-200), s("f"), i(1)), markerStep(3)),
+		rReference:  batch("tb", step("INSERT INTO ac (p, k, w) VALUES (?, ?, ?)", i(2), i(5), s("f")), markerStep(4)),
+		rDependents: batch("", step("DELETE FROM np WHERE id = ?", i(0)), markerStep(5)),
+		rNumbers: batch("ta",
+			step("INSERT INTO ap (n, w) VALUES (?, ?), (?, ?) RETURNING id, n, d", i(100), s("a3"), i(80), s("a4")),
+			step("UPDATE ap SET n = n + ?, w = ? WHERE id = ? RETURNING id, n, d", i(10), s("a1"), i(1)),
+			markerStep(6)),
+		rIndexed: batch("", step("UPDATE np SET c = ?, u = ?, w = ? WHERE id = ?", i(2), null, s("b"), i(1)), markerStep(7)),
+		rManager: batch("ta", step("DELETE FROM em WHERE id = ? OR m = ?", i(1), i(1)), markerStep(8)),
+		rAfter:   query("SELECT x.id, x.u, x.c FROM np AS x WHERE x.c = ?", i(2)),
+	}
+}
+
+// ruleScript runs ruleRequests on a server, and returns the history, the
+// commits, and the content of the Table / State layer that the server kept
+// at its stop.
+func ruleScript(t *testing.T) ([]Op, []Commit, Model) {
+	t.Helper()
+	reqs := ruleRequests()
+	want := make([]Outcome, len(reqs))
+	for i := range want {
+		want[i] = OK
+	}
+	for _, i := range []int{rUnique, rCheck, rReference, rDependents} {
+		want[i] = Fail
+	}
+	return runScript(t, reqs, want)
+}
+
+func TestTheChecksFindNoViolationInTheRuleScript(t *testing.T) {
+	ops, commits, state := ruleScript(t)
+	c, err := checkTransactions(ops, commits)
+	if err != nil || len(c.violations) > 0 {
+		t.Errorf("CheckTransactions reported %v, %v on the rule script, want none", c.violations, err)
+	}
+	if vs := CheckState(state); len(vs) > 0 {
+		t.Errorf("CheckState reported %v on the state of the rule script, want none", vs)
+	}
+	if vs := runSerialCheck(t, ops, commits, state); len(vs) > 0 {
+		t.Errorf("the checks of the serial run reported %v on the rule script, want none", vs)
+	}
+	for _, name := range []string{SceneManagerAndReports, SceneEqualNumbers} {
+		if c.scenes[name] == 0 {
+			t.Errorf("the scene %s did not happen in the rule script", name)
+		}
+	}
+	if n := countRuleScenes(ops, len(ops))[ScenePathsWithoutTenant]; n != 1 {
+		t.Errorf("the scene %s happened %d times in the rule script, want 1", ScenePathsWithoutTenant, n)
+	}
+}
+
+// The script gives the rows and the errors that the rules give, which the
+// model of the checks also computes: a test of the script against the model
+// alone would pass with a model that agrees with a wrong server. A path and
+// a list of children without a tenant ID read the rows of the tenant of
+// their row, so the equal keys of two tenants do not mix.
+func TestTheRuleScriptReturnsTheRowsOfTheRules(t *testing.T) {
+	ops, _, _ := ruleScript(t)
+	i, s, null := Int64Value, StringValue, NullValue()
+	arr := func(vs ...Value) Value { return ArrayValue(vs...) }
+	for _, tc := range []struct {
+		op, step int
+		want     [][]Value
+	}{
+		{rPaths, 0, [][]Value{
+			rowOf(i(0), null, null, null, arr(i(1), i(2))),
+			rowOf(i(1), i(0), s("e0"), null, arr(i(3))),
+			rowOf(i(2), i(0), s("e0"), null, arr()),
+			rowOf(i(3), i(1), s("e1"), i(0), arr()),
+		}},
+		{rChildren, 0, [][]Value{
+			rowOf(s("ta"), i(1), i(100), i(200), arr(i(0))),
+			rowOf(s("ta"), i(2), i(90), i(180), arr()),
+			rowOf(s("tb"), i(1), i(100), i(200), arr(i(0))),
+		}},
+		{rChildPaths, 0, [][]Value{rowOf(s("ta"), i(1), i(100), i(200)), rowOf(s("tb"), i(1), i(100), i(200))}},
+		{rIn, 0, [][]Value{rowOf(i(10))}},
+		{rNumbers, 0, [][]Value{rowOf(i(3), i(100), i(200)), rowOf(i(4), i(80), i(160))}},
+		{rNumbers, 1, [][]Value{rowOf(i(1), i(110), i(220))}},
+		{rAfter, 0, [][]Value{rowOf(i(1), null, i(2))}},
+	} {
+		got := rowSet(ops[tc.op].Response.Results[tc.step].Rows)
+		if want := rowSet(tc.want); !slices.Equal(got, want) {
+			t.Errorf("statement %d of operation %d returned %v, want %v", tc.step, tc.op, got, want)
+		}
+	}
+	for op, reason := range map[int]string{rUnique: "UNIQUE_VIOLATION", rCheck: "CHECK_VIOLATION", rReference: "REFERENCE_VIOLATION", rDependents: "DEPENDENTS_EXIST"} {
+		if ops[op].Reason != reason {
+			t.Errorf("operation %d failed with %q, want %s", op, ops[op].Reason, reason)
+		}
+	}
+	if got := ops[rManager].Response.Results[0].Count; got != 2 {
+		t.Errorf("the DELETE of a manager and its report deleted %d rows, want 2", got)
+	}
+}
+
+// withParam returns ops with the parameter k of statement j of operation i
+// set to v.
+func withParam(ops []Op, i, j, k int, v Value) []Op {
+	ops = slices.Clone(ops)
+	op := ops[i]
+	req := *op.Request
+	req.Steps = slices.Clone(req.Steps)
+	req.Steps[j].Params = slices.Clone(req.Steps[j].Params)
+	req.Steps[j].Params[k] = v
+	op.Request = &req
+	ops[i] = op
+	return ops
+}
+
+// A request that failed with the error of a rule whose statements give that
+// error on no state that the request can have read is a violation of TX-4:
+// the server failed it on a state that no commit made, or ran the rule
+// wrongly.
+func TestCheckTransactionsReportsAnErrorOfARuleThatNoStateGives(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		op, k   int
+		v       Value
+		reason  string
+		message string
+	}{
+		{"a unique value that no row has", rUnique, 1, Int64Value(7), "UNIQUE_VIOLATION", "operation 5 failed with UNIQUE_VIOLATION"},
+		{"an amount that keeps the CHECK", rCheck, 0, Int64Value(0), "CHECK_VIOLATION", "operation 6 failed with CHECK_VIOLATION"},
+		{"a link to a row of the tenant", rReference, 0, Int64Value(1), "REFERENCE_VIOLATION", "operation 7 failed with REFERENCE_VIOLATION"},
+		{"the delete of a row that no link names", rDependents, 0, Int64Value(1), "DEPENDENTS_EXIST", "operation 8 failed with DEPENDENTS_EXIST"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops, commits, _ := ruleScript(t)
+			checkReports(t, withParam(ops, tc.op, 0, tc.k, tc.v), commits, "TX-4", tc.message, "give that error on no committed state")
+		})
+	}
+}
+
+// A path or a list of children without a tenant ID that reads a row of
+// another tenant gives rows of no state.
+func TestCheckTransactionsReportsAPathAndChildrenOfAnotherTenant(t *testing.T) {
+	i, s := Int64Value, StringValue
+	for _, tc := range []struct {
+		name string
+		op   int
+		rows [][]Value
+	}{
+		{"a path to the row of another tenant", rChildPaths, [][]Value{rowOf(s("ta"), i(1), i(100), i(200)), rowOf(s("tb"), i(1), i(90), i(180))}},
+		{"the children of two tenants", rChildren, [][]Value{
+			rowOf(s("ta"), i(1), i(100), i(200), ArrayValue(i(0), i(0))),
+			rowOf(s("ta"), i(2), i(90), i(180), ArrayValue()),
+			rowOf(s("tb"), i(1), i(100), i(200), ArrayValue(i(0), i(0))),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops, commits, _ := ruleScript(t)
+			checkReports(t, withRows(ops, tc.op, 0, tc.rows...), commits, "TX-4", "see no committed state")
+		})
+	}
+}
+
+// An entry that writes a generated column with another value than its
+// expression gives writes that its statements do not give (TX-3).
+func TestCheckTransactionsReportsAGeneratedColumnOfAnotherValue(t *testing.T) {
+	ops, commits, state := ruleScript(t)
+	ap := tableOf(t, state, apTable)
+	d, _ := ap.ColumnIndexByName("d")
+	k := commitOf(t, commits, 6)
+	commits = slices.Clone(commits)
+	commits[k] = editEntry(t, commits[k], func(ms []logentry.Mutation) []logentry.Mutation {
+		for j, eff := range ms {
+			p, ok := eff.(logentry.TablePut)
+			if !ok || !access.RowSpan(ap.ID).Contains(p.Key) {
+				continue
+			}
+			row, err := access.Table{Def: ap}.DecodeRow(p.Key, p.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row[d] = types.Int64Value(row[d].AsInt64() + 1)
+			_, value, err := access.Table{Def: ap}.EncodeRow(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ms[j] = logentry.TablePut{Key: p.Key, Value: value}
+			break
+		}
+		return ms
+	})
+	checkReports(t, ops, commits, "TX-3", "operation 9", "and its statements write")
+}
+
+// An entry that lacks a write of an entry of an index, or that writes an
+// entry that no statement writes, breaks TX-2.
+func TestCheckTransactionsReportsTheEntriesOfAnIndexThatNoStatementWrites(t *testing.T) {
+	ops, commits, state := ruleScript(t)
+	np := tableOf(t, state, npTable)
+	k := commitOf(t, commits, 7)
+	isEntry := func(eff logentry.Mutation) bool {
+		p, ok := eff.(logentry.TablePut)
+		return ok && bytes.HasPrefix(p.Key, keys.IndexEntry.Tag()) && keyspace.IndexEntryGroupSpan(uint64(np.ID)).Contains(p.Key)
+	}
+	edited := slices.Clone(commits)
+	edited[k] = editEntry(t, commits[k], func(ms []logentry.Mutation) []logentry.Mutation {
+		return slices.DeleteFunc(ms, isEntry)
+	})
+	checkReports(t, ops, edited, "TX-2", "operation 10", "does not write the entry")
+	edited[k] = editEntry(t, commits[k], func(ms []logentry.Mutation) []logentry.Mutation {
+		for _, eff := range ms {
+			if isEntry(eff) {
+				p := eff.(logentry.TablePut)
+				return append(ms, logentry.TablePut{Key: append(slices.Clone(p.Key), 0), Value: p.Value})
+			}
+		}
+		t.Fatal("the entry of the UPDATE writes no entry of the index")
+		return ms
+	})
+	checkReports(t, ops, edited, "TX-2", "operation 10", "which no statement of the batch writes")
+}
+
+// An entry that writes a counter of an AUTO_INCREMENT column whose numbers
+// no statement of its batch takes breaks TX-2.
+func TestCheckTransactionsReportsACounterThatNoStatementTakes(t *testing.T) {
+	ops, commits, state := ruleScript(t)
+	ap := tableOf(t, state, apTable)
+	id, _ := ap.ColumnIndexByName("id")
+	key, err := counterKey(ap, id, "tb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := commitOf(t, commits, 7)
+	commits = slices.Clone(commits)
+	commits[k] = editEntry(t, commits[k], func(ms []logentry.Mutation) []logentry.Mutation {
+		return append(ms, logentry.TablePut{Key: []byte(key), Value: []byte{8, 9}})
+	})
+	checkReports(t, ops, commits, "TX-2", "operation 10", "which no statement of the batch takes numbers from")
+}
+
+// A counter that gives a number of a committed row again breaks the rule
+// of AUTO_INCREMENT, until a range that an entry deletes holds the counter.
+func TestCheckNumbersReportsANumberThatACounterGivesTwice(t *testing.T) {
+	c := &txChecker{given: map[string]map[string]logentry.LSN{}}
+	key, err := counterKey(&catalog.Table{ID: 7, Columns: []catalog.Column{{ID: 1, Name: "id", AutoIncrement: true}}}, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.checkNumbers(1, map[string][]Value{key: {Int64Value(1), Int64Value(2)}}, &entryChanges{})
+	c.checkNumbers(2, map[string][]Value{key: {Int64Value(3)}}, &entryChanges{})
+	if len(c.violations) > 0 {
+		t.Fatalf("checkNumbers reported %v on numbers that the counter gave once, want none", c.violations)
+	}
+	c.checkNumbers(3, map[string][]Value{key: {Int64Value(2)}}, &entryChanges{})
+	if len(c.violations) != 1 || !bytes.Contains([]byte(c.violations[0].Message), []byte("gives the number 2 twice")) {
+		t.Errorf("checkNumbers reported %v on a number that the counter gave twice, want one violation", c.violations)
+	}
+	span := keyspace.AutoIncrementGroupSpan(7)
+	c.checkNumbers(4, map[string][]Value{key: {Int64Value(1)}}, &entryChanges{ranges: []logentry.TableDeleteRange{{Lower: span.Start, Upper: span.End}}})
+	if len(c.violations) != 1 {
+		t.Errorf("checkNumbers reported %v on a number after the delete of its counter, want only the first violation", c.violations)
+	}
+}
+
+// TestCountRuleScenesCountsTheScenesOfTheHistory checks the scenes of the
+// tables of the rules that the history shows: inserts of one unique value,
+// updates of an indexed column and of the column of a generated column,
+// inserts of numbered rows of two tenants, and the delete of a parent with
+// the insert of its child, in a tenant and without a tenant column. Batches
+// of one worker, and batches that do not overlap, do not count.
+func TestCountRuleScenesCountsTheScenesOfTheHistory(t *testing.T) {
+	op := func(w, invoked, ended int, tn string, o Outcome, steps ...Step) Op {
+		req := &Request{Method: MethodExecuteTx, Tenant: tn, Steps: steps}
+		return Op{Worker: w, Request: req, Outcome: o, Invoked: invoked, Ended: ended}
+	}
+	i, s := Int64Value, StringValue
+	unique := func(u int64) Step {
+		return Step{SQL: "INSERT INTO np (id, u, c, w) VALUES (?, ?, ?, ?)", Params: []Value{i(9), i(u), i(0), s("m")}}
+	}
+	indexed := Step{SQL: "UPDATE np SET c = ?, w = ? WHERE id = ?", Params: []Value{i(1), s("m"), i(0)}}
+	generated := Step{SQL: "UPDATE ap SET n = n + ?, w = ? WHERE id = ?", Params: []Value{i(1), s("m"), i(1)}}
+	number := Step{SQL: "INSERT INTO ap (n, w) VALUES (?, ?)", Params: []Value{i(100), s("m")}}
+	deleteAP := Step{SQL: "DELETE FROM ap WHERE id = ?", Params: []Value{i(2)}}
+	child := Step{SQL: "INSERT INTO ac (g, p, k, w) VALUES (?, ?, ?, ?)", Params: []Value{s("ta"), i(2), i(5), s("m")}}
+	deleteNP := Step{SQL: "DELETE FROM np WHERE id = ?", Params: []Value{i(1)}}
+	plainChild := Step{SQL: "INSERT INTO nc (id, p, w) VALUES (?, ?, ?)", Params: []Value{i(9), i(1), s("m")}}
+	for _, tc := range []struct {
+		name string
+		ops  []Op
+		want Scenes
+	}{
+		{"inserts of one unique value", []Op{op(0, 0, 3, "", Fail, unique(1)), op(1, 1, 2, "", OK, unique(1))}, Scenes{SceneUniqueContention: 2}},
+		{"inserts of two unique values", []Op{op(0, 0, 3, "", OK, unique(1)), op(1, 1, 2, "", OK, unique(2))}, Scenes{}},
+		{"updates of an indexed column of one worker", []Op{op(0, 0, 1, "", OK, indexed), op(0, 2, 3, "", OK, indexed)}, Scenes{}},
+		{"updates of an indexed column", []Op{op(0, 0, 3, "", OK, indexed), op(1, 1, 2, "", OK, indexed)}, Scenes{SceneIndexedUpdates: 2}},
+		{"updates of a generated column", []Op{op(0, 0, 3, "ta", OK, generated), op(1, 1, 2, "", Fail, generated)}, Scenes{SceneGeneratedUpdates: 2}},
+		{"numbers of two tenants", []Op{op(0, 0, 3, "ta", OK, number), op(1, 1, 2, "tb", OK, number)}, Scenes{SceneTenantNumbers: 2}},
+		{"numbers of one tenant", []Op{op(0, 0, 3, "ta", OK, number), op(1, 1, 2, "ta", OK, number)}, Scenes{}},
+		{"numbers that do not overlap", []Op{op(0, 0, 1, "ta", OK, number), op(1, 2, 3, "tb", OK, number)}, Scenes{}},
+		{"a parent delete and a child insert", []Op{op(0, 0, 3, "ta", OK, deleteAP), op(1, 1, 2, "", Fail, child)}, Scenes{SceneParentDeleteChildInsert: 1}},
+		{"a parent delete and a child insert of another tenant", []Op{op(0, 0, 3, "tb", OK, deleteAP), op(1, 1, 2, "", Fail, child)}, Scenes{}},
+		{"a parent delete and a child insert without a tenant", []Op{op(0, 0, 3, "", OK, deleteNP), op(1, 1, 2, "", OK, plainChild)}, Scenes{SceneParentDeleteChildInsertNoTenant: 1}},
+	} {
+		got := countRuleScenes(tc.ops, 4)
+		for _, name := range RuleSceneNames {
+			if got[name] != tc.want[name] {
+				t.Errorf("%s: the scene %s has the count %d, want %d", tc.name, name, got[name], tc.want[name])
+			}
+		}
+	}
+}

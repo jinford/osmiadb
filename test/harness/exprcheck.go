@@ -10,23 +10,33 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
-// errorFailures are the failures of the errors that checkErrors checks: the
-// errors of the evaluation of the expressions.
-const errorFailures = failRange | failZero | failInvalid
+// errorFailures are the failures of the errors of the evaluation of the
+// expressions, and ruleFailures those of the rules of the tables, which
+// checkErrors checks.
+const (
+	errorFailures = failRange | failZero | failInvalid
+	ruleFailures  = failUnique | failCheck | failReference | failDependents
+)
 
 // checkErrors checks the error of each request that failed with the reason
 // of an error of an expression: VALUE_OUT_OF_RANGE, DIVISION_BY_ZERO, or
-// INVALID_VALUE. The statements of the request run on the states that it can
-// have read, as in checkReads, and one of them gives an error with that
-// reason. The load causes these errors only with such statements. A request whose statements give no such error on any of those
-// states read a state that no commit made, or computed another value than
-// the rules give: a violation of TX-4. The checks run the requests whose
-// statements read and write rows, and leave out the insert of the marker,
-// which reads nothing.
+// INVALID_VALUE, or of a rule of the tables: UNIQUE_VIOLATION,
+// CHECK_VIOLATION, REFERENCE_VIOLATION, or DEPENDENTS_EXIST. The statements
+// of the request run on the states that it can have read, as in checkReads,
+// and one of them gives an error with that reason. The load causes the
+// errors of the expressions only with such statements. A request whose
+// statements give no such error on any of those states read a state that no
+// commit made, or computed another value than the rules give: a violation
+// of TX-4. The checks run the requests whose statements read and write rows,
+// truncate a table, or purge a tenant, and leave out the insert of the
+// marker, which reads nothing, but for the errors of the rules: the marker
+// of another send of an idempotency key fails the insert of the marker with
+// UNIQUE_VIOLATION. They leave out a request with the error of a rule that
+// creates or drops a table.
 func (c *txChecker) checkErrors() error {
 	done := c.done()
 	for i, op := range c.ops {
-		want := failureOf(op.Reason) & errorFailures
+		want := failureOf(op.Reason) & (errorFailures | ruleFailures)
 		if op.Outcome != Fail || want == 0 || replayed(op) {
 			continue
 		}
@@ -38,7 +48,7 @@ func (c *txChecker) checkErrors() error {
 			switch {
 			case !ok:
 				runs = false
-			case slices.Equal(tables, []string{markerTable}):
+			case slices.Equal(tables, []string{markerTable}) && want&ruleFailures == 0:
 				continue
 			}
 			for _, name := range tables {
@@ -46,7 +56,10 @@ func (c *txChecker) checkErrors() error {
 			}
 			stmts = append(stmts, j)
 		}
-		if !runs {
+		switch {
+		case !runs && want&ruleFailures != 0:
+			continue
+		case !runs:
 			c.add("", "operation %d failed with %s, which the load causes only with statements that read and write rows", op.ID, op.Reason)
 			continue
 		}
@@ -63,7 +76,7 @@ func (c *txChecker) checkErrors() error {
 			}
 		}
 		if got&want == 0 {
-			c.add("TX-4", "operation %d failed with %s, and its statements give that error on no committed state from LSN %d to LSN %d: they can give %s", op.ID, op.Reason, lower, upper, got&errorFailures)
+			c.add("TX-4", "operation %d failed with %s, and its statements give that error on no committed state from LSN %d to LSN %d: they can give %s", op.ID, op.Reason, lower, upper, got&(errorFailures|ruleFailures))
 		}
 	}
 	return nil
@@ -71,8 +84,9 @@ func (c *txChecker) checkErrors() error {
 
 // rowStatement returns the names of the tables of a statement that reads
 // or writes rows: the table that it writes, first, and the tables that it
-// reads. A read without FROM has none. ok is false for another statement,
-// and for a statement of a form that the checks do not run.
+// reads. A read without FROM has none, a TRUNCATE TABLE has its table, and a
+// PURGE TENANT has none. ok is false for another statement, and for a
+// statement of a form that the checks do not run.
 func rowStatement(s syntax.Statement) (names []string, ok bool) {
 	var target string
 	var exprs []syntax.Expr
@@ -99,6 +113,10 @@ func rowStatement(s syntax.Statement) (names []string, ok bool) {
 			return nil, false
 		}
 		target, exprs = s.Table.Name.Name, []syntax.Expr{s.Where}
+	case *syntax.TruncateTable:
+		return []string{s.Table.Name.Name}, true
+	case *syntax.PurgeTenant:
+		return nil, true
 	default:
 		return nil, false
 	}
@@ -149,7 +167,7 @@ func (c *txChecker) errorsAt(i int, stmts []int, tables []string, lsn logentry.L
 // the texts of their keys.
 func (m *txModel) stateAt(names []string, lsn logentry.LSN) *txModel {
 	s := newTxModel()
-	for _, name := range names {
+	for _, name := range m.linked(names) {
 		v := m.version(name, lsn)
 		if v.table == nil {
 			continue

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
@@ -16,8 +17,9 @@ import (
 )
 
 // CheckState checks TX-5 on the committed state m: the rules of the primary
-// key, of NULL, and of the links. The harness reads m from the data
-// directory of a server.
+// key, of NULL, of the unique constraints, of the CHECK constraints, of the
+// links, and of the indexes. The harness reads m from the data directory of
+// a server.
 //
 //   - Each descriptor of a table decodes, and each name of a table in the
 //     namespace public names the descriptor of a table.
@@ -26,21 +28,30 @@ import (
 //     each other column of the table.
 //   - A column that does not allow NULL holds no NULL. A Struct with NULL in
 //     a field that does not allow NULL does not decode.
+//   - No two rows of one tenant have the same values of the columns of a
+//     unique constraint, unless one of the values is NULL.
+//   - The condition of each CHECK constraint is not FALSE on any row.
 //   - Each value of a link, a REF column, that is not NULL names a row of
 //     the target of the link, in the tenant of its own row.
+//   - The entries of the indexes, of the unique constraints, and of the keys
+//     of the links of a table are the entries that its rows give
+//     (access.Table.EntryKeys): each row has each of its entries, and each
+//     entry is an entry of a row. So a read through an index finds the rows
+//     of a read without it.
 //
 // The decode of a key takes only the bytes that the encoding of its values
 // writes, and a key holds no NULL. So no two keys of rows hold one primary
 // key, and no primary key holds NULL.
 func CheckState(m Model) []Violation {
 	_, vs := decodeState(m)
-	return append(vs, linkViolations(m)...)
+	return append(vs, ruleViolations(m)...)
 }
 
-// linkViolations returns the violations of TX-5 of the links of the state
-// m: a value of a link that names no row of its target. A row or a
-// definition that does not decode is a violation that decodeState reports.
-func linkViolations(m Model) []Violation {
+// ruleViolations returns the violations of TX-5 of the rules of the tables
+// of the state m: the unique constraints, the CHECK constraints, the links,
+// and the entries. A row or a definition that does not decode is a
+// violation that decodeState reports.
+func ruleViolations(m Model) []Violation {
 	tables := map[catalog.ObjectID]*catalog.Table{}
 	for key, value := range m.Tables {
 		if !bytes.HasPrefix([]byte(key), keys.Descriptor.Tag()) {
@@ -56,47 +67,145 @@ func linkViolations(m Model) []Violation {
 			}
 		}
 	}
+	sorted := slices.Sorted(maps.Keys(m.Tables))
+	// within returns the keys of the state in the span.
+	within := func(span keyspace.Span) []string {
+		lo, _ := slices.BinarySearch(sorted, string(span.Start))
+		hi, _ := slices.BinarySearch(sorted, string(span.End))
+		return sorted[lo:hi]
+	}
 	var vs []Violation
-	for _, key := range slices.Sorted(maps.Keys(m.Tables)) {
-		if !bytes.HasPrefix([]byte(key), keys.TableRow.Tag()) {
-			continue
-		}
-		id, err := rowTable([]byte(key))
+	for _, id := range slices.Sorted(maps.Keys(tables)) {
 		t := tables[id]
-		if err != nil || t == nil || !slices.ContainsFunc(t.Columns, catalog.Column.IsLink) {
+		if len(t.Checks)+len(t.Uniques)+len(t.Indexes)+len(t.RefKeys) == 0 && !slices.ContainsFunc(t.Columns, catalog.Column.IsLink) {
 			continue
 		}
-		row, err := access.Table{Def: nullable(t)}.DecodeRow([]byte(key), []byte(m.Tables[key]))
+		rules, err := newTxModel().rulesOf(t)
 		if err != nil {
+			vs = append(vs, stateViolation("the rules of the table %d do not parse: %v", id, err))
 			continue
 		}
-		ten := tenant.ID{}
-		if pos, ok := t.ColumnIndex(t.TenantColumn); ok && t.HasTenant() {
-			if ten, err = tenant.Of(row[pos], "the tenant column"); err != nil {
-				continue
+		state := tableState{t: t, tables: tables, m: m, entries: map[string]string{}, uniques: make([]map[string]string, len(rules.uniques))}
+		for k := range state.uniques {
+			state.uniques[k] = map[string]string{}
+		}
+		for _, key := range within(keyspace.TableRowGroupSpan(uint64(id))) {
+			vs = append(vs, state.row(rules, key)...)
+		}
+		var stored []string
+		for _, span := range []keyspace.Span{keyspace.IndexEntryGroupSpan(uint64(id)), keyspace.UniqueEntryGroupSpan(uint64(id))} {
+			stored = append(stored, within(span)...)
+		}
+		for _, key := range stored {
+			if _, ok := state.entries[key]; !ok {
+				vs = append(vs, stateViolation("the table %d has the entry %x, which no row of the table gives", id, key))
 			}
 		}
-		for i, c := range t.Columns {
-			if !c.IsLink() || row[i].IsNull() {
-				continue
+		for _, key := range slices.Sorted(maps.Keys(state.entries)) {
+			if _, ok := m.Tables[key]; !ok {
+				vs = append(vs, stateViolation("the table %d has no entry %x of the row %x", id, key, state.entries[key]))
 			}
-			target := tables[catalog.ObjectID(c.Type.Target().ID)]
-			if target == nil {
-				vs = append(vs, stateViolation("the column %s of the row %x of the table %d names a row of the table %d, which has no descriptor", c.Name, key, t.ID, c.Type.Target().ID))
-				continue
-			}
-			of := ten
-			if !target.HasTenant() {
-				of = tenant.ID{}
-			}
-			named, err := access.Table{Def: target, Tenant: of}.RowKey([]types.Value{row[i]})
-			if err != nil {
-				vs = append(vs, stateViolation("the column %s of the row %x of the table %d holds no key of the table %d: %v", c.Name, key, t.ID, target.ID, err))
-				continue
-			}
-			if _, found := m.Tables[string(named)]; !found {
-				vs = append(vs, stateViolation("the column %s of the row %x of the table %d names the row %x of the table %d, which does not exist", c.Name, key, t.ID, named, target.ID))
-			}
+		}
+	}
+	return vs
+}
+
+// tableState is what ruleViolations finds in the rows of the table t of the
+// state m, whose tables are tables: the entries that the rows give, with the
+// key of the row of each, and the key of the row of each text of the values
+// of each unique constraint of a tenant.
+type tableState struct {
+	t       *catalog.Table
+	tables  map[catalog.ObjectID]*catalog.Table
+	m       Model
+	entries map[string]string
+	uniques []map[string]string
+}
+
+// row checks the rules of the row of t at key, with the rules r, and notes
+// its entries. It returns the violations of the row.
+func (s *tableState) row(r *tableRules, key string) []Violation {
+	t := s.t
+	typed, err := access.Table{Def: nullable(t)}.DecodeRow([]byte(key), []byte(s.m.Tables[key]))
+	if err != nil {
+		return nil
+	}
+	row := make([]Value, len(typed))
+	for i, v := range typed {
+		if row[i], err = valueOf(v, t.Columns[i].Type); err != nil {
+			return nil
+		}
+	}
+	var vs []Violation
+	ten := tenant.ID{}
+	if pos, ok := t.ColumnIndex(t.TenantColumn); ok && t.HasTenant() {
+		if ten, err = tenant.Of(typed[pos], "the tenant column"); err != nil {
+			return nil
+		}
+	}
+	tn, _ := ten.Get()
+	for k, pos := range r.uniques {
+		values := []Value{StringValue(tn)}
+		null := false
+		for _, i := range pos {
+			null = null || row[i].isNull()
+			values = append(values, row[i])
+		}
+		if null {
+			continue
+		}
+		text := rowText(values)
+		if other, ok := s.uniques[k][text]; ok {
+			vs = append(vs, stateViolation("the rows %x and %x of the table %d have the values %s of the unique constraint %s", other, key, t.ID, text, t.Uniques[k].Name))
+			continue
+		}
+		s.uniques[k][text] = key
+	}
+	for _, ck := range r.checks {
+		ev := rowEvaluator(t, row)
+		o, err := ev.eval(ck.cond, boolType)
+		switch {
+		case err != nil:
+			vs = append(vs, stateViolation("the condition of the CHECK constraint %s of the table %d does not evaluate on the row %x: %v", ck.name, t.ID, key, err))
+		case o.ok && o.v.Bool != nil && !*o.v.Bool:
+			vs = append(vs, stateViolation("the row %x of the table %d breaks the CHECK constraint %s", key, t.ID, ck.name))
+		}
+	}
+	vs = append(vs, s.links(key, row, typed, ten)...)
+	if ks, err := (access.Table{Def: t}).EntryKeys(typed); err == nil {
+		for _, k := range ks {
+			s.entries[string(k)] = key
+		}
+	}
+	return vs
+}
+
+// links returns the violations of the links of the row of t at key, with the
+// values row and typed, of the tenant ten: a value of a link that names no
+// row of its target.
+func (s *tableState) links(key string, row []Value, typed []types.Value, ten tenant.ID) []Violation {
+	var vs []Violation
+	t := s.t
+	for i, c := range t.Columns {
+		if !c.IsLink() || row[i].isNull() {
+			continue
+		}
+		target := s.tables[catalog.ObjectID(c.Type.Target().ID)]
+		if target == nil {
+			vs = append(vs, stateViolation("the column %s of the row %x of the table %d names a row of the table %d, which has no descriptor", c.Name, key, t.ID, c.Type.Target().ID))
+			continue
+		}
+		of := ten
+		if !target.HasTenant() {
+			of = tenant.ID{}
+		}
+		named, err := access.Table{Def: target, Tenant: of}.RowKey([]types.Value{typed[i]})
+		if err != nil {
+			vs = append(vs, stateViolation("the column %s of the row %x of the table %d holds no key of the table %d: %v", c.Name, key, t.ID, target.ID, err))
+			continue
+		}
+		if _, found := s.m.Tables[string(named)]; !found {
+			vs = append(vs, stateViolation("the column %s of the row %x of the table %d names the row %x of the table %d, which does not exist", c.Name, key, t.ID, named, target.ID))
 		}
 	}
 	return vs
@@ -114,7 +223,8 @@ type decodedState struct {
 	// tables holds each table of the namespace public by its name.
 	tables map[string]decodedTable
 	// other holds each key that is not a descriptor, a name, or a row of
-	// such a table, and not the id_counter, with its value.
+	// such a table, and not the id_counter, an entry, or a counter of an
+	// AUTO_INCREMENT column, with its value.
 	other map[string]string
 }
 
@@ -167,7 +277,10 @@ func decodeState(m Model) (decodedState, []Violation) {
 				names[target.ID] = name
 				continue
 			}
-		case bytes.HasPrefix(k, keys.IdCounter.Tag()):
+		case bytes.HasPrefix(k, keys.IdCounter.Tag()), isEntryKey(k), bytes.HasPrefix(k, keys.AutoIncrement.Tag()):
+			// The entries follow from the rows, which CheckState compares
+			// with them. A counter of an AUTO_INCREMENT column is at least
+			// the highest number that it gave, and can be higher.
 			continue
 		case bytes.HasPrefix(k, keys.TableRow.Tag()):
 			id, err := rowTable(k)

@@ -190,6 +190,9 @@ func paramMap(entries []MapEntry) (Value, error) {
 // column, holds after a write of v, a value that paramValue or the
 // evaluation of an expression returned.
 func storeValue(v Value, t types.Type) (Value, error) {
+	// A place of a link holds the value of the key of the row that it names,
+	// without the tenant of the row that the value came from.
+	t, v.tenant = t.ValueType(), ""
 	if v.isNull() {
 		if !t.Nullable() {
 			return Value{}, &storeError{fail: failNotNull, msg: fmt.Sprintf("NULL in a place of the type %s, which does not allow NULL", t)}

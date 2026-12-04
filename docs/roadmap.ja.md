@@ -177,6 +177,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `statement_records_first_table_only` | defect | A statement records the reads of the rows of only the first table whose rows it reads, so a write to the rows of a later table of a join, a subquery, WITH, UNION, or INSERT ... SELECT does not conflict with its transaction |
 | `snapshot_misses_last_commit` | defect | A transaction that does not run alone, or a query, can read the view of the state that the leader took for the snapshot before it, and so miss the last commit |
 | `null_in_not_null_column` | defect | A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION` |
+| `entry_kept_on_update` | defect | An `UPDATE` that changes the values of the columns of an index, of a unique constraint, or of the key of a link keeps the entry of the old values of the row, so the index has an entry of no row |
 | `statement_ignores_tenant` | defect | The tables of a statement of a transaction with a tenant ID do not get the tenant ID, so the statement reads, changes, and removes the rows of every tenant of a table with a tenant column |
 | `purge_keeps_later_tables` | defect | `PURGE TENANT` removes the rows of the tenant only from the first table with a tenant column, and keeps its rows in the other tables |
 | `idempotency_record_ignored` | defect | The leader reads no record of an idempotency key, so a request whose key has a valid record runs again, and does not get the first response |

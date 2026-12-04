@@ -281,7 +281,10 @@ func ranAgain(op Op) bool {
 // checkKeys checks TX-6 on the groups of the idempotency keys, and counts
 // the scenes of the keys. done is what c.done returns.
 func (c *txChecker) checkKeys(done []int) {
-	c.scenes = Scenes{SceneResendUnknown: 0, SceneSameKeyAtOnce: 0, SceneResendAfterTTL: 0, SceneBeginWaitsForKey: 0, SceneSameKeyOtherTenant: 0}
+	if c.scenes == nil {
+		c.scenes = Scenes{}
+	}
+	c.scenes.Add(Scenes{SceneResendUnknown: 0, SceneSameKeyAtOnce: 0, SceneResendAfterTTL: 0, SceneBeginWaitsForKey: 0, SceneSameKeyOtherTenant: 0})
 	tenants := map[string]int{}
 	for g, kg := range c.groups {
 		for _, i := range kg.ops {

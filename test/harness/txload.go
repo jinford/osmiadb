@@ -86,7 +86,10 @@ import (
 //     and the functions, NOW(), and uuidv7() (exprload.go), and a request
 //     with queries of more than one table: subqueries, WITH, UNION,
 //     LIMIT, GROUP BY, the aggregate functions, DISTINCT, INSERT ... SELECT,
-//     and RETURNING (queryload.go).
+//     and RETURNING (queryload.go), and a request on the tables of the rules
+//     of the tables: unique constraints, CHECK constraints, generated
+//     columns, AUTO_INCREMENT keys, indexes, and links, with paths,
+//     ARRAY(<query>), and IN (<query>) (tableload.go).
 //
 // About a third of the batches go as an interactive transaction instead
 // (interactive.go): the same statements, one at a time on a stream of
@@ -242,6 +245,8 @@ type planner struct {
 	// alone.
 	exKeyMarker int64
 	exKeyRow    int64
+	// rules is the shape of the load of the rules of the tables.
+	rules *ruleLoad
 }
 
 // newTxLoad returns the load that seed decides.
@@ -272,6 +277,7 @@ func newTxLoad(seed Seed) txLoad {
 	}
 	typeShape := seed.Rand(streamTypeShape)
 	p.types = newTypeLoad(typeShape, p.hot)
+	p.rules = newRuleLoad(seed.Rand(streamRuleShape), p.contended)
 	l := txLoad{tables: p.tables, dropped: p.dropped, tenantTables: p.tenantTables, types: p.types}
 	setup := []Step{{SQL: createMarkerTable}}
 	for _, name := range slices.Concat(p.tables[:created], p.tenantTables[:setupTenantTables]) {
@@ -282,6 +288,7 @@ func newTxLoad(seed Seed) txLoad {
 	}
 	setup = append(setup, p.types.setup(typeShape)...)
 	setup = append(setup, exprSetup(seed.Rand(streamExprShape))...)
+	setup = append(setup, p.ruleSetup()...)
 	l.setup = txOp{method: MethodExecuteTx, steps: p.marked(setup)}
 	for w := range workers {
 		rng := seed.Rand(streamWorker + uint64(w))
@@ -289,6 +296,7 @@ func newTxLoad(seed Seed) txLoad {
 		typed := seed.Rand(streamTypes + uint64(w))
 		exprs := seed.Rand(streamExprs + uint64(w))
 		queries := seed.Rand(streamQueries + uint64(w))
+		rules := seed.Rand(streamRules + uint64(w))
 		tw := txWorker{entry: EntryGRPC}
 		if rng.IntN(2) == 1 {
 			tw.entry = EntryHTTPJSON
@@ -312,6 +320,13 @@ func newTxLoad(seed Seed) txLoad {
 				op := p.queryOp(queries)
 				if queries.IntN(100) < 3 {
 					op.limit = time.Duration(1 + queries.Int64N(int64(2*time.Millisecond)))
+				}
+				tw.ops = append(tw.ops, op)
+			}
+			if rules.IntN(tableOpOneIn) == 0 {
+				op := p.ruleOp(rules)
+				if rules.IntN(100) < 3 {
+					op.limit = time.Duration(1 + rules.Int64N(int64(2*time.Millisecond)))
 				}
 				tw.ops = append(tw.ops, op)
 			}
@@ -633,7 +648,7 @@ func (l txLoad) finalReads() []txOp {
 	for _, name := range slices.Concat([]string{markerTable}, l.tables, l.dropped, l.tenantTables) {
 		ops = append(ops, txOp{method: MethodQuery, steps: []Step{selectAll(name)}})
 	}
-	return slices.Concat(ops, l.types.finalReads(), exprFinalReads())
+	return slices.Concat(ops, l.types.finalReads(), exprFinalReads(), ruleFinalReads())
 }
 
 // serverClient sends the requests of the load to a server through one entry
@@ -800,6 +815,9 @@ func protoTTL(seconds int64) *durationpb.Duration {
 var notRun = map[string]bool{
 	reasons.UniqueViolation.Reason():     true,
 	reasons.NotNullViolation.Reason():    true,
+	reasons.CheckViolation.Reason():      true,
+	reasons.ReferenceViolation.Reason():  true,
+	reasons.DependentsExist.Reason():     true,
 	reasons.ObjectNotFound.Reason():      true,
 	reasons.ObjectAlreadyExists.Reason(): true,
 	reasons.TxConflict.Reason():          true,
