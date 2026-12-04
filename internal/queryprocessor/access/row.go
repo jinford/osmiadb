@@ -312,10 +312,11 @@ var keyKinds = map[types.Kind]keyspace.ValueKind{
 // finds it once for each table, and not again for each row that it reads.
 type rowDecoder struct {
 	// pk holds the position in the table of each column of the primary
-	// key, in the order of the key, and kinds the kind of its value in a
-	// key.
-	pk    []int
-	kinds []keyspace.ValueKind
+	// key, in the order of the key, kinds the kind of its value in a key,
+	// and values the type of the value that the key holds.
+	pk     []int
+	kinds  []keyspace.ValueKind
+	values []types.Type
 	// tenant is the position of the tenant column, or -1 when the table has
 	// none.
 	tenant int
@@ -358,7 +359,7 @@ func newRowDecoder(t *catalog.Table) *rowDecoder {
 			return d
 		}
 		pos, _ := t.ColumnIndex(id)
-		d.pk, d.kinds = append(d.pk, pos), append(d.kinds, kind)
+		d.pk, d.kinds, d.values = append(d.pk, pos), append(d.kinds, kind), append(d.values, c.Type.ValueType())
 		d.inKey[pos] = true
 	}
 	if t.HasTenant() {
@@ -405,9 +406,8 @@ func (d *rowDecoder) decodeKey(t *catalog.Table, key []byte) ([]types.Value, err
 	}
 	row := make([]types.Value, len(t.Columns))
 	for i, v := range values {
-		c := t.Columns[d.pk[i]]
-		if row[d.pk[i]], err = keyValueOf(c.Type, v); err != nil {
-			return nil, fmt.Errorf("decode the key of a row of the table %d: the column %q of the primary key: %w", t.ID, c.Name, err)
+		if row[d.pk[i]], err = keyValueOf(d.values[i], v); err != nil {
+			return nil, fmt.Errorf("decode the key of a row of the table %d: the column %q of the primary key: %w", t.ID, t.Columns[d.pk[i]].Name, err)
 		}
 	}
 	if d.tenant < 0 {
