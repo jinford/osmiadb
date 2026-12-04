@@ -1,6 +1,7 @@
 package txn
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
@@ -17,6 +18,9 @@ import (
 type buffer struct {
 	acct   *account.Transaction
 	writes map[string]write
+	// order holds the keys of writes in order, so that a scan finds the
+	// writes of its range without a walk of every write.
+	order keyOrder
 	// deletes are the deletes of ranges of the transaction, in their
 	// order.
 	deletes []deletion
@@ -52,14 +56,18 @@ func (b *buffer) del(key []byte, rows Rows) error {
 
 // set makes w the last write at key, when the account counts it.
 func (b *buffer) set(key []byte, w write) error {
+	old, ok := b.writes[string(key)]
 	var err error
-	if old, ok := b.writes[string(key)]; ok {
+	if ok {
 		err = b.acct.Replace(key, old.value, w.value)
 	} else {
 		err = b.acct.Write(key, w.value)
 	}
 	if err != nil {
 		return err
+	}
+	if !ok {
+		b.order.add(string(key))
 	}
 	b.writes[string(key)] = w
 	return nil
@@ -76,16 +84,10 @@ func (b *buffer) get(key []byte) (write, bool) {
 func (b *buffer) empty() bool { return len(b.writes) == 0 && len(b.deletes) == 0 }
 
 // keys returns the keys from lower up to upper that the transaction wrote,
-// in order. A nil upper is after every key.
+// in order. A nil upper is after every key. The caller owns the slice: later
+// writes do not change it.
 func (b *buffer) keys(lower, upper []byte) []string {
-	var keys []string
-	for k := range b.writes {
-		if k >= string(lower) && (upper == nil || k < string(upper)) {
-			keys = append(keys, k)
-		}
-	}
-	slices.Sort(keys)
-	return keys
+	return b.order.span(string(lower), upper)
 }
 
 // mutations returns the writes as the mutations of an entry: a
@@ -158,5 +160,87 @@ func (b *buffer) buildAgain(c catalog.Reader) error {
 		writes[string(key)] = write{value: value, deleted: w.deleted, rows: w.rows}
 	}
 	b.writes = writes
+	b.order = keyOrder{base: slices.Sorted(maps.Keys(writes))}
 	return nil
+}
+
+// keyOrder is a set of keys in order. It keeps them in two sorted slices: a
+// new key goes into recent, and recent merges into base when it holds more
+// keys than the square root of the keys of base. An add then moves O(√n)
+// keys, amortized, where a single sorted slice moves O(n), and a range is
+// two binary searches and the keys in it.
+type keyOrder struct {
+	base, recent []string
+}
+
+// minRecent is the size that recent reaches before it merges into base,
+// whatever the size of base.
+const minRecent = 64
+
+// add adds k, which the set does not hold.
+func (o *keyOrder) add(k string) {
+	i, _ := slices.BinarySearch(o.recent, k)
+	o.recent = slices.Insert(o.recent, i, k)
+	if n := len(o.recent); n > minRecent && n*n > len(o.base) {
+		o.merge()
+	}
+}
+
+// merge moves the keys of recent into base, from the end of both, so that
+// base keeps its order and its array when it has room.
+func (o *keyOrder) merge() {
+	i, j := len(o.base)-1, len(o.recent)-1
+	o.base = slices.Grow(o.base, len(o.recent))[:len(o.base)+len(o.recent)]
+	for k := len(o.base) - 1; j >= 0; k-- {
+		if i >= 0 && o.base[i] > o.recent[j] {
+			o.base[k] = o.base[i]
+			i--
+		} else {
+			o.base[k] = o.recent[j]
+			j--
+		}
+	}
+	clear(o.recent)
+	o.recent = o.recent[:0]
+}
+
+// bounds returns the indexes of keys, which are in order, from lower up to
+// upper: keys[i:j]. A nil upper is after every key.
+func bounds(keys []string, lower string, upper []byte) (i, j int) {
+	i, _ = slices.BinarySearch(keys, lower)
+	j = len(keys)
+	if upper != nil {
+		j, _ = slices.BinarySearch(keys, string(upper))
+	}
+	return i, max(i, j)
+}
+
+// span returns a new slice of the keys from lower up to upper, in order. A
+// nil upper is after every key.
+func (o *keyOrder) span(lower string, upper []byte) []string {
+	i, j := bounds(o.base, lower, upper)
+	a := o.base[i:j]
+	i, j = bounds(o.recent, lower, upper)
+	b := o.recent[i:j]
+	if len(a)+len(b) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(a)+len(b))
+	for len(a) > 0 && len(b) > 0 {
+		if a[0] < b[0] {
+			keys, a = append(keys, a[0]), a[1:]
+		} else {
+			keys, b = append(keys, b[0]), b[1:]
+		}
+	}
+	keys = append(keys, a...)
+	return append(keys, b...)
+}
+
+// remove removes the keys from lower up to upper.
+func (o *keyOrder) remove(lower string, upper []byte) {
+	i, j := bounds(o.base, lower, upper)
+	o.base = slices.Delete(o.base, i, j)
+	i, j = bounds(o.recent, lower, upper)
+	o.recent = slices.Delete(o.recent, i, j)
 }
