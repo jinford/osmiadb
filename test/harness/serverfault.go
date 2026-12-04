@@ -301,12 +301,12 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 			}
 			res.Violations = append(res.Violations, lifeViolations(i, vs)...)
 		}
-		what, err := changedAfterFailure(filepath.Join(l.dir, fmt.Sprintf("life-%d.injected", i)))
+		what, err := keptSE10Violation(filepath.Join(l.dir, fmt.Sprintf("life-%d.injected", i)))
 		if err != nil {
 			return 0, fmt.Errorf("life %d: %w", i, err)
 		}
 		if what != "" {
-			res.Violations = append(res.Violations, lifeViolations(i, []Violation{{Check: CheckNameEngine, Invariant: "SE-10", Message: what + " reached the disk after an operation that changes a file of the storage engine failed"}})...)
+			res.Violations = append(res.Violations, lifeViolations(i, []Violation{{Check: CheckNameEngine, Invariant: "SE-10", Message: what}})...)
 		}
 		if cutTornTail(trace) {
 			res.Scenes[SceneTornTailCut]++

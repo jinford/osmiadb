@@ -3,11 +3,13 @@
 package harness
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv"
@@ -19,14 +21,26 @@ const diskFaultsBuilt = true
 // faultDisk returns a disk that passes each operation to disk, and makes the
 // operations of faults fail. It calls injected, when it is not nil, before
 // each operation that it makes fail, and before a kill of a fault with Kill.
-// After a failure of an operation that changes a file of the storage engine,
-// it calls after, when it is not nil, before each later operation that
-// changes such a file: that operation reaches the disk after the first
-// failure of the storage engine (SE-10).
+// It checks SE-10 after a failed operation that changes a file of the
+// storage engine, as se10State says. It gives after, when it is not nil, the
+// violation that it finds, and "" when a break of the engine takes that
+// violation back. It sets the hook of the breaks of the storage engine of
+// the process.
 func faultDisk(disk vfs.FS, faults []DiskFault, injected func(), after func(what string)) (vfs.FS, error) {
 	if len(faults) == 0 {
 		return disk, nil
 	}
+	in, err := newInjector(faults, injected, after)
+	if err != nil {
+		return nil, err
+	}
+	kv.SetBreakHook(in.broke)
+	return vfs.NewFault(disk, in.inject), nil
+}
+
+// newInjector returns the injector of faults, with the functions injected
+// and after of faultDisk.
+func newInjector(faults []DiskFault, injected func(), after func(what string)) (*injector, error) {
 	in := &injector{faults: faults, seen: make([]int, len(faults)), injected: injected, after: after}
 	for _, f := range faults {
 		c, ok := diskClasses[f.Op]
@@ -40,7 +54,7 @@ func faultDisk(disk vfs.FS, faults []DiskFault, injected func(), after func(what
 		}
 		in.classes = append(in.classes, c)
 	}
-	return vfs.NewFault(disk, in.inject), nil
+	return in, nil
 }
 
 // diskClasses holds the class of vfs.Fault of each class of a DiskFault.
@@ -50,8 +64,41 @@ var diskClasses = map[string]vfs.Class{
 	DiskRead:  vfs.ClassRead,
 }
 
-// injector decides which operations of a Fault fail. Its method is safe for
-// concurrent use.
+// se10State is the state of the check of SE-10 on the operations that
+// change a file of the storage engine.
+//
+// A failure of such an operation breaks the engine. The goroutine that gets
+// the failure breaks it, after the operation returns, with the error of the
+// operation as the first error. The break waits for the operations that
+// change the disk and run at that moment, on the other goroutines of the
+// engine, and no such operation starts after the break. So an operation of
+// another goroutine can reach the disk after the failure and before the
+// break. Such an operation does not break SE-10. An operation that reaches
+// the disk after the break breaks it. So does an operation that reaches the
+// disk after the failure when the engine does not break on that failure: it
+// does not break, or it breaks later with another error.
+type se10State int
+
+const (
+	// se10Clean: no operation that changes a file of the engine failed.
+	se10Clean se10State = iota
+	// se10Failed: such an operation failed, and the engine has not broken
+	// on that failure.
+	se10Failed
+	// se10Early: after the failure, an operation that changes a file of the
+	// engine reached the disk, and the engine has not broken on that
+	// failure. The check reports it, and takes it back when the engine
+	// breaks on that failure.
+	se10Early
+	// se10Broken: the engine broke on the failure.
+	se10Broken
+	// se10Late: an operation that changes a file of the engine reached the
+	// disk after the break. The check reports it.
+	se10Late
+)
+
+// injector decides which operations of a Fault fail, and checks SE-10. Its
+// methods are safe for concurrent use.
 type injector struct {
 	faults   []DiskFault
 	classes  []vfs.Class
@@ -61,18 +108,25 @@ type injector struct {
 	mu sync.Mutex
 	// seen holds the number of operations that each fault has seen.
 	seen []int
-	// failed says that an operation that changes a file of the storage
-	// engine failed.
-	failed bool
+	se10 se10State
+	// failure is the error of the failed operation that changes a file of
+	// the storage engine, from se10Failed on.
+	failure *faultError
 }
+
+// faultError is the error of an operation that a fault makes fail. Each
+// failure has its own value, so that the check of SE-10 finds the break of
+// the storage engine on that failure.
+type faultError struct{ errno syscall.Errno }
+
+func (e *faultError) Error() string { return e.errno.Error() }
+
+func (e *faultError) Unwrap() error { return e.errno }
 
 func (in *injector) inject(class vfs.Class, path string) error {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	changes := class != vfs.ClassRead && engineFile(path)
-	if in.failed && changes && in.after != nil {
-		in.after(fmt.Sprintf("the %s of %s", class, path))
-	}
 	for i, f := range in.faults {
 		if class != in.classes[i] || !strings.Contains(filepath.Base(path), f.File) {
 			continue
@@ -91,13 +145,58 @@ func (in *injector) inject(class vfs.Class, path string) error {
 			if f.Kill {
 				killSelf()
 			}
-			if changes {
-				in.failed = true
+			err := &faultError{errno: f.Errno}
+			if changes && in.se10 == se10Clean {
+				in.se10, in.failure = se10Failed, err
 			}
-			return f.Errno
+			return err
 		}
 	}
+	if changes {
+		in.changed(fmt.Sprintf("the %s of %s", class, path))
+	}
 	return nil
+}
+
+// changed checks the operation what, which changes a file of the storage
+// engine and reaches the disk.
+func (in *injector) changed(what string) {
+	switch in.se10 {
+	case se10Failed:
+		in.se10 = se10Early
+		in.report(what + " reached the disk after an operation that changes a file of the storage engine failed, and the engine did not break on that failure")
+	case se10Broken:
+		in.se10 = se10Late
+		in.report(what + " reached the disk after the storage engine broke on the failure of an operation that changes its files")
+	case se10Clean, se10Early, se10Late:
+		// No operation failed, or the check reported a violation.
+	}
+}
+
+// broke takes the break of the storage engine with the first error err. It
+// is the hook of the breaks of the storage engine of the process.
+func (in *injector) broke(err error) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.failure == nil || !errors.Is(err, in.failure) {
+		return
+	}
+	switch in.se10 {
+	case se10Failed:
+		in.se10 = se10Broken
+	case se10Early:
+		in.se10 = se10Broken
+		in.report("")
+	case se10Clean, se10Broken, se10Late:
+		// No failure, or the check took the break on it already.
+	}
+}
+
+// report gives after the violation what, or "" to take it back.
+func (in *injector) report(what string) {
+	if in.after != nil {
+		in.after(what)
+	}
 }
 
 // runningStep holds the kind of the step of the storage engine that runs in

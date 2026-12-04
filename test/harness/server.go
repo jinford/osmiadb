@@ -250,11 +250,14 @@ func serverDisk(spec serverSpec, dataDir string, hold <-chan struct{}) (_ vfs.FS
 	if spec.Injected != "" {
 		path := spec.Injected + afterSuffix
 		after = func(what string) {
-			if _, err := os.Stat(path); err == nil {
+			if what == "" {
+				if err := os.Remove(path); err != nil {
+					failChild(fmt.Errorf("take back a violation of SE-10 that the break of the storage engine ended: %w", err))
+				}
 				return
 			}
 			if err := os.WriteFile(path, []byte(what), 0o644); err != nil {
-				failChild(fmt.Errorf("tell the parent of a change of the storage engine after its failure: %w", err))
+				failChild(fmt.Errorf("tell the parent of a violation of SE-10: %w", err))
 			}
 		}
 	}
