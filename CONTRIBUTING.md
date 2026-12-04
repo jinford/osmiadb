@@ -71,8 +71,12 @@ Spec, bug, and proposal issues need a maintainer's decision before anyone change
 
 ### Task issues
 
-* The unit of a task issue is one section that the "作るもの" list of the milestone links to. It can also be one part of that section.
-* Make it small enough to close with one to a few pull requests. If it is larger, split the section into parts.
+* The unit of a task issue is one end-to-end slice of the "作るもの" list of the milestone, or one shared foundation of types and definition files that later slices build on.
+* Split a large section by feature scope, not by horizontal layer.
+* Make each task issue small enough to close with one to a few pull requests.
+* In the issue, link to the specification, state the implementation design and the verification plan when they are not trivial, and write the closing condition.
+* State the closing condition by the promises, the boundary and concurrency cases, and the check in `tools/milestone` that gates them, not only that the feature runs with tests.
+* When the task closes, keep any enduring explanation of how the code works in the package documentation, not in the specification.
 * Give it the GitHub milestone of the current milestone.
 
 ### Problem issues

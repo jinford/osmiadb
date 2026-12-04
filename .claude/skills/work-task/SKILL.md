@@ -1,0 +1,1 @@
+../../../.agents/skills/work-task/SKILL.md

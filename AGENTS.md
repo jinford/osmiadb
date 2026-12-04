@@ -13,8 +13,8 @@
 * Write a promise only when a user or an operator needs it to use the DB. Do not write how the code keeps the promise. The package documentation of the code holds that.
 * When a user is likely to depend on a behavior that is not a promise, do one of these. Hide the behavior. Make it a promise. Or write in the specification that it is not a promise.
 * A change to the specification needs approval from a maintainer.
-* The specification does not define every behavior. Decide a behavior that it does not define in the code, and follow the design principles. Do not create an issue for it.
-* Report a gap in the specification only when a user or an operator cannot use a feature without the missing statement. Report a contradiction between two promises. Do not fix either without approval.
+* The specification does not define every behavior. Decide a behavior that it does not define in the code, and follow the design principles. Test that decision in the package tests, not in the conformance tests. Note a non-obvious decision in the pull request description. Do not create an issue for it.
+* Report a gap in the specification only when a user or an operator cannot use a feature without the missing statement. Examples of what is not a gap are which error wins when a request breaks two rules, and how the code keeps an existing guarantee. Report a contradiction between two promises. Do not fix either without approval.
 * When the code does not do what a sentence of a document says, check these points in order.
   1. Read the whole section, and find the promise that the sentence states or serves.
   2. Does a milestone that is not complete build that promise? The [roadmap](docs/roadmap.ja.md) says which milestone builds each section. If so, the sentence describes planned work. Change nothing.
@@ -27,6 +27,9 @@
 ## Issues and milestones
 
 * Follow the rules for GitHub milestones and issues in [CONTRIBUTING.md](CONTRIBUTING.md).
+* To design a milestone and split it into task issues, follow [`plan-milestone`](.agents/skills/plan-milestone/SKILL.md).
+* To coordinate workers across the task issues of a milestone, follow [`run-milestone`](.agents/skills/run-milestone/SKILL.md).
+* To implement a task issue, follow [`work-task`](.agents/skills/work-task/SKILL.md). When the design in a task issue does not fit the code cleanly, stop and report why instead of adding a workaround.
 
 ## Rules for code
 
@@ -79,7 +82,7 @@ The behavior of errors and logs is in `docs/design/errors-and-logs.ja.md`. The r
 
 The rules below are for the people and agents who write the code and the specification. The way to choose the value of a limit is in `docs/design/limits.ja.md`.
 
-* Every quantity that grows with the input or the data has a limit in the specification. Such quantities are memory, disk, the WAL, time, depth, and counts.
+* Every quantity that grows with the input or the data has a limit in the specification, unless an internal bound evicts or flushes state without failing a request or needing operator action. Such quantities are memory, disk, the WAL, time, depth, and counts. An internal bound belongs in the code, not in the specification.
 * For each limit, the specification also gives these points.
   1. The owner of the limit: one statement, one transaction, one tenant, or the whole instance.
   2. The behavior at the limit, with the `reason` that reports it.
