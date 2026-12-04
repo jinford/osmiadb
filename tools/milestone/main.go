@@ -704,7 +704,11 @@ var steps = [][]step{
 		// checks each run.
 		{name: "check that the completion run with the load of queries passed", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
-	// Tables.
+	// Tables. The steps of milestones 0 to 2 hold the conditions that every
+	// milestone has: the runs of the tests run the conformance tests of the
+	// tables, the output check reads their output, the replay check and the
+	// completion run send the load of the tables, and the check of the
+	// generated outputs holds the list of the system views.
 	10: {
 		// Two sets of tables have the same rows: one with indexes,
 		// multi-valued indexes, unique constraints, and links, and one
@@ -713,6 +717,36 @@ var steps = [][]step{
 		// ORDER BY with LIMIT, give the same rows on both. The reads
 		// choose each kind of key.
 		{name: "check that generated queries give the same rows on tables with indexes and on tables without them", group: groupCheck, check: passed(conformancePackage, "TestIndexesGiveTheRowsOfTablesWithoutThem")},
+		// A read by a unique constraint or an index conflicts only with a
+		// write into the ranges of its entries, and not with a write of a
+		// row out of them. The generated statements read by indexes too,
+		// and a write out of the ranges that EXPLAIN shows does not
+		// conflict. IN (<query>) narrows a read as an equality does.
+		{name: "check that a read narrowed by an index does not conflict with a write out of its ranges", group: groupCheck, check: passed(conformancePackage,
+			"TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges",
+			"TestExplainAgreesWithTheConflictsOfGeneratedStatements",
+			"TestInAQueryNarrowsARead",
+		)},
+		// Concurrent inserts take different numbers. A number that a
+		// transaction showed is never given again: after a rollback, after
+		// a batch that runs again, after a PURGE TENANT that commits after
+		// the snapshot of the insert, and after the server stops without
+		// warning and starts again.
+		{name: "check that AUTO_INCREMENT gives no number twice under concurrent inserts, and after an abort and a restart", group: groupCheck, check: func(r *testResults) error {
+			return errors.Join(
+				passed(conformancePackage,
+					"TestConcurrentInsertsTakeDifferentNumbers",
+					"TestNoNumberIsGivenAgainAfterTheServerStops",
+				)(r),
+				passed(txnPackage,
+					"TestConcurrentInsertsTakeDifferentNumbersAndNoNumberIsGivenAgain",
+					"TestABatchThatRunsAgainTakesNewNumbers",
+					"TestANewTermGivesNoNumberOfTheTermBefore",
+					"TestATransactionThatTakesANumberAfterAPurgeOfTheCounterConflicts",
+					"TestABatchThatTakesANumberAfterAPurgeOfTheCounterRunsAgain",
+				)(r),
+			)
+		}},
 		// The load of the verification harness writes tables with unique
 		// constraints, CHECK constraints, generated columns, AUTO_INCREMENT
 		// keys of each tenant, indexes, and links, and reads them with
