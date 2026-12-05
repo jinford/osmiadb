@@ -213,12 +213,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [release, osmiatest]
+        include:
+          - build: release
+            kind: test-release
+          - build: osmiatest-rest
+            kind: test-osmiatest
+          - build: osmiatest-harness-defects
+            kind: test-osmiatest
+          - build: osmiatest-harness-other
+            kind: test-osmiatest
+    env:
+      # Run TestRunFaults* defect suites and the rest of test/harness in
+      # complementary shards so each osmiatest test invocation stays well under
+      # the default timeout of go test.
+      OSMIATEST_HARNESS_A: ^TestRunFaults
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/go
         with:
-          kind: test-${{ matrix.build }}
+          kind: ${{ matrix.kind }}
       # Each test binary runs its tests in a random order, and writes the seed
       # of the order on a line that starts with "-test.shuffle".
       - name: Run the tests of the build
@@ -226,10 +239,13 @@ jobs:
           case "${{ matrix.build }}" in
             release)
               go test -count=1 -shuffle=on ./... ./api/go/... ./sdk/go/... ;;
-            osmiatest)
+            osmiatest-rest)
               packages=$(go list -tags osmiatest ./cmd/... ./internal/... ./test/... | grep -v -e '/test/harness$')
-              go test -count=1 -shuffle=on -tags osmiatest $packages
-              go test -count=1 -shuffle=on -tags osmiatest ./test/harness ;;
+              go test -count=1 -shuffle=on -tags osmiatest $packages ;;
+            osmiatest-harness-defects)
+              go test -count=1 -shuffle=on -tags osmiatest -run "$OSMIATEST_HARNESS_A" ./test/harness ;;
+            osmiatest-harness-other)
+              go test -count=1 -shuffle=on -tags osmiatest -skip "$OSMIATEST_HARNESS_A" ./test/harness ;;
           esac
         env:
           CGO_ENABLED: "0"

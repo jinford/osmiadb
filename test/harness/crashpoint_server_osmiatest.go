@@ -4,6 +4,7 @@ package harness
 
 import (
 	"context"
+	"crypto/sha256"
 	binenc "encoding/binary"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -163,11 +165,44 @@ type serverScenario struct {
 
 	stateMu    sync.Mutex
 	stateCache map[crashLSNs]*stateMemoEntry
+
+	shardMu      sync.Mutex
+	shardCache   map[shardCrashKey]*shardCrashEntry
+	noShardCache bool
 }
 
 const serverShardCount = 10
 
 type crashLSNs [serverShardCount]logentry.LSN
+
+type shardCrashKey struct {
+	shardIdx   int
+	dirExists  bool
+	dirHash    [32]byte
+	firstLSN   logentry.LSN
+	frameCount int
+	committed  logentry.LSN
+}
+
+type shardCrashResult struct {
+	stoppedVs []Violation
+	vs        []Violation
+	state     State
+	layers    Model
+	replayOK  bool
+}
+
+type shardCrashEntry struct {
+	once sync.Once
+	res  shardCrashResult
+}
+
+type shardWALSummary struct {
+	firstLSN logentry.LSN
+	lastLSN  logentry.LSN
+	count    int
+	ok       bool
+}
 
 type histMemoKey struct {
 	histLen int
@@ -265,6 +300,7 @@ func recordServerScenario(ctx context.Context, dir string, s Seed, defects []str
 	sc.leaderTimeByShard = make(map[string][][]Violation, len(sc.shardIDs))
 	sc.histCache = make(map[histMemoKey]*histMemoEntry)
 	sc.stateCache = make(map[crashLSNs]*stateMemoEntry)
+	sc.shardCache = make(map[shardCrashKey]*shardCrashEntry)
 	for _, sid := range sc.shardIDs {
 		shardCommits := sc.commitsByShard[sid]
 		replays, rerr := precomputeReplays(ctx, shardCommits)
@@ -535,6 +571,34 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 		return stopped("scan CommitLog frames after the crash: %v", err)
 	}
 
+	walSummary := make(map[string]shardWALSummary, len(sc.shardIDs))
+	for _, sid := range sc.shardIDs {
+		walSummary[sid] = shardWALSummary{ok: true}
+	}
+	// Verify SH-4: every recovered WAL frame entry matches sc.commitsByShard
+	// and no recovered shard entry exceeds committed prefix.
+	var sh4Vs []Violation
+	for _, fe := range recoveredFrames {
+		ws := walSummary[fe.ShardID]
+		recShard := sc.commitsByShard[fe.ShardID]
+		if int(fe.LSN) == 0 || int(fe.LSN) > len(recShard) || string(fe.Data) != string(recShard[fe.LSN-1].Data) {
+			sh4Vs = append(sh4Vs, shardViolation("SH-4", "recovered WAL frame entry (%q, LSN %d) does not match committed scenario entry", fe.ShardID, fe.LSN))
+			ws.ok = false
+		}
+		if ws.count == 0 {
+			ws.firstLSN = fe.LSN
+			ws.lastLSN = fe.LSN
+			ws.count = 1
+		} else {
+			if fe.LSN != ws.lastLSN+1 {
+				ws.ok = false
+			}
+			ws.lastLSN = fe.LSN
+			ws.count++
+		}
+		walSummary[fe.ShardID] = ws
+	}
+
 	var vs []Violation
 	var lsns crashLSNs
 	allReplayOK := true
@@ -548,56 +612,61 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 		}
 		closeLogs = append(closeLogs, sl)
 
-		m, merr := openMachine(disk, node.ShardDir(crashDataDir, sid), nil)
-		if merr != nil {
-			return stopped("shard %q state machine did not open after the crash: %v", sid, merr)
-		}
-		opened, oerr := readOpened(m.tables, m.streams)
-		if oerr != nil {
-			return stopped("shard %q table / state layer could not be read after the crash: %v", sid, errors.Join(oerr, m.Close()))
-		}
 		committed := sl.CommittedLSN()
 		recShard := sc.commitsByShard[sid]
 		if int(committed) > len(recShard) {
-			_ = m.Close()
 			return append(vs, Violation{Check: CheckNameHistory, Invariant: "TX-1", Message: fmt.Sprintf("shard %q WAL after the crash has entries up to LSN %d, and the scenario committed %d", sid, committed, len(recShard))}), scenes, nil
 		}
 		lsns[i] = committed
 		prefix := recShard[:committed]
-		r := &serverRestart{sid: sid, m: m.Machine, prefix: prefix}
-		var rerr error
-		if m.AppliedLSN() < committed {
-			rerr = runUntil(ctx, sl, r)
+
+		ws := walSummary[sid]
+		var dirExists bool
+		var dirHash [32]byte
+		digestOK := false
+		if !sc.noShardCache && ctx.Err() == nil && ws.ok && (ws.count == 0 || ws.lastLSN == committed) {
+			dirExists, dirHash, digestOK = hashShardDir(crashed, node.ShardDir(crashDataDir, sid))
 		}
-		state, stErr := stateOf(m.Machine)
-		layers, lyErr := m.layers()
-		if jerr := errors.Join(stErr, lyErr, m.Close()); jerr != nil {
-			return stopped("shard %q state machine failed after the crash: %v", sid, jerr)
+		var res shardCrashResult
+		if digestOK {
+			key := shardCrashKey{
+				shardIdx:   i,
+				dirExists:  dirExists,
+				dirHash:    dirHash,
+				firstLSN:   ws.firstLSN,
+				frameCount: ws.count,
+				committed:  committed,
+			}
+			sc.shardMu.Lock()
+			if sc.shardCache == nil {
+				sc.shardCache = make(map[shardCrashKey]*shardCrashEntry)
+			}
+			entry, ok := sc.shardCache[key]
+			if !ok {
+				entry = &shardCrashEntry{}
+				sc.shardCache[key] = entry
+			}
+			sc.shardMu.Unlock()
+			entry.once.Do(func() {
+				entry.res = sc.recoverShardCrash(ctx, disk, sl, sid, prefix, committed)
+			})
+			res = entry.res
+		} else {
+			res = sc.recoverShardCrash(ctx, disk, sl, sid, prefix, committed)
 		}
-		if rerr != nil {
-			return stopped("shard %q state machine did not apply committed entries after the crash: %v", sid, rerr)
+		if len(res.stoppedVs) > 0 {
+			return slices.Clone(res.stoppedVs), scenes, nil
 		}
-		vs = append(vs, r.vs...)
-		committedByShard[sid] = prefix
-		liveLayers[sid] = layers
-		liveStates[sid] = state
-		replayVs := CheckReplay(state, []Replay{sc.replaysByShard[sid][committed]})
-		if len(replayVs) > 0 {
+		if !res.replayOK {
 			allReplayOK = false
 		}
-		vs = append(vs, replayVs...)
-		vs = append(vs, CheckOpened(prefix, opened)...)
-		vs = append(vs, sc.leaderTimeByShard[sid][committed]...)
+		committedByShard[sid] = prefix
+		liveLayers[sid] = res.layers
+		liveStates[sid] = res.state
+		vs = append(vs, res.vs...)
 	}
 
-	// Verify SH-4: every recovered WAL frame entry matches sc.commitsByShard
-	// and no recovered shard entry exceeds committed prefix.
-	for _, fe := range recoveredFrames {
-		recShard := sc.commitsByShard[fe.ShardID]
-		if int(fe.LSN) == 0 || int(fe.LSN) > len(recShard) || string(fe.Data) != string(recShard[fe.LSN-1].Data) {
-			vs = append(vs, shardViolation("SH-4", "recovered WAL frame entry (%q, LSN %d) does not match committed scenario entry", fe.ShardID, fe.LSN))
-		}
-	}
+	vs = append(vs, sh4Vs...)
 
 	histVs, histScenes, err := sc.evalHist(b, lsns)
 	if err != nil {
@@ -747,4 +816,100 @@ func (r *serverRestart) Apply(lsn logentry.LSN, data []byte) error {
 		})
 	}
 	return r.m.Apply(lsn, data)
+}
+
+func (sc *serverScenario) recoverShardCrash(ctx context.Context, disk vfs.FS, sl journal.Log, sid string, prefix []Commit, committed logentry.LSN) shardCrashResult {
+	stopped := func(format string, args ...any) shardCrashResult {
+		return shardCrashResult{stoppedVs: CheckStop(Stop{Stopped: true, Cause: fmt.Sprintf(format, args...)})}
+	}
+	m, merr := openMachine(disk, node.ShardDir(crashDataDir, sid), nil)
+	if merr != nil {
+		return stopped("shard %q state machine did not open after the crash: %v", sid, merr)
+	}
+	opened, oerr := readOpened(m.tables, m.streams)
+	if oerr != nil {
+		return stopped("shard %q table / state layer could not be read after the crash: %v", sid, errors.Join(oerr, m.Close()))
+	}
+	r := &serverRestart{sid: sid, m: m.Machine, prefix: prefix}
+	var rerr error
+	if m.AppliedLSN() < committed {
+		rerr = runUntil(ctx, sl, r)
+	}
+	state, stErr := stateOf(m.Machine)
+	layers, lyErr := m.layers()
+	if jerr := errors.Join(stErr, lyErr, m.Close()); jerr != nil {
+		return stopped("shard %q state machine failed after the crash: %v", sid, jerr)
+	}
+	if rerr != nil {
+		return stopped("shard %q state machine did not apply committed entries after the crash: %v", sid, rerr)
+	}
+	var vs []Violation
+	vs = append(vs, r.vs...)
+	replayVs := CheckReplay(state, []Replay{sc.replaysByShard[sid][committed]})
+	replayOK := len(replayVs) == 0
+	vs = append(vs, replayVs...)
+	vs = append(vs, CheckOpened(prefix, opened)...)
+	vs = append(vs, sc.leaderTimeByShard[sid][committed]...)
+	return shardCrashResult{
+		vs:       vs,
+		state:    state,
+		layers:   layers,
+		replayOK: replayOK,
+	}
+}
+
+func hashShardDir(fsys *vfs.Mem, root string) (exists bool, digest [32]byte, ok bool) {
+	info, err := fsys.Stat(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, [32]byte{}, true
+	}
+	if err != nil || !info.IsDir() {
+		return false, [32]byte{}, false
+	}
+	h := sha256.New()
+	var lenBuf [8]byte
+	var walk func(dir, relPrefix string) bool
+	walk = func(dir, relPrefix string) bool {
+		names, lerr := fsys.List(dir)
+		if lerr != nil {
+			return false
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			p := filepath.Join(dir, name)
+			rel := name
+			if relPrefix != "" {
+				rel = relPrefix + "/" + name
+			}
+			fi, serr := fsys.Stat(p)
+			if serr != nil {
+				return false
+			}
+			if fi.IsDir() {
+				_, _ = io.WriteString(h, "D\x00")
+				_, _ = io.WriteString(h, rel)
+				_, _ = io.WriteString(h, "\x00")
+				if !walk(p, rel) {
+					return false
+				}
+				continue
+			}
+			data, rerr := vfs.ReadFile(fsys, p)
+			if rerr != nil {
+				return false
+			}
+			_, _ = io.WriteString(h, "F\x00")
+			_, _ = io.WriteString(h, rel)
+			_, _ = io.WriteString(h, "\x00")
+			binenc.LittleEndian.PutUint64(lenBuf[:], uint64(len(data)))
+			_, _ = h.Write(lenBuf[:])
+			_, _ = h.Write(data)
+		}
+		return true
+	}
+	if !walk(root, "") {
+		return false, [32]byte{}, false
+	}
+	h.Sum(digest[:0])
+	return true, digest, true
 }
