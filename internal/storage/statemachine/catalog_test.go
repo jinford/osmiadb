@@ -351,7 +351,7 @@ func TestViewsCatalogVersionIsPublishedBeforeWaitCloses(t *testing.T) {
 	}
 
 	ready := make(chan struct{})
-	if err := testworkers.Each(2, func(id int) error {
+	if err := testworkers.EachOn(2, 2, func(id int) error {
 		for i, s := range steps {
 			lsn := logentry.LSN(i + 1)
 			if id == 0 {
