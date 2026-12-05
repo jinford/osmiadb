@@ -3,29 +3,50 @@
 package harness_test
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
 	"github.com/osmiadb/osmia/internal/journal"
-	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/testkit/testport"
 	"github.com/osmiadb/osmia/test/harness"
 )
 
-// walLayer is the WAL Journal, in the directory wal of the data directory.
-// It opens the WAL with the zero Options, so the WAL takes the segment size
-// of the build.
+type commitlogHandle struct {
+	*commitlog.ShardLog
+	cl *commitlog.CommitLog
+}
+
+func (h *commitlogHandle) Close() error {
+	return errors.Join(h.ShardLog.Close(), h.cl.Close())
+}
+
+func openCommitLog(disk vfs.FS, dir string) (journal.Log, error) {
+	cl, err := commitlog.Open(disk, filepath.Join(dir, "wal"), commitlog.Options{})
+	if err != nil {
+		return nil, err
+	}
+	sl, err := cl.Shard(shardmap.GlobalID)
+	if err != nil {
+		return nil, errors.Join(err, cl.Close())
+	}
+	return &commitlogHandle{ShardLog: sl, cl: cl}, nil
+}
+
+// walLayer is the CommitLog Journal, in the directory wal of the data
+// directory. It opens the CommitLog with the zero Options, so it takes the
+// segment size of the build.
 var walLayer = harness.LogLayer{
 	Name: "wal",
-	Open: func(disk vfs.FS, dir string) (journal.Log, error) {
-		return wal.Open(disk, filepath.Join(dir, "wal"), wal.Options{})
-	},
+	Open: openCommitLog,
 	Reopen: func(l journal.Log, disk vfs.FS, dir string) (journal.Log, error) {
 		if err := l.Close(); err != nil {
 			return nil, err
 		}
-		return wal.Open(disk, filepath.Join(dir, "wal"), wal.Options{})
+		return openCommitLog(disk, dir)
 	},
 }
 

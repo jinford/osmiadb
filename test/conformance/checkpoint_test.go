@@ -15,7 +15,8 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
-	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
@@ -58,13 +59,18 @@ func checkpointEntries(t *testing.T, n int) [][]byte {
 	return out
 }
 
-// writeWAL commits the entries to the WAL of the data directory dir, as a
-// server would before it stops with no time to apply them.
+// writeWAL commits the entries to the CommitLog of the data directory dir, as
+// a server would before it stops with no time to apply them.
 func writeWAL(t *testing.T, dir string, entries [][]byte) {
 	t.Helper()
-	l, err := wal.Open(vfs.OS{}, filepath.Join(dir, walDir), wal.Options{})
+	cl, err := commitlog.Open(vfs.OS{}, filepath.Join(dir, walDir), commitlog.Options{})
 	if err != nil {
-		t.Fatalf("open the WAL: %v", err)
+		t.Fatalf("open the CommitLog: %v", err)
+	}
+	l, err := cl.Shard(shardmap.GlobalID)
+	if err != nil {
+		_ = cl.Close()
+		t.Fatalf("open shard %q: %v", shardmap.GlobalID, err)
 	}
 	var last logentry.LSN
 	for _, e := range entries {
@@ -76,7 +82,10 @@ func writeWAL(t *testing.T, dir string, entries [][]byte) {
 		t.Fatalf("wait for the commit of LSN %d: %v", last, err)
 	}
 	if err := l.Close(); err != nil {
-		t.Fatalf("close the WAL: %v", err)
+		t.Fatalf("close the shard log: %v", err)
+	}
+	if err := cl.Close(); err != nil {
+		t.Fatalf("close the CommitLog: %v", err)
 	}
 }
 
@@ -198,18 +207,18 @@ func startSmallIn(t *testing.T, cf configuration) (*osmiaServer, func() float64)
 	}
 }
 
-// walSegments returns the first LSN of each segment of the WAL of the data
-// directory dir. It fails the test when the WAL holds another file than its
-// lock and its segments: the WAL keeps no copy of the state. A segment whose
-// name ends in .tmp is one that the WAL was making when the process ended. It
-// has no entry, and walSegments does not return it.
-func walSegments(t *testing.T, dir string) []logentry.LSN {
+// walSegments returns the sequence numbers of each segment of the WAL of the
+// data directory dir, in ascending order. It fails the test when the WAL holds
+// another file than its lock and its segments: the WAL keeps no copy of the
+// state. A segment whose name ends in .tmp is one that the WAL was making when
+// the process ended. It has no entry, and walSegments does not return it.
+func walSegments(t *testing.T, dir string) []uint64 {
 	t.Helper()
 	names, err := os.ReadDir(filepath.Join(dir, walDir))
 	if err != nil {
 		t.Fatalf("list the WAL of the data directory: %v", err)
 	}
-	var firsts []logentry.LSN
+	var seqs []uint64
 	for _, e := range names {
 		if e.Name() != "LOCK" && !strings.HasSuffix(e.Name(), ".wal") && !strings.HasSuffix(e.Name(), ".wal.tmp") {
 			t.Errorf("the WAL holds the file %s, which is neither its lock nor a segment", e.Name())
@@ -217,12 +226,12 @@ func walSegments(t *testing.T, dir string) []logentry.LSN {
 		if digits, ok := strings.CutSuffix(e.Name(), ".wal"); ok {
 			n, err := strconv.ParseUint(digits, 10, 64)
 			if err != nil {
-				t.Fatalf("the WAL segment %s has no LSN in its name: %v", e.Name(), err)
+				t.Fatalf("the WAL segment %s has no sequence number in its name: %v", e.Name(), err)
 			}
-			firsts = append(firsts, logentry.LSN(n))
+			seqs = append(seqs, n)
 		}
 	}
-	return firsts
+	return seqs
 }
 
 // The number of the batches of the checkpoint tests that insert rows into
@@ -277,6 +286,13 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 			if n := checkpoints(); n != 0 {
 				t.Errorf("the server made %v checkpoints before the set amount of WAL, want none", n)
 			}
+			var before []uint64
+			if c.configuration == configSingleNode {
+				before = walSegments(t, s.dataDir)
+				if len(before) == 0 {
+					t.Fatalf("no WAL segments after DDL")
+				}
+			}
 			for _, row := range noteRows() {
 				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: "INSERT INTO notes (id, body) VALUES (?, ?)", Params: row.GetValues()}}}
 				if got := cl.executeTx(t, req); got.code != 0 {
@@ -304,9 +320,9 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 			if code := s.p.wait(t); code != -1 {
 				t.Fatalf("osmia exited with %d after SIGKILL, want -1", code)
 			}
-			firsts := walSegments(t, s.dataDir)
-			if len(firsts) == 0 || firsts[0] <= 1 {
-				t.Errorf("the WAL segments start at the LSNs %v after SIGKILL, want the segments up to a checkpoint dropped", firsts)
+			after := walSegments(t, s.dataDir)
+			if len(after) == 0 || after[0] <= before[0] {
+				t.Errorf("the WAL segments are %v after SIGKILL (before: %v), want the segments up to a checkpoint dropped", after, before)
 			}
 			next := startDiskServer(t, []string{"--data-dir", s.dataDir}, nil)
 			checkNotes(t, "a Query after the restart", newClient(t, next, c.entryPoint))
@@ -421,8 +437,9 @@ func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 			if pending := gauge(t, s, name); pending <= 0 || pending >= checkpointAmount {
 				t.Fatalf("after CREATE TABLE, %s = %v, want a value under %d", name, pending, checkpointAmount)
 			}
-			if firsts := walSegments(t, s.dataDir); len(firsts) == 0 || firsts[0] != 1 {
-				t.Fatalf("before the batch, the WAL segments start at the LSNs %v, want the first segment at LSN 1", firsts)
+			before := walSegments(t, s.dataDir)
+			if len(before) == 0 {
+				t.Fatalf("before the batch, no WAL segments in %s", s.dataDir)
 			}
 			tab := stringKeyTable(t, wideNullColumns)
 			ids := idsOfSize(t, "a", maxTxWriteBytes, func(id string) int {
@@ -441,9 +458,9 @@ func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 			if pending := gauge(t, s, name); pending >= checkpointAmount {
 				t.Errorf("after the batch, %s = %v, want a value under %d", name, pending, checkpointAmount)
 			}
-			firsts := walSegments(t, s.dataDir)
-			if len(firsts) == 0 || firsts[0] <= 1 {
-				t.Errorf("the WAL segments start at the LSNs %v after the batch, want the segments up to the checkpoint dropped", firsts)
+			after := walSegments(t, s.dataDir)
+			if len(after) == 0 || after[0] <= before[0] {
+				t.Errorf("the WAL segments are %v after the batch (before: %v), want the segments up to the checkpoint dropped", after, before)
 			}
 		},
 	})

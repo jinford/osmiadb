@@ -168,6 +168,33 @@ func TestFrameEntries(t *testing.T) {
 	}
 }
 
+func TestFrameFirstLSN(t *testing.T) {
+	single := make([]byte, frameHeaderSize)
+	single = appendEntry(single, 1, 1, []byte("a"))
+	sealFrame(single, 1)
+	if first, count, err := FrameFirstLSN(single); err != nil || first != 1 || count != 1 {
+		t.Errorf("FrameFirstLSN(single) = %d, %d, %v, want 1, 1, nil", first, count, err)
+	}
+
+	multi := make([]byte, frameHeaderSize)
+	multi = appendEntry(multi, 1, 7, []byte("a"))
+	multi = appendEntry(multi, 2, 1, nil)
+	multi = appendEntry(multi, 1, 8, []byte("bc"))
+	sealFrame(multi, 3)
+	if first, count, err := FrameFirstLSN(multi); err != nil || first != 7 || count != 3 {
+		t.Errorf("FrameFirstLSN(multi) = %d, %d, %v, want 7, 3, nil", first, count, err)
+	}
+
+	if _, _, err := FrameFirstLSN(multi[:frameHeaderSize+entryHeaderSize-1]); err == nil {
+		t.Error("FrameFirstLSN of truncated first entry returned nil error")
+	}
+	changed := bytes.Clone(multi)
+	changed[8] ^= 1
+	if _, _, err := FrameFirstLSN(changed); err == nil {
+		t.Error("FrameFirstLSN of corrupted header returned nil error")
+	}
+}
+
 func TestSegmentHeaderValidation(t *testing.T) {
 	shards := []shardRecord{
 		{shardNum: 2, shardID: "shard_0", committed: 4, checkpointed: 2},

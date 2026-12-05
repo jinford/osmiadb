@@ -8,9 +8,10 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/journal/journaltest"
-	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
@@ -220,8 +221,13 @@ func TestALongBatchWhoseTableWasDroppedFailsWithObjectNotFound(t *testing.T) {
 func TestARunAfterAConflictWaitsForTheEntryThatItConflictedWith(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fsys := &gatedFS{FS: vfs.NewMem()}
-		log, err := wal.Open(fsys, "wal", wal.Options{})
+		cl, err := commitlog.Open(fsys, "wal", commitlog.Options{})
 		if err != nil {
+			t.Fatal(err)
+		}
+		log, err := cl.Shard(shardmap.GlobalID)
+		if err != nil {
+			_ = cl.Close()
 			t.Fatal(err)
 		}
 		m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
@@ -232,6 +238,9 @@ func TestARunAfterAConflictWaitsForTheEntryThatItConflictedWith(t *testing.T) {
 		defer func() {
 			if err := log.Close(); err != nil {
 				t.Errorf("close the log layer: %v", err)
+			}
+			if err := cl.Close(); err != nil {
+				t.Errorf("close the CommitLog: %v", err)
 			}
 			if err := run.Wait(t.Context()); err == nil {
 				t.Error("the run of the log layer ended with no error after the close")

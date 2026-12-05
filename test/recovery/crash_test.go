@@ -14,7 +14,8 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
-	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
 	"github.com/osmiadb/osmia/internal/testkit/testworkers"
@@ -342,13 +343,17 @@ func checkRecovery(ctx context.Context, disk *vfs.Mem, mustHave, checkpoint int,
 	return nil
 }
 
-// openWALOn opens the WAL in the directory "wal" on disk.
-func openWALOn(disk vfs.FS) (*wal.Log, error) {
-	l, err := wal.Open(disk, "wal", walOptions)
+// openWALOn opens the CommitLog in the directory "wal" on disk.
+func openWALOn(disk vfs.FS) (*walHandle, error) {
+	cl, err := commitlog.Open(disk, "wal", walOptions)
 	if err != nil {
-		return nil, fmt.Errorf("open the WAL: %w", err)
+		return nil, fmt.Errorf("open the CommitLog: %w", err)
 	}
-	return l, nil
+	l, err := cl.Shard(shardmap.GlobalID)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("open shard %q: %w", shardmap.GlobalID, err), cl.Close())
+	}
+	return &walHandle{ShardLog: l, cl: cl}, nil
 }
 
 // replayDigests returns the state digest after each prefix of entries, from

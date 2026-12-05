@@ -34,11 +34,11 @@
 // amount of entries is. An entry that the Journal committed before a
 // checkpoint and that the checkpoint does not hold counts as applied at the
 // end of that checkpoint. So the checkpoints are at most checkpointTime apart
-// while entries come. The WAL Journal closes its last segment at a checkpoint
+// while entries come. The CommitLog rotates its last segment at a checkpoint
 // that holds an entry of it, so it keeps no segment for more than twice
 // checkpointTime after the apply of an entry of the segment. Twice
 // checkpointTime is one hour: the bound of the time for which deleted data
-// stays in the WAL.
+// stays in the CommitLog.
 //
 // # Role
 //
@@ -62,17 +62,22 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 	"github.com/osmiadb/osmia/internal/journal"
-	"github.com/osmiadb/osmia/internal/journal/mem"
-	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/metrics"
+	"github.com/osmiadb/osmia/internal/process/halt"
 	"github.com/osmiadb/osmia/internal/queryprocessor"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
 	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
+
+// DefaultShardID is the shard identifier used by a single-shard node on the
+// node-shared CommitLog.
+const DefaultShardID = shardmap.GlobalID
 
 // The directories in the data directory.
 const (
@@ -138,8 +143,9 @@ type Options struct {
 
 // Node is a node. Open returns it.
 type Node struct {
-	journal journal.Log
-	machine *statemachine.Machine
+	commitLog *commitlog.CommitLog
+	journal   journal.Log
+	machine   *statemachine.Machine
 	// durable is true when the node keeps its data on a disk.
 	durable bool
 	// amount is the amount of entries, in bytes, after which the node makes
@@ -204,33 +210,53 @@ func Open(o Options) (*Node, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open the state machine in memory: %w", err)
 		}
-		return start(StopOnFailure(mem.New(), o.Stop), m, false, o), nil
+		cl := commitlog.OpenMem()
+		sl, err := cl.Shard(DefaultShardID)
+		if err != nil {
+			return nil, errors.Join(err, cl.Close(), m.Close())
+		}
+		return start(cl, StopOnFailure(sl, o.Stop), m, false, o), nil
 	}
 	if err := makeDataDir(o.FS, o.Dir); err != nil {
 		return nil, err
 	}
-	l, err := wal.Open(o.FS, filepath.Join(o.Dir, WALDir), wal.Options{SegmentSize: o.SegmentSize})
+	cl, err := commitlog.Open(o.FS, filepath.Join(o.Dir, WALDir), commitlog.Options{
+		SegmentSize: o.SegmentSize,
+		Clock:       o.Clock,
+		Metrics:     o.Metrics,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("open the data directory %s (%s): %w", o.Dir, serverflags.DataDir.Name(), err)
+	}
+	sl, err := cl.Shard(DefaultShardID)
+	if err != nil {
+		err = fmt.Errorf("open the data directory %s (%s): %w", o.Dir, serverflags.DataDir.Name(), err)
+		if cerr := cl.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the CommitLog: %w", cerr))
+		}
+		return nil, err
 	}
 	m, err := statemachine.Open(o.FS, filepath.Join(o.Dir, StateDir), opts)
 	if err != nil {
 		err = fmt.Errorf("open the data directory %s (%s): %w", o.Dir, serverflags.DataDir.Name(), err)
-		if cerr := l.Close(); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
+		if cerr := sl.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the shard log: %w", cerr))
+		}
+		if cerr := cl.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the CommitLog: %w", cerr))
 		}
 		return nil, err
 	}
-	return start(StopOnFailure(l, o.Stop), m, true, o), nil
+	return start(cl, StopOnFailure(sl, o.Stop), m, true, o), nil
 }
 
 // start starts to pass the committed entries of l to m, and to make a
 // checkpoint after each amount of entries, and at the time of the next
 // checkpoint. When Run of l ends before Close, l has stopped the owner, and
 // failed receives the error of that stop.
-func start(l journal.Log, m *statemachine.Machine, durable bool, o Options) *Node {
+func start(cl *commitlog.CommitLog, l journal.Log, m *statemachine.Machine, durable bool, o Options) *Node {
 	ctx, stopRun := context.WithCancel(context.Background())
-	n := &Node{journal: l, machine: m, durable: durable, amount: o.CheckpointAmount, stopRun: stopRun, ran: make(chan error, 1), failed: make(chan error, 1), o: o, saved: m.AppliedLSN(), dueSet: make(chan struct{}, 1), timed: make(chan struct{})}
+	n := &Node{commitLog: cl, journal: l, machine: m, durable: durable, amount: o.CheckpointAmount, stopRun: stopRun, ran: make(chan error, 1), failed: make(chan error, 1), o: o, saved: m.AppliedLSN(), dueSet: make(chan struct{}, 1), timed: make(chan struct{})}
 	if o.Metrics != nil {
 		tables, _ := m.Layers()
 		o.Metrics.ObserveStorage(storageStats(tables))
@@ -448,6 +474,14 @@ func (n *Node) Close(ctx context.Context, checkpoint bool) error {
 	if cerr := n.journal.Close(); cerr != nil {
 		err = errors.Join(err, fmt.Errorf("write out and close the journal: %w", cerr))
 	}
+	if n.commitLog != nil {
+		if cerr := n.commitLog.Close(); cerr != nil {
+			if halt.Fatal(cerr) {
+				cerr = n.o.Stop(context.WithoutCancel(ctx), cerr)
+			}
+			err = errors.Join(err, fmt.Errorf("close the CommitLog: %w", cerr))
+		}
+	}
 	if cerr := n.machine.Close(); cerr != nil {
 		err = errors.Join(err, fmt.Errorf("close the state machine: %w", cerr))
 	}
@@ -556,9 +590,8 @@ func (u *untilApplied) Apply(lsn logentry.LSN, data []byte) error {
 	return err
 }
 
-// pending returns the sum of the sizes of the entries that the State Machine
-// applied after the last checkpoint that n made, or after Open.
-func (n *Node) pending() int64 { return n.unsaved.Load() }
+// pending returns the uncheckpointed WAL bytes reported by the CommitLog.
+func (n *Node) pending() int64 { return n.commitLog.PendingBytes() }
 
 // Machine returns the State Machine of n, so that a check can read its
 // state. The caller must not apply entries to it or close it.

@@ -158,10 +158,13 @@ func TestRunProcessReportsAStopThatTheFaultsDoNotExplain(t *testing.T) {
 	if res.Kept == "" || filepath.Dir(res.Kept) != root {
 		t.Fatalf("the run with violations is kept in %q, want a directory in %s", res.Kept, root)
 	}
-	for _, name := range []string{"run.json", "history.jsonl", "life-0.json", "life-1.stdout", "life-1.stderr", filepath.Join("data", "00000000000000000001.wal")} {
+	for _, name := range []string{"run.json", "history.jsonl", "life-0.json", "life-1.stdout", "life-1.stderr"} {
 		if _, err := os.Stat(filepath.Join(res.Kept, name)); err != nil {
 			t.Errorf("the kept run has no %s: %v", name, err)
 		}
+	}
+	if segs, err := filepath.Glob(filepath.Join(res.Kept, "data", "*.wal")); err != nil || len(segs) == 0 {
+		t.Errorf("the kept run has no data/*.wal segment (segs=%v, err=%v)", segs, err)
 	}
 }
 

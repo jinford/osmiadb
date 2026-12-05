@@ -484,7 +484,7 @@ osmiadb/
 │   │   └── types/                  # 型・apd DECIMAL・jsontext JSON・厳密 UUID+v7
 │   ├── adjudicator/                # Adjudicator（競合の検証・conflict history・mark・リーダーの時計）
 │   ├── journal/                    # Journal インターフェース
-│   │   ├── wal/ mem/ raft/         # Journal の実装
+│   │   ├── commitlog/ mem/ raft/   # Journal の実装
 │   │   └── journaltest/            # テストで Journal を動かす道具
 │   ├── storage/                    # Storage
 │   │   ├── kv/                     # KV Store（自作のストレージエンジン）
@@ -526,7 +526,7 @@ osmiadb/
 * `internal/` の依存方向は、次の表のとおりとする。`tools/archcheck` は、`go list -deps` の結果をこの表と照合し、表に合わない依存があると失敗する。照合するのは、テストのファイルを除くコードである。通常のビルドと `osmiatest` のビルドの両方を照合する。
   * 表の行は、責務ごとにまとめて並べる。使う向きは、行の順ではなく、層の番号が決める。
   * パッケージは、自分より番号の大きい層のパッケージだけを使う。同じ層のパッケージどうしは、互いに使わない。
-  * 表のパッケージの下にあるパッケージ（例：`journal/wal`）は、そのパッケージと同じ層に属する。同じパッケージの下にあるパッケージどうしは、互いに使える。
+  * 表のパッケージの下にあるパッケージ（例：`journal/commitlog`）は、そのパッケージと同じ層に属する。同じパッケージの下にあるパッケージどうしは、互いに使える。
   * 表は、表のパッケージの下のパッケージにも、行を持てる（例：`queryprocessor/txn`）。まとめるだけのディレクトリの下のパッケージも、行を持てる（例：`environment/clock`）。パッケージは、表のパッケージのうち、自分か自分の親で、パスが最も長いものの層に属する。
   * 層が「テスト」のパッケージは、テストのファイルからだけ使う。
   * 表にないパッケージが `internal/` にあると、`tools/archcheck` は失敗する。

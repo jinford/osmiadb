@@ -639,6 +639,76 @@ func (c *CommitLog) readShard(st *shardState, cur *cursor, next logentry.LSN) ([
 	return entries, err
 }
 
+// ScanShard reads every committed entry of shardID present in the surviving
+// segments of c in LSN order from LSN 1 up to the shard's committed LSN
+// (ignoring recorded checkpoint floors so archived segment sets can be
+// replayed from the start), and calls fn for each entry.
+func (c *CommitLog) ScanShard(ctx context.Context, shardID string, fn func(logentry.LSN, []byte) error) error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return journal.ErrClosed
+	}
+	st, ok := c.shardsByID[shardID]
+	if !ok || st.committed == 0 {
+		c.mu.Unlock()
+		return nil
+	}
+	target := st.committed
+	if c.mem {
+		if st.checkpointed > 0 {
+			checkpointed := st.checkpointed
+			c.mu.Unlock()
+			return dropped(st.id, 1, checkpointed)
+		}
+		entries := make([][]byte, int(target))
+		for i, data := range st.memEntries[:target] {
+			entries[i] = bytes.Clone(data)
+		}
+		c.mu.Unlock()
+		for i, data := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := fn(logentry.LSN(i+1), data); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	c.mu.Unlock()
+
+	var cur cursor
+	for next := logentry.LSN(1); next <= target; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		closed := c.closed
+		c.mu.Unlock()
+		if closed {
+			return journal.ErrClosed
+		}
+		entries, err := c.readShard(st, &cur, next)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if e.lsn > target {
+				return nil
+			}
+			if err := fn(e.lsn, e.data); err != nil {
+				return err
+			}
+			next = e.lsn + 1
+		}
+	}
+	return nil
+}
+
 // readShardFrames scans frames from cur.off up to seg.end until at least one
 // entry for shardNum at or after next has been read and readSize bytes of
 // frames have been scanned, or cur.off reaches seg.end.

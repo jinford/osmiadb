@@ -13,8 +13,9 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/journal/journaltest"
-	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/node"
 	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
@@ -62,13 +63,20 @@ type scenario struct {
 func recordScenario(ctx context.Context, s Seed) (_ *scenario, err error) {
 	disk := vfs.NewRecording(vfs.NewMem())
 	sc := &scenario{disk: disk, rec: &recorder{mark: func() int { return len(disk.Ops()) }}}
-	l, err := wal.Open(disk, crashWAL, wal.Options{SegmentSize: crashSegmentSize})
+	cl, err := commitlog.Open(disk, crashWAL, commitlog.Options{SegmentSize: crashSegmentSize})
 	if err != nil {
-		return nil, fmt.Errorf("open the WAL: %w", err)
+		return nil, fmt.Errorf("open the CommitLog: %w", err)
+	}
+	l, err := cl.Shard(node.DefaultShardID)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("open shard %q on the CommitLog: %w", node.DefaultShardID, err), cl.Close())
 	}
 	defer func() {
 		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
-			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
+			err = errors.Join(err, fmt.Errorf("close the shard log: %w", cerr))
+		}
+		if cerr := cl.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
+			err = errors.Join(err, fmt.Errorf("close the CommitLog: %w", cerr))
 		}
 	}()
 	m, err := openMachine(disk, crashState, nil)
@@ -233,13 +241,21 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 	stopped := func(format string, args ...any) ([]Violation, Scenes, error) {
 		return CheckStop(Stop{Stopped: true, Cause: fmt.Sprintf(format, args...)}), Scenes{}, nil
 	}
-	l, err := wal.Open(disk, crashWAL, wal.Options{SegmentSize: crashSegmentSize})
+	cl, err := commitlog.Open(disk, crashWAL, commitlog.Options{SegmentSize: crashSegmentSize})
 	if err != nil {
-		return stopped("the WAL did not open after the crash: %v", err)
+		return stopped("the CommitLog did not open after the crash: %v", err)
+	}
+	l, err := cl.Shard(node.DefaultShardID)
+	if err != nil {
+		_ = cl.Close()
+		return stopped("the shard log did not open after the crash: %v", err)
 	}
 	defer func() {
 		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
-			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
+			err = errors.Join(err, fmt.Errorf("close the shard log: %w", cerr))
+		}
+		if cerr := cl.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
+			err = errors.Join(err, fmt.Errorf("close the CommitLog: %w", cerr))
 		}
 	}()
 	scenes := Scenes{}
