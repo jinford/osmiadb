@@ -102,7 +102,7 @@ func TestStopCheckOnAReadOfADataFileAfterTheStart(t *testing.T) {
 // lands, the server does not stop, and the harness ends it with SIGKILL. The
 // stop check reports EL-3.
 func TestStopCheckReportsAServerThatDoesNotStopAfterAFailedSync(t *testing.T) {
-	lives := []serverLife{{load: true, small: true, disk: []DiskFault{{Op: DiskSync, File: ".wal", After: 7, Errno: syscall.EIO}}, want: "write_failed"}, {small: true}}
+	lives := []serverLife{{load: true, disk: []DiskFault{{Op: DiskSync, File: ".wal", After: 0, Errno: syscall.EIO, Served: true}}, want: "write_failed"}, {}}
 	res, _, err := runServerFault(t.Context(), t.TempDir(), serverRun{seed: 5, lives: lives, defects: []string{"ignore_failed_fsync"}})
 	if err != nil {
 		t.Fatal(err)
