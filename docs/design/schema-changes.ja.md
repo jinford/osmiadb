@@ -65,8 +65,10 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 | `ADD [CONSTRAINT <名前>] CHECK (<条件>)` | `CHECK` 制約を足す |
 | `DROP CONSTRAINT <名前>` | ユニーク制約または `CHECK` 制約を消す |
 | `REBUILD CONSTRAINT <名前>` | ユニーク制約を、最新のキーの符号化の版で作り直す |
-| `SET TTL <timestamp式>` | Append-Only テーブルの TTL を設定または変更する（[Append-Only テーブル](tables.ja.md#append-only-テーブル)） |
-| `DROP TTL` | Append-Only テーブルの TTL を解除して無期限にする |
+| `SET TTL <timestamp式>` | テーブルの行の TTL または Append-Only テーブルの TTL を設定または変更する（[通常テーブルの行の TTL と列の TTL](tables.ja.md#通常テーブルの行の-ttl-と列の-ttl)、[Append-Only テーブル](tables.ja.md#append-only-テーブル)） |
+| `DROP TTL` | テーブルの行の TTL または Append-Only テーブルの TTL を解除して無期限にする |
+| `ALTER COLUMN <列> SET TTL <timestamp式> SET <式>` | 通常テーブルの列の TTL を設定または変更する（[通常テーブルの行の TTL と列の TTL](tables.ja.md#通常テーブルの行の-ttl-と列の-ttl)） |
+| `ALTER COLUMN <列> DROP TTL` | 通常テーブルの列の TTL を解除する |
 
 * 1 つの `ALTER TABLE` に書ける操作は 1 つとする。
 * Append-Only テーブルでは、`ADD COLUMN`（`Nullable`、または定数・`NOW()` の `DEFAULT` 付き）、`DROP COLUMN`、`RENAME TO`、`RENAME COLUMN`、`ALTER COLUMN ... SET DEFAULT / DROP DEFAULT / SET DATA TYPE`（`Nullable` 化、`DECIMAL` 桁拡張、`TIMESTAMP` タイムゾーン変更）、`ADD / DROP CHECK`、`SET TTL`、`DROP TTL`、および単一列等価検索用の `CREATE INDEX` / `DROP INDEX` を行える。`TIME INDEX` の列は変更・削除できず、主キー・ユニーク制約・`AUTO_INCREMENT` は追加できない（[Append-Only テーブル](tables.ja.md#append-only-テーブル)）。Append-Only テーブルの索引は KV キー符号化の版を持たないため、`ALTER INDEX ... REBUILD` は行えない（`INVALID_REQUEST`）。
@@ -81,7 +83,7 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 | すぐ終わる | `Nullable` の列の追加、定数または `NOW()` を既定値にした列の追加 | テーブルの大きさによらず、すぐ終わる。既存の行は、足した列の値として、既定値を持つ（既定値のない `Nullable` の列では `NULL`）。`NOW()` の場合は、既存のすべての行に、DDL を実行した時刻を入れる |
 | | 列の削除 | すぐに見えなくなる。行に残る値の扱いは、[領域の回収](#領域の回収)にある。参照されている列の規則は、[参照されている列](#参照されている列)にある。削除した列の ID の扱いは、[ID の規則](architecture.ja.md#id-の規則)にある。リンクの列では、検査が止まり、逆向きのキーがなくなる（[リンク](tables.ja.md#リンク)） |
 | | `REF(T)` の列を、`T` の主キーの型に戻す（`Nullable(REF(T))` を `Nullable` のその型に戻す） | 行を書き直さない。検査が止まり、逆向きのキーがなくなる |
-| | テーブルや列の名前の変更、既定値の変更、索引の削除、制約（`UNIQUE`・`CHECK`）の削除 | |
+| | テーブルや列の名前の変更、既定値の変更、索引の削除、制約（`UNIQUE`・`CHECK`）の削除、テーブルと列の `TTL` の設定・変更・解除 | `TTL` の設定・変更は、既存の行をその場で書き換えず、バックグラウンドの TTL 処理に任せる |
 | | `NULL` を許すように変える（`STRING` を `Nullable(STRING)` にする） | |
 | | `DECIMAL` の桁を広げる（`DECIMAL(12, 2)` を `DECIMAL(18, 2)` にする） | 小数点以下の桁数は変えられない。行と索引を書き直さないための符号化の規則は、[値の符号化](architecture.ja.md#値の符号化)にある |
 | | `TIMESTAMP` のタイムゾーンの引数を変える | 値は瞬間として保存しているので、解釈だけが変わる。その解釈を使う生成列または `CHECK` 制約がある列では変更できない（下記） |
@@ -110,22 +112,23 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 
 * バックグラウンドで処理する操作を既存のテーブルに対して行う場合は、`IN BACKGROUND` を必須とする（付けない場合は `INVALID_REQUEST`）。
 * 同時に登録できるジョブの数は、[枠](jobs.ja.md#枠)にある。
-* 生成列または `CHECK` 制約の式が列のタイムゾーンを使っている場合、その列のタイムゾーンの引数は変更できない（`DEPENDENTS_EXIST`）。保存済みの生成列の値と、検証済みの制約が、変更前のタイムゾーンに基づいているためである。先に生成列や制約を削除し、引数を変更した後で追加し直す。列のタイムゾーンを使う演算は、[`TIMESTAMP`](types.ja.md#timestamp)にある。
+* 生成列、`CHECK` 制約、または行・列の `TTL` の式が列のタイムゾーンを使っている場合、その列のタイムゾーンの引数は変更できない（`DEPENDENTS_EXIST`）。保存済みの生成列の値、検証済みの制約、および期限の計算が、変更前のタイムゾーンに基づいているためである。先に生成列、制約、または `TTL` を削除し、引数を変更した後で追加し直す。列のタイムゾーンを使う演算は、[`TIMESTAMP`](types.ja.md#timestamp)にある。
 
 ### 参照されている列
 
-列は、主キー、`TENANT BY`、`TIME INDEX`、索引、ユニーク制約、`CHECK` 制約、生成列の式から参照される。参照されている列への操作は、次のとおりとする。
+列は、主キー、`TENANT BY`、`TIME INDEX`、索引、ユニーク制約、`CHECK` 制約、生成列の式、および行・列の `TTL` の式から参照される。参照されている列への操作は、次のとおりとする。
 
-| 操作 | 主キーの列、`TENANT BY` の列、`TIME INDEX` の列 | 索引、ユニーク制約、`CHECK` 制約、生成列の式が参照する列 |
+| 操作 | 主キーの列、`TENANT BY` の列、`TIME INDEX` の列 | 索引、ユニーク制約、`CHECK` 制約、生成列、または `TTL` の式が参照する列 |
 | --- | --- | --- |
 | `DROP COLUMN` | できない | エラー（`DEPENDENTS_EXIST`）とする。参照しているものを、先に削除する |
 | `RENAME COLUMN` | できる | できる。参照しているものは、名前を変えた列を参照し続ける |
-| 型の変更 | `NULL` を許すようには、変えられない | 変更の後で、生成列または `CHECK` 制約の式が型の規則に合わなくなる場合は、エラー（`DEPENDENTS_EXIST`）とする |
+| 型の変更 | `NULL` を許すようには、変えられない | 変更の後で、生成列、`CHECK` 制約、または `TTL` の式・置換値が型の規則に合わなくなる場合は、エラー（`DEPENDENTS_EXIST`）とする |
 
-* 列を削除するときに、その列を参照している索引や制約を、自動では削除しない。複数の列にまたがる索引や制約から、その列だけを外すこともしない。
+* 列を削除するときに、その列を参照している索引や制約、他の列やテーブルの `TTL` を、自動では削除しない。複数の列にまたがる索引や制約から、その列だけを外すこともしない。ただし、削除する列自身に設定された列の `TTL` は、列と一緒に削除する。
 * 参照しているものの削除と、列の削除は、同じトランザクションに書けば、同時に確定できる（[DDL とトランザクション](#ddl-とトランザクション)）。
 * `AUTO_INCREMENT` を宣言した列も、`NULL` を許すようには変えられない。
-* `DROP FIELD` と `RENAME FIELD` にも、`DROP COLUMN` と `RENAME COLUMN` の規則を適用する。フィールドを参照する `CHECK` 制約か生成列の式がある場合、`DROP FIELD` はエラー（`DEPENDENTS_EXIST`）とする。`RENAME FIELD` の後も、それらは、名前を変えたフィールドを参照し続ける。
+* `SET NULL` を持つ列の `TTL` が設定された列を `NULL` を許さないように変える操作、および `UNIQUE` 制約の追加によって列の `TTL` の規則（[宣言の規則](tables.ja.md#宣言の規則)）に反することになる操作は、エラー（`DEPENDENTS_EXIST`）とする。
+* `DROP FIELD` と `RENAME FIELD` にも、`DROP COLUMN` と `RENAME COLUMN` の規則を適用する。フィールドを参照する `CHECK` 制約、生成列、または `TTL` の式がある場合、`DROP FIELD` はエラー（`DEPENDENTS_EXIST`）とする。`RENAME FIELD` の後も、それらは、名前を変えたフィールドを参照し続ける。
 * タイムゾーンの引数の変更には、上の規則も適用する。
 * リンクが指す主キーの列の型の変更は、エラー（`DEPENDENTS_EXIST`）とする。リンクの対象のテーブルと、その列の名前を変えても、リンクは、そのテーブルを指し続ける。
 

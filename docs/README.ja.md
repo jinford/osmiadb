@@ -36,7 +36,7 @@
 | 文書 | 内容 |
 | --- | --- |
 | [オブジェクトと名前空間](design/objects.ja.md) | インスタンス、名前空間とテナント、Table・Stream・Consumer・Schedule、名前の一意性 |
-| [テーブル](design/tables.ja.md) | `CREATE TABLE`、主キー、制約、テーブルの間のリンク（`REF`）、索引、生成列、自動採番、Append-Only テーブル（`TIME INDEX`、`TTL`） |
+| [テーブル](design/tables.ja.md) | `CREATE TABLE`、主キー、制約、テーブルの間のリンク（`REF`）、索引、生成列、自動採番、行と列の `TTL`、Append-Only テーブル（`TIME INDEX`、`TTL`） |
 | [Stream](design/streams.ja.md) | `CREATE STREAM`、イベントの構造、`EMIT`、時刻指定イベント、`CANCEL`、Stream を読む |
 | [Consumer](design/consumers.ja.md) | `CREATE CONSUMER`、フィルタ、イベントの状態と `receipt`、配信と順序、`ACK` / `NAK` / `TERM`、DLQ、再投入と削除、`SEEK`、一時停止 |
 | [Schedule](design/schedules.ja.md) | `CREATE SCHEDULE`、定期的なイベント発行、`TRIGGER SCHEDULE`、一時停止、cron 式、使い分けの指針 |
