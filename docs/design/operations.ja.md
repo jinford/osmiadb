@@ -125,7 +125,7 @@
 * `method` の値は、RPC の名前である（`ExecuteTx` など）。
 * `state`、`action`、`dead_letter_reason` の値は、システムビューと SQL での書き方と同じである。
 * `osmia_disk_space_low` の見込みの立て方は、[ディスクの空きと書き込みの失敗](#ディスクの空きと書き込みの失敗)にある。
-* `osmia_stream_cron_skipped_total` が数える、出さなかった回は、[出す規則](streams.ja.md#出す規則)にある。
+* `osmia_schedule_skipped_total` が数える、出さなかった回は、[出す規則](schedules.ja.md#出す規則)にある。`osmia_schedule_overdue_seconds` は、書けずに待っている予定の時刻からの経過秒数を示す。どちらもラベルは `schema_name` と `schedule_name` である。
 * 削除されたテーブルに書き込んだトランザクションのコミットの失敗（[実行中のトランザクションへの影響](schema-changes.ja.md#実行中のトランザクションへの影響)）は、`osmia_tx_conflicts_total` に数えない。スキーマの変更による失敗は、競合ではないためである。
 * 一括トランザクションは、競合をクライアントに見せない。そのため、conflict history の上限（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）が競合を起こしていることは、`osmia_tx_history_limit_conflicts_total` だけが示す。
 
@@ -312,4 +312,4 @@
 * **仮想時計とテスト支援：** テスト専用の gRPC サービス `osmia.v1.TestService`（[テスト用サービス](api.ja.md#テスト用サービス)）で仮想時計を進められる。時刻指定イベントや `ack_wait` の期限切れを実時間を待たずに検証できる。仮想時計の操作は `--in-memory` で起動したインスタンスでのみ許可し、通常起動のサーバーでは拒否する（`INVALID_STATE`）。
   * 仮想時計の時刻は、OS の時計に、進めた分を足した時刻である。起動した時点では、OS の時計と同じである。実時間とともに進む。
   * 仮想時計は、進めることだけができる。戻す操作と、時刻を指定して合わせる操作は、持たない。
-  * `AdvanceClock` は、進めた後の時刻までに起きるはずの、時間駆動の遷移（[責務と、その境界](architecture.ja.md#責務とその境界)）を確定してから、応答を返す。時刻指定のイベントが見えるようになること、`ack_wait` の期限切れ、cron による合図が、これに当たる。ワーカーへの配信は、その後に行われる。
+  * `AdvanceClock` は、進めた後の時刻までに起きるはずの、時間駆動の遷移（[責務と、その境界](architecture.ja.md#責務とその境界)）を確定してから、応答を返す。時刻指定のイベントが見えるようになること、`ack_wait` の期限切れ、Schedule の自動発火が、これに当たる。ワーカーへの配信は、その後に行われる。

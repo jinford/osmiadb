@@ -295,7 +295,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | EV-5 | 20（読み取りと名前）、21（配信） |
 | EV-2、EV-3、EV-4 | 21、22（`SEEK` と `REDRIVE`） |
 | EV-6、EV-7、EV-8 | 21 |
-| CR-1、CR-2、CR-3、EV-10 | 23 |
+| CR-1、CR-2、CR-3、CR-4、EV-10 | 23 |
 | OP-1 | 24（すぐ終わる変更）、25（DDL のジョブ） |
 | JB-3 | 25（DDL のジョブ）、26（DML のジョブ） |
 | JB-1、JB-2、JB-4 | 26 |
@@ -347,7 +347,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 | | [20：時刻指定のイベント](#milestone-20時刻指定のイベント) | [Stream](design/streams.ja.md) |
 | | [21：Consumer の配信と決着](#milestone-21consumer-の配信と決着) | [Consumer](design/consumers.ja.md) |
 | | [22：DLQ の操作と `SEEK`](#milestone-22dlq-の操作と-seek) | [Consumer](design/consumers.ja.md) |
-| | [23：cron による合図と、Consumer の一時停止](#milestone-23cron-による合図とconsumer-の一時停止) | [Stream](design/streams.ja.md)、[Consumer](design/consumers.ja.md) |
+| | [23：Schedule と、Consumer の一時停止](#milestone-23schedule-とconsumer-の一時停止) | [Schedule](design/schedules.ja.md)、[Consumer](design/consumers.ja.md) |
 | 6：スキーマの変更とジョブ | [24：オンラインのスキーマ変更](#milestone-24オンラインのスキーマ変更) | [スキーマの変更](design/schema-changes.ja.md) |
 | | [25：ジョブと、バックグラウンドの DDL](#milestone-25ジョブとバックグラウンドの-ddl) | [ジョブ](design/jobs.ja.md) |
 | | [26：DML のジョブ](#milestone-26dml-のジョブ) | [ジョブ](design/jobs.ja.md) |
@@ -875,7 +875,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 **作るもの**
 
-* Stream の定義（[`CREATE STREAM`](design/streams.ja.md#create-stream)）。`cron` は、[Milestone 23](#milestone-23cron-による合図とconsumer-の一時停止) で作る。
+* Stream の定義（[`CREATE STREAM`](design/streams.ja.md#create-stream)）。
 * イベントの構造（[イベントの構造](design/streams.ja.md#イベントの構造)）。
 * `EMIT` 文と、構造化 `Emit`（[`EMIT`](design/streams.ja.md#emit)、[設計方針](design/api.ja.md#設計方針)）。`VISIBLE AT` と `VISIBLE AFTER` は、[Milestone 20](#milestone-20時刻指定のイベント) で作る。
 * `FROM <stream>` での読み取りとページング（[Stream を読む](design/streams.ja.md#stream-を読む)、[ページング](design/api.ja.md#ページング)）。
@@ -898,7 +898,8 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 * `VISIBLE AT`、`VISIBLE AFTER`、`NAMED`、`ON CONFLICT`、および未可視イベントの `receipt`（[時刻指定のイベント](design/streams.ja.md#時刻指定のイベント)）。
 * `CANCEL` 文（[`CANCEL`](design/streams.ja.md#cancel)）。構造化 `Settlement` と `Settle` での `CANCEL` および `EXTEND` は、[Milestone 21](#milestone-21consumer-の配信と決着) で作る。
-* `scheduled_events()` の読み取りとページング（[Stream を読む](design/streams.ja.md#stream-を読む)、[ページング](design/api.ja.md#ページング)）。
+* `scheduled_events()` の読み取り（`receipt` 列を含む）とページング（[Stream を読む](design/streams.ja.md#stream-を読む)、[ページング](design/api.ja.md#ページング)）。
+* `system.streams` と `system.stream_tenants` の `scheduled_event_count` と `next_scheduled_at`（[`system.streams`](design/system-views.ja.md#systemstreams)、[`defs/systemviews.txtpb`](../defs/systemviews.txtpb) への反映を含む）。
 
 **完了の条件**
 
@@ -949,20 +950,22 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * 巻き戻した後に届いた古い決着を、必ず拒否する（[古い処理からの保護](guarantees.ja.md#古い処理からの保護)）。
 * 場面：`SEEK` と決着の競り合い。`REDRIVE` と配信の並行。トランザクションの上限を超える `REDRIVE` の、`LIMIT` による繰り返し。`osmia dlq` の途中での中断。
 
-### Milestone 23：cron による合図と、Consumer の一時停止
+### Milestone 23：Schedule と、Consumer の一時停止
 
 **作るもの**
 
-* cron による合図（[cron による合図](design/streams.ja.md#cron-による合図)）。
+* `Schedule` の定義、自動発火、`TRIGGER SCHEDULE`、`PAUSE SCHEDULE` / `RESUME SCHEDULE`、`DROP SCHEDULE`、および `DROP STREAM` 時の依存検査（[Schedule](design/schedules.ja.md)、[削除](design/schema-changes.ja.md#削除)、[権限](design/security.ja.md#権限)）。
+* 定義ファイルの更新：`defs/statements.txtpb`（`CREATE / ALTER / DROP / PAUSE / RESUME / TRIGGER SCHEDULE`）、`defs/systemviews.txtpb`（`system.streams` の旧 `cron_*` 列の削除と `system.schedules` の追加）、`defs/metrics.txtpb`（`osmia_stream_cron_*` から `osmia_schedule_*` への置き換え）、`defs/keys.txtpb`（`stream_state` から `schedule_state` への置き換え）。
 * Consumer の一時停止（[一時停止](design/consumers.ja.md#一時停止)）。
 
 **完了の条件**
 
-* CR-1、CR-2、CR-3、EV-10 の照合を始める。
-* cron 式の予定の時刻を、1 分ずつ調べる単純な計算と照らす。式は、機械的に作る。次の予定の時刻は、システムビューで読む。
+* CR-1、CR-2、CR-3、CR-4、EV-10 の照合を始める。
+* cron 式の予定の時刻を、1 分ずつ調べる単純な計算と照らす。式は、機械的に作る。次の予定の時刻は、`system.schedules` で読む。
 * 夏時間の規則を、タイムゾーンの切り替えの前後に時計を合わせて確かめる。切り替えは、IANA Time Zone Database から、機械的に選ぶ。
-* 復元した DB と、再起動した DB で、合図と一時停止の規則が成り立つ。ディスクに書く構成で、時計の注入を使う。
-* 場面：合図を出した直後の、プロセスの強制終了。止まっていた間に、複数の予定の時刻が過ぎる。OS の時計が戻る。満杯の Stream で、合図を待つ。ディスクの空きの不足で、合図を待つ。一時停止と、配信の競り合い。
+* `TRIGGER SCHEDULE` が自動発火の状態を変えず、一時停止中でも動作し、冪等キーで重複発火しないことを確かめる。
+* 復元した DB と、再起動した DB で、Schedule の自動発火と一時停止、および Consumer の一時停止の規則が成り立つ。ディスクに書く構成で、時計の注入を使う。
+* 場面：イベントを出した直後の、プロセスの強制終了。止まっていた間に、複数の予定の時刻が過ぎる。OS の時計が戻る。満杯の Stream で、発行を待つ。ディスクの空きの不足で、発行を待つ。Schedule の一時停止と自動発火の競り合い。`PAUSE SCHEDULE` 中の `TRIGGER SCHEDULE`。Consumer の一時停止と、配信の競り合い。
 
 ## 段階 6：スキーマの変更とジョブ
 
