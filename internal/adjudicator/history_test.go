@@ -1,8 +1,12 @@
 package adjudicator
 
 import (
+	"bytes"
+	"fmt"
+	"math/rand/v2"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
@@ -83,7 +87,7 @@ func TestTheHistoryKeepsItsSizeWithinItsBudget(t *testing.T) {
 	}
 	check := func(what string, want state) {
 		t.Helper()
-		if got := (state{a.history.size, a.history.limited, len(a.history.entries)}); got != want || m.size != want.size {
+		if got := (state{a.history.size, a.history.limited, a.history.count}); got != want || m.size != want.size {
 			t.Errorf("after %s: %+v and the metric %d, want %+v", what, got, m.size, want)
 		}
 	}
@@ -107,4 +111,548 @@ func TestTheHistoryKeepsItsSizeWithinItsBudget(t *testing.T) {
 	if ans := commit(t, a, Request{Snapshot: 3, Reads: reads}); ans.Kind != Aborted || ans.Reason != HistoryLimit {
 		t.Errorf("a snapshot before the entry over the budget by itself got %+v, want HistoryLimit", ans)
 	}
+}
+
+// verifyTreeInvariants checks all B-Tree ordering, occupancy, uniform leaf
+// depth, and summary metadata invariants of tr.
+func verifyTreeInvariants(t *testing.T, tr *intervalTree) {
+	t.Helper()
+	if tr.root == nil {
+		if tr.count != 0 {
+			t.Fatalf("empty tree has count %d, want 0", tr.count)
+		}
+		return
+	}
+	leafDepth := -1
+	var total int
+	var checkNode func(n *intervalNode, depth int, isRoot bool, minBound *commitrequest.Range, maxBound *commitrequest.Range) (minL, maxL, maxE []byte, hasInf bool, maxLSN logentry.LSN)
+	checkNode = func(n *intervalNode, depth int, isRoot bool, minBound *commitrequest.Range, maxBound *commitrequest.Range) (minL, maxL, maxE []byte, hasInf bool, maxLSN logentry.LSN) {
+		if len(n.items) == 0 {
+			t.Fatalf("node at depth %d has 0 items", depth)
+		}
+		if len(n.items) > treeMaxItems {
+			t.Fatalf("node at depth %d has %d items, want <= %d", depth, len(n.items), treeMaxItems)
+		}
+		if !isRoot && len(n.items) < treeMinItems {
+			t.Fatalf("non-root node at depth %d has %d items, want >= %d", depth, len(n.items), treeMinItems)
+		}
+		isLeaf := len(n.children) == 0
+		if isLeaf {
+			if leafDepth == -1 {
+				leafDepth = depth
+			} else if depth != leafDepth {
+				t.Fatalf("leaf at depth %d, want uniform depth %d", depth, leafDepth)
+			}
+		} else if len(n.children) != len(n.items)+1 {
+			t.Fatalf("internal node has %d children for %d items", len(n.children), len(n.items))
+		}
+
+		total += len(n.items)
+		for i, it := range n.items {
+			if empty(it.rng) {
+				t.Fatalf("tree holds empty range %+v", it.rng)
+			}
+			if i > 0 && compareRange(n.items[i-1].rng, it.rng) >= 0 {
+				t.Fatalf("node items not strictly ordered at %d: %+v >= %+v", i, n.items[i-1].rng, it.rng)
+			}
+			if minBound != nil && compareRange(it.rng, *minBound) <= 0 {
+				t.Fatalf("item %+v violates lower bound %+v", it.rng, *minBound)
+			}
+			if maxBound != nil && compareRange(it.rng, *maxBound) >= 0 {
+				t.Fatalf("item %+v violates upper bound %+v", it.rng, *maxBound)
+			}
+			if it.lsn > maxLSN {
+				maxLSN = it.lsn
+			}
+			if it.rng.Upper == nil {
+				hasInf = true
+				maxE = nil
+			} else if !hasInf && (maxE == nil || bytes.Compare(it.rng.Upper, maxE) > 0) {
+				maxE = it.rng.Upper
+			}
+		}
+		if isLeaf {
+			minL = n.items[0].rng.Lower
+			maxL = n.items[len(n.items)-1].rng.Lower
+		} else {
+			for i, ch := range n.children {
+				lo := minBound
+				if i > 0 {
+					lo = &n.items[i-1].rng
+				}
+				hi := maxBound
+				if i < len(n.items) {
+					hi = &n.items[i].rng
+				}
+				cMinL, cMaxL, cMaxE, cHasInf, cMaxLSN := checkNode(ch, depth+1, false, lo, hi)
+				if i == 0 {
+					minL = cMinL
+				}
+				if i == len(n.children)-1 {
+					maxL = cMaxL
+				}
+				if cMaxLSN > maxLSN {
+					maxLSN = cMaxLSN
+				}
+				if cHasInf {
+					hasInf = true
+					maxE = nil
+				} else if !hasInf && (maxE == nil || bytes.Compare(cMaxE, maxE) > 0) {
+					maxE = cMaxE
+				}
+			}
+		}
+
+		if !bytes.Equal(n.minLower, minL) {
+			t.Fatalf("node minLower=%q, want %q", n.minLower, minL)
+		}
+		if !bytes.Equal(n.maxLower, maxL) {
+			t.Fatalf("node maxLower=%q, want %q", n.maxLower, maxL)
+		}
+		if n.hasInf != hasInf {
+			t.Fatalf("node hasInf=%t, want %t", n.hasInf, hasInf)
+		}
+		if !hasInf && !bytes.Equal(n.maxEnd, maxE) {
+			t.Fatalf("node maxEnd=%q, want %q", n.maxEnd, maxE)
+		}
+		if n.maxLSN != maxLSN {
+			t.Fatalf("node maxLSN=%d, want %d", n.maxLSN, maxLSN)
+		}
+		return minL, maxL, maxE, hasInf, maxLSN
+	}
+	checkNode(tr.root, 0, true, nil, nil)
+	if total != tr.count {
+		t.Fatalf("tree count=%d, actual items=%d", tr.count, total)
+	}
+}
+
+// TestIntervalTreeSplitRebalanceMergeAndInvariants exercises multi-level B-Tree
+// splits, hot-key LSN updates, stale-LSN delete guards, borrows, merges, and
+// root collapse down to an empty tree, checking all invariants and query
+// results against a linear oracle.
+func TestIntervalTreeSplitRebalanceMergeAndInvariants(t *testing.T) {
+	rng := rand.New(rand.NewPCG(761, 42))
+	var tr intervalTree
+	type entry struct {
+		r   Range
+		lsn logentry.LSN
+	}
+	oracle := map[string]entry{}
+	keyOf := func(r Range) string {
+		if r.Upper == nil {
+			return fmt.Sprintf("%q|INF", r.Lower)
+		}
+		return fmt.Sprintf("%q|%q", r.Lower, r.Upper)
+	}
+	oracleOverlaps := func(q Range, snap logentry.LSN) bool {
+		for _, e := range oracle {
+			if e.lsn > snap && overlap(e.r, q) {
+				return true
+			}
+		}
+		return false
+	}
+
+	const nKeys = 2600
+	var all []Range
+	for i := range nKeys {
+		k := fmt.Appendf(nil, "k%05d", i)
+		var r Range
+		switch i % 10 {
+		case 0:
+			r = Range{Lower: k, Upper: fmt.Appendf(nil, "k%05d", i+5)}
+		case 1:
+			if i%500 == 1 {
+				r = Range{Lower: k}
+			} else {
+				r = Point(k)
+			}
+		default:
+			r = Point(k)
+		}
+		all = append(all, r)
+	}
+	// Include empty-Lower bounded and unbounded ranges.
+	all = append(all, Point(nil), Range{Lower: nil, Upper: []byte("k00010")}, Range{Lower: nil})
+
+	// Insert in pseudo-random order to trigger splits across multiple levels.
+	perm := rng.Perm(len(all))
+	var lsn logentry.LSN
+	for _, idx := range perm {
+		lsn++
+		r := all[idx]
+		tr.upsert(r, lsn)
+		oracle[keyOf(r)] = entry{r: r, lsn: lsn}
+	}
+	verifyTreeInvariants(t, &tr)
+	if tr.count != len(oracle) {
+		t.Fatalf("tree count=%d, want %d", tr.count, len(oracle))
+	}
+
+	// Overwrite a subset of keys with higher LSNs (including internal-node items)
+	// and verify stale-LSN deletes leave them untouched.
+	for i := range 300 {
+		r := all[i*7%len(all)]
+		oldLSN := oracle[keyOf(r)].lsn
+		lsn++
+		tr.upsert(r, lsn)
+		oracle[keyOf(r)] = entry{r: r, lsn: lsn}
+		if tr.deleteIfLSN(r, oldLSN) {
+			t.Fatalf("deleteIfLSN removed %+v with stale LSN %d when live LSN is %d", r, oldLSN, lsn)
+		}
+	}
+	verifyTreeInvariants(t, &tr)
+
+	// Cross-check random queries across snapshots against the oracle.
+	checkQueries := func() {
+		t.Helper()
+		for range 80 {
+			snap := logentry.LSN(rng.IntN(int(lsn) + 2))
+			lo := fmt.Appendf(nil, "k%05d", rng.IntN(nKeys+10))
+			var q Range
+			switch rng.IntN(4) {
+			case 0:
+				q = Point(lo)
+			case 1:
+				q = Range{Lower: lo, Upper: fmt.Appendf(nil, "k%05d", rng.IntN(nKeys+10))}
+			case 2:
+				q = Range{Lower: lo}
+			case 3:
+				q = Range{Lower: nil, Upper: lo}
+			}
+			if empty(q) {
+				continue
+			}
+			got := tr.overlapsAfter(q, snap)
+			want := oracleOverlaps(q, snap)
+			if got != want {
+				t.Fatalf("overlapsAfter(%+v, %d) = %t, want %t", q, snap, got, want)
+			}
+		}
+	}
+	checkQueries()
+
+	// Delete every item in a fresh pseudo-random order to exercise borrows,
+	// merges, internal-node deletions, and root collapse.
+	delPerm := rng.Perm(len(all))
+	for step, idx := range delPerm {
+		r := all[idx]
+		e := oracle[keyOf(r)]
+		if !tr.deleteIfLSN(r, e.lsn) {
+			t.Fatalf("step %d: deleteIfLSN failed for live item %+v at LSN %d", step, r, e.lsn)
+		}
+		delete(oracle, keyOf(r))
+		// Second delete of the same item must be a no-op.
+		if tr.deleteIfLSN(r, e.lsn) {
+			t.Fatalf("step %d: second deleteIfLSN succeeded for %+v", step, r)
+		}
+		if step%250 == 0 {
+			verifyTreeInvariants(t, &tr)
+			checkQueries()
+		}
+	}
+	verifyTreeInvariants(t, &tr)
+	if tr.root != nil || tr.count != 0 {
+		t.Fatalf("after deleting all items: root=%v count=%d, want nil and 0", tr.root, tr.count)
+	}
+}
+
+// TestHistoryHotKeyOverwriteAndFIFOEvictionGuard verifies that deduplicating
+// hot keys by max live LSN preserves live conflicts when an older commit is
+// evicted from the FIFO queue, removes the key only when the latest owner is
+// evicted, handles duplicate ranges inside one commit, and respects exact
+// half-open boundary adjacency.
+func TestHistoryHotKeyOverwriteAndFIFOEvictionGuard(t *testing.T) {
+	var h history
+	h.max = 20
+
+	hotPoint := Point([]byte("hot"))
+	hotSpan := Range{Lower: []byte("aa"), Upper: []byte("cc")}
+
+	// Commit 1 writes hotPoint (3B) + hotSpan (4B) + pad1 (5B) = 12B.
+	h.add(1, []Range{hotPoint, hotSpan, Point([]byte("pad01"))})
+	// Commit 2 overwrites hotPoint (3B) + hotSpan (4B) = 7B; total = 19B <= 20B.
+	h.add(2, []Range{hotPoint, hotSpan})
+	if h.size != 19 || h.limited != 0 || h.count != 2 {
+		t.Fatalf("after commit 2: size=%d limited=%d count=%d, want 19, 0, 2", h.size, h.limited, h.count)
+	}
+
+	// Commit 3 writes pad02 (5B) -> 24B > 20B -> evicts commit 1 (12B), leaving
+	// commit 2 (7B) + commit 3 (5B) = 12B. Commit 2 still owns hotPoint & hotSpan.
+	h.add(3, []Range{Point([]byte("pad02"))})
+	if h.size != 12 || h.limited != 1 || h.count != 2 {
+		t.Fatalf("after commit 3: size=%d limited=%d count=%d, want 12, 1, 2", h.size, h.limited, h.count)
+	}
+	verifyTreeInvariants(t, &h.points)
+	verifyTreeInvariants(t, &h.spans)
+
+	// Snapshot 1 is at limited (not before), and must still conflict with commit 2.
+	if reason, read, ok := h.check(1, []Range{Point([]byte("zzz")), hotPoint}); !ok || reason != Conflict || read != 1 {
+		t.Fatalf("check(1, hotPoint) = (%d, %d, %t), want (Conflict, 1, true)", reason, read, ok)
+	}
+	if reason, read, ok := h.check(1, []Range{Range{Lower: []byte("bb"), Upper: []byte("dd")}}); !ok || reason != Conflict || read != 0 {
+		t.Fatalf("check(1, overlapping hotSpan) = (%d, %d, %t), want (Conflict, 0, true)", reason, read, ok)
+	}
+	// Exact boundary adjacency: [cc, dd) does not overlap [aa, cc), and
+	// [hot\x00, pad02) sits strictly between Point("hot") and Point("pad02").
+	if reason, _, ok := h.check(1, []Range{
+		{Lower: []byte("cc"), Upper: []byte("dd")},
+		{Lower: []byte("hot\x00"), Upper: []byte("pad02")},
+		{Lower: []byte("00"), Upper: []byte("aa")},
+		{Lower: []byte("a"), Upper: []byte("a")},
+	}); ok {
+		t.Fatalf("adjacent non-overlapping reads got abort reason=%d, want no conflict", reason)
+	}
+	// Snapshot 2 sees no conflict on hotPoint or hotSpan.
+	if reason, _, ok := h.check(2, []Range{hotPoint, hotSpan}); ok {
+		t.Fatalf("check(2, hotPoint+hotSpan) got abort reason=%d, want no conflict", reason)
+	}
+
+	// Commit 4 has duplicate identical ranges in the same commit: 2 * 5B = 10B.
+	// Total = 12 + 10 = 22B > 20B -> evicts commit 2 (7B), leaving 15B.
+	dupKey := Point([]byte("dup01"))
+	h.add(4, []Range{dupKey, dupKey})
+	if h.size != 15 || h.limited != 2 {
+		t.Fatalf("after commit 4: size=%d limited=%d, want 15, 2", h.size, h.limited)
+	}
+	// Both hotPoint and hotSpan must now be removed from the trees.
+	if h.spans.count != 0 {
+		t.Fatalf("spans.count=%d after evicting commit 2, want 0", h.spans.count)
+	}
+	if h.overlapsAfter(hotPoint, 1) || h.overlapsAfter(hotSpan, 1) {
+		t.Fatal("evicted hotPoint/hotSpan still reported overlap")
+	}
+	// Snapshot 1 is now before limited (2) -> HistoryLimit.
+	if reason, _, ok := h.check(1, []Range{hotPoint}); !ok || reason != HistoryLimit {
+		t.Fatalf("check(1) after evicting commit 2 got (%d, %t), want (HistoryLimit, true)", reason, ok)
+	}
+
+	// Evict commit 3 and commit 4 by pushing a 20B entry at LSN 5.
+	h.add(5, []Range{Point([]byte("12345678901234567890"))})
+	if h.size != 20 || h.limited != 4 || h.points.count != 1 || h.spans.count != 0 {
+		t.Fatalf("after commit 5: size=%d limited=%d points=%d spans=%d, want 20, 4, 1, 0",
+			h.size, h.limited, h.points.count, h.spans.count)
+	}
+	verifyTreeInvariants(t, &h.points)
+	verifyTreeInvariants(t, &h.spans)
+}
+
+// TestHistoryBudget128MiBEvictionCycle exercises the default 128 MiB budget
+// through a full eviction cycle, verifying byte accounting, the metric gauge,
+// and tree invariants.
+func TestHistoryBudget128MiBEvictionCycle(t *testing.T) {
+	m := &historyMetrics{}
+	j := newJournal(0)
+	a := Start(Config{Journal: j, Clock: fixedClock{}, Metrics: m})
+	if a.history.max != maxHistoryBytes {
+		t.Fatalf("default history max=%d, want %d", a.history.max, maxHistoryBytes)
+	}
+
+	// Each commit writes 256 point keys of 4 KiB each = 1 MiB.
+	const keySize = 4096
+	const keysPerCommit = 256
+	const commitBytes = keySize * keysPerCommit // 1 MiB
+	padding := bytes.Repeat([]byte("x"), keySize-12)
+
+	makeBatch := func(batch int) []Range {
+		rs := make([]Range, keysPerCommit)
+		for i := range keysPerCommit {
+			k := make([]byte, 0, keySize)
+			k = fmt.Appendf(k, "%06d:%05d", batch, i)
+			k = append(k, padding...)
+			rs[i] = Point(k)
+		}
+		return rs
+	}
+
+	var firstKey Range
+	for batch := 1; batch <= 135; batch++ {
+		ws := makeBatch(batch)
+		if batch == 1 {
+			firstKey = ws[0]
+		}
+		ans := commit(t, a, Request{
+			Snapshot:  j.last,
+			Writes:    ws,
+			Mutations: puts("w"),
+			Catalog:   j.last,
+		})
+		if ans.Kind != Committed {
+			t.Fatalf("batch %d got %+v, want Committed", batch, ans)
+		}
+		wantSize := int64(min(batch, 128)) * commitBytes
+		wantLimited := logentry.LSN(max(0, batch-128))
+		if a.history.size != wantSize || m.size != wantSize || a.history.limited != wantLimited {
+			t.Fatalf("batch %d: size=%d metric=%d limited=%d, want %d, %d, %d",
+				batch, a.history.size, m.size, a.history.limited, wantSize, wantSize, wantLimited)
+		}
+	}
+	verifyTreeInvariants(t, &a.history.points)
+	verifyTreeInvariants(t, &a.history.spans)
+
+	if ans := commit(t, a, Request{Snapshot: 6, Reads: []Range{firstKey}}); ans.Kind != Aborted || ans.Reason != HistoryLimit {
+		t.Fatalf("snapshot before evicted LSN 7 got %+v, want HistoryLimit", ans)
+	}
+	if ans := commit(t, a, Request{Snapshot: 7, Reads: []Range{firstKey}}); ans.Kind != Committed {
+		t.Fatalf("snapshot at evicted LSN 7 reading evicted key got %+v, want Committed", ans)
+	}
+}
+
+// TestHistoryValidationZeroAllocs verifies that validating read ranges against
+// history allocates zero objects on the heap.
+func TestHistoryValidationZeroAllocs(t *testing.T) {
+	var h history
+	h.max = maxHistoryBytes
+	for i := 1; i <= 2000; i++ {
+		k := fmt.Appendf(nil, "p/%06d", i)
+		h.add(logentry.LSN(i), []Range{Point(k)})
+	}
+	for i := 1; i <= 200; i++ {
+		lo := fmt.Appendf(nil, "s/%06d", i*2)
+		hi := fmt.Appendf(nil, "s/%06d", i*2+1)
+		h.add(logentry.LSN(2000+i), []Range{{Lower: lo, Upper: hi}})
+	}
+	h.add(2201, []Range{{Lower: []byte("u/900000")}})
+
+	cases := []struct {
+		name  string
+		snap  logentry.LSN
+		reads []Range
+		want  bool
+	}{
+		{"point_miss", 0, []Range{Point([]byte("p/001000x"))}, false},
+		{"point_hit", 500, []Range{Point([]byte("p/001500"))}, true},
+		{"span_hit", 2050, []Range{{Lower: []byte("s/000200"), Upper: []byte("s/000205")}}, true},
+		{"wide_early_return", 0, []Range{{Lower: []byte("p/"), Upper: []byte("q/")}}, true},
+		{"unbounded_hit", 2100, []Range{{Lower: []byte("u/950000")}}, true},
+		{"empty_read", 0, []Range{{Lower: []byte("z"), Upper: []byte("a")}}, false},
+	}
+
+	for _, tc := range cases {
+		if got := h.overlapsAfter(tc.reads[0], tc.snap); got != tc.want {
+			t.Fatalf("%s: overlapsAfter = %t, want %t", tc.name, got, tc.want)
+		}
+		allocs := testing.AllocsPerRun(100, func() {
+			_ = h.overlapsAfter(tc.reads[0], tc.snap)
+		})
+		if allocs != 0 {
+			t.Errorf("%s: overlapsAfter allocated %v objects, want 0", tc.name, allocs)
+		}
+		checkAllocs := testing.AllocsPerRun(100, func() {
+			_, _, _ = h.check(tc.snap, tc.reads)
+		})
+		if checkAllocs != 0 {
+			t.Errorf("%s: history.check allocated %v objects, want 0", tc.name, checkAllocs)
+		}
+	}
+
+	// Verify Adjudicator.Commit also performs zero allocations on the validation
+	// path for read-only commits and conflict aborts.
+	j := newJournal(0)
+	a := Start(Config{Journal: j, Clock: fixedClock{}})
+	for i := 1; i <= 200; i++ {
+		k := fmt.Appendf(nil, "p/%06d", i)
+		commit(t, a, Request{Snapshot: j.last, Writes: []Range{Point(k)}, Mutations: puts("w"), Catalog: j.last})
+	}
+	ctx := t.Context()
+	missReq := Request{Snapshot: 0, Reads: []Range{Point([]byte("p/000100x"))}}
+	hitReq := Request{Snapshot: 0, Reads: []Range{Point([]byte("p/000100x")), Point([]byte("p/000100"))}}
+	if ans, err := a.Commit(ctx, missReq); err != nil || ans.Kind != Committed {
+		t.Fatalf("missReq got (%+v, %v), want Committed", ans, err)
+	}
+	if ans, err := a.Commit(ctx, hitReq); err != nil || ans.Kind != Aborted || ans.Reason != Conflict || ans.Read != 1 {
+		t.Fatalf("hitReq got (%+v, %v), want Conflict on read 1", ans, err)
+	}
+	if allocs := testing.AllocsPerRun(100, func() { _, _ = a.Commit(ctx, missReq) }); allocs != 0 {
+		t.Errorf("Adjudicator.Commit(read-only miss) allocated %v objects, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() { _, _ = a.Commit(ctx, hitReq) }); allocs != 0 {
+		t.Errorf("Adjudicator.Commit(conflict abort) allocated %v objects, want 0", allocs)
+	}
+}
+
+// TestHistoryPruningScalesSublinearlyWith10xEntries verifies deterministically
+// that scaling CommitHistory by 10x (10,000 vs 100,000 entries) does not scale
+// node visits proportionally during validation, exercising interval pruning,
+// points/spans separation, maxLSN pruning, and O(1) guaranteed-overlap return.
+func TestHistoryPruningScalesSublinearlyWith10xEntries(t *testing.T) {
+	buildHistory := func(n int) *history {
+		h := &history{max: maxHistoryBytes}
+		// Commit 1 writes a wide DeleteRange across the table prefix at LSN 1
+		// so that points/spans separation is tested whenever snapshot >= 1.
+		h.add(1, []Range{{Lower: []byte("t1/"), Upper: []byte("t1/\xff")}})
+		for i := range n {
+			k := fmt.Appendf(nil, "t1/k%07d", i*2)
+			h.add(logentry.LSN(i+2), []Range{Point(k)})
+		}
+		// Add a few newer writes in a disjoint table prefix.
+		for i := range 5 {
+			k := fmt.Appendf(nil, "t2/k%07d", i)
+			h.add(logentry.LSN(n+2+i), []Range{Point(k)})
+		}
+		return h
+	}
+
+	const smallN = 10_000
+	const largeN = 100_000
+	hSmall := buildHistory(smallN)
+	hLarge := buildHistory(largeN)
+
+	// Scenario 1: Old snapshot (LSN 1) with all N point writes after snapshot,
+	// reading keys at the middle and right edge that were never overwritten.
+	// Interval pruning + points/spans separation keep visits O(log N).
+	midSmallKey := Point(fmt.Appendf(nil, "t1/k%07d", smallN-1))
+	midLargeKey := Point(fmt.Appendf(nil, "t1/k%07d", largeN-1))
+	gotSmall, visitsSmall := hSmall.overlapsAfterWithVisits(midSmallKey, 1)
+	gotLarge, visitsLarge := hLarge.overlapsAfterWithVisits(midLargeKey, 1)
+	if gotSmall || gotLarge {
+		t.Fatalf("unread middle key reported overlap: small=%t large=%t", gotSmall, gotLarge)
+	}
+	if visitsLarge > 250 || visitsLarge > visitsSmall*3 {
+		t.Fatalf("interval pruning (middle) scaled too fast: 10k visits=%d, 100k visits=%d", visitsSmall, visitsLarge)
+	}
+	rightSmallKey := Point(fmt.Appendf(nil, "t1/k%07d", smallN*2-1))
+	rightLargeKey := Point(fmt.Appendf(nil, "t1/k%07d", largeN*2-1))
+	gotRSmall, visitsRSmall := hSmall.overlapsAfterWithVisits(rightSmallKey, 1)
+	gotRLarge, visitsRLarge := hLarge.overlapsAfterWithVisits(rightLargeKey, 1)
+	if gotRSmall || gotRLarge {
+		t.Fatalf("unread right key reported overlap: small=%t large=%t", gotRSmall, gotRLarge)
+	}
+	if visitsRLarge > 250 || visitsRLarge > visitsRSmall*3 {
+		t.Fatalf("interval pruning (right) scaled too fast: 10k visits=%d, 100k visits=%d", visitsRSmall, visitsRLarge)
+	}
+
+	// Scenario 2: Wide read over all N old keys in t1/ with snapshot = N+1
+	// (only t2/ writes are after snapshot). maxLSN pruning avoids descending
+	// into the N old entries in t1/.
+	wideT1 := Range{Lower: []byte("t1/"), Upper: []byte("t1/\xff")}
+	gotSmall, maxLSNSmall := hSmall.overlapsAfterWithVisits(wideT1, logentry.LSN(smallN+1))
+	gotLarge, maxLSNLarge := hLarge.overlapsAfterWithVisits(wideT1, logentry.LSN(largeN+1))
+	if gotSmall || gotLarge {
+		t.Fatalf("wide read on old snapshot boundary reported overlap: small=%t large=%t", gotSmall, gotLarge)
+	}
+	if maxLSNLarge > 250 || maxLSNLarge > max(maxLSNSmall*3, 10) {
+		t.Fatalf("maxLSN pruning scaled too fast: 10k visits=%d, 100k visits=%d", maxLSNSmall, maxLSNLarge)
+	}
+
+	// Scenario 3: Wide read covering all N live keys after snapshot = 1 returns
+	// true via O(1) guaranteed-overlap early return without descending into the
+	// full subtree.
+	gotSmall, earlySmall := hSmall.overlapsAfterWithVisits(wideT1, 1)
+	gotLarge, earlyLarge := hLarge.overlapsAfterWithVisits(wideT1, 1)
+	if !gotSmall || !gotLarge {
+		t.Fatalf("wide read with live writes missed overlap: small=%t large=%t", gotSmall, gotLarge)
+	}
+	if earlySmall > 4 || earlyLarge > 4 {
+		t.Fatalf("guaranteed-overlap early return visited too many nodes: 10k=%d, 100k=%d, want <= 4", earlySmall, earlyLarge)
+	}
+	unbounded := Range{Lower: []byte("t1/")}
+	gotUnbSmall, unbSmall := hSmall.overlapsAfterWithVisits(unbounded, 1)
+	gotUnbLarge, unbLarge := hLarge.overlapsAfterWithVisits(unbounded, 1)
+	if !gotUnbSmall || !gotUnbLarge || unbSmall != 1 || unbLarge != 1 {
+		t.Fatalf("unbounded early return: small=(%t,%d) large=(%t,%d), want (true,1)", gotUnbSmall, unbSmall, gotUnbLarge, unbLarge)
+	}
+
+	t.Logf("visits (10k -> 100k): interval_mid=%d->%d, interval_right=%d->%d, maxLSN_prune=%d->%d, early_return=%d->%d, unbounded_early=%d->%d",
+		visitsSmall, visitsLarge, visitsRSmall, visitsRLarge, maxLSNSmall, maxLSNLarge, earlySmall, earlyLarge, unbSmall, unbLarge)
 }

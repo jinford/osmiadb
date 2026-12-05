@@ -19,6 +19,12 @@
 // history starts empty, with its floor at the last entry before the term.
 // Every snapshot of the term is at the floor or after it, so no entry of an
 // earlier term is after a snapshot, and the history needs none of them.
+//
+// The history pairs a bounded FIFO eviction queue with two maxLSN-augmented
+// Interval B-Trees: one for single-key writes and one for general ranges. Each
+// tree deduplicates identical ranges by storing the highest live LSN, prunes
+// subtrees by maxLSN and interval bounds in O(1), and validates request reads
+// in index order with zero heap allocations.
 package adjudicator
 
 import (
@@ -201,20 +207,16 @@ func (a *Adjudicator) unlock() { <-a.serial }
 // When the answer is Committed with an LSN, ctx stays among the contexts
 // that StopWaiting returns until the caller calls Release with the LSN.
 func (a *Adjudicator) Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {
-	p, err := prepare(req)
-	if err != nil {
+	if err := checkMarks(req.Marks); err != nil {
 		return commitrequest.Answer{}, err
 	}
 	if err := a.lock(ctx); err != nil {
 		return commitrequest.Answer{}, err
 	}
-	ans, later, err := a.decide(ctx, p)
+	ans, err := a.decide(ctx, req)
 	a.unlock()
 	if err != nil {
 		return commitrequest.Answer{}, err
-	}
-	if later != nil {
-		ans.Read = p.firstRead(later)
 	}
 	return a.await(ctx, ans), nil
 }
@@ -251,18 +253,14 @@ func (r *Alone) Commit(ctx context.Context, req commitrequest.Request) (commitre
 	if r.ended {
 		return commitrequest.Answer{}, errors.New("the run alone ended before its commit, so the request did not run")
 	}
-	p, err := prepare(req)
-	if err != nil {
+	if err := checkMarks(req.Marks); err != nil {
 		r.End()
 		return commitrequest.Answer{}, err
 	}
-	ans, later, err := r.a.decide(ctx, p)
+	ans, err := r.a.decide(ctx, req)
 	r.End()
 	if err != nil {
 		return commitrequest.Answer{}, err
-	}
-	if later != nil {
-		ans.Read = p.firstRead(later)
 	}
 	return r.a.await(ctx, ans), nil
 }
@@ -275,97 +273,51 @@ func (r *Alone) End() {
 	}
 }
 
-// prepared is a request with its ranges in sets, which a commit makes
-// before it takes the token of serial.
-type prepared struct {
-	req    commitrequest.Request
-	reads  *rangeSet
-	writes *rangeSet
-}
-
-// firstRead returns the index in the reads of the request of p of the first
-// read that a range of a set of writes overlaps. writes are the writes of
-// the entries that the check of the history returned for a conflict of p, so
-// a read of p overlaps a range of one of them. firstRead first keeps the sets
-// that overlap a read of p, which are few, and then tries the reads in their
-// order against those sets alone.
-func (p prepared) firstRead(writes []*rangeSet) int {
-	var met []*rangeSet
-	for _, w := range writes {
-		if p.reads.overlaps(w) {
-			met = append(met, w)
-		}
-	}
-	for i, r := range p.req.Reads {
-		if empty(r) {
-			continue
-		}
-		for _, w := range met {
-			if w.holds(r) {
-				return i
-			}
-		}
-	}
-	// overlaps and holds compare the same ends of the same ranges, so a set
-	// that overlaps a read holds it.
-	panic("adjudicator: the history found a conflict, and no read of the request overlaps a write of the entries that it found")
-}
-
-// prepare returns req with its ranges in sets. It fails when a mark of req
-// cannot be filled.
-func prepare(req commitrequest.Request) (prepared, error) {
-	for _, m := range req.Marks {
+// checkMarks fails when any mark of marks cannot be filled.
+func checkMarks(marks []commitrequest.Mark) error {
+	for _, m := range marks {
 		if err := checkMark(m); err != nil {
-			return prepared{}, err
+			return err
 		}
 	}
-	p := prepared{req: req, reads: newRangeSet(req.Reads)}
-	if !req.NoWrite() {
-		p.writes = newRangeSet(req.Writes)
-	}
-	return p, nil
+	return nil
 }
 
-// decide decides the request p, and appends its entry when it commits. The
+// decide decides the request req, and appends its entry when it commits. The
 // caller holds the token of serial.
 //
 // A request aborts when the history cannot tell what an entry after its
 // snapshot wrote, or when such an entry wrote into a range that it read. The
 // check comes before the check of the catalog, because a request that
 // aborts reads again. A request with no write gets the check only.
-//
-// For an abort on a conflict, decide also returns the writes of the entries
-// that the check of the history returns. The caller finds the read of p that
-// they met after it gives back the token, so that the search does not hold
-// up the other commits.
-func (a *Adjudicator) decide(ctx context.Context, p prepared) (commitrequest.Answer, []*rangeSet, error) {
-	if reason, later, ok := a.history.check(p.req.Snapshot, p.reads); ok {
-		return commitrequest.Answer{Kind: commitrequest.Aborted, Reason: reason, LSN: a.appended}, later, nil
+func (a *Adjudicator) decide(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {
+	if reason, read, ok := a.history.check(req.Snapshot, req.Reads); ok {
+		return commitrequest.Answer{Kind: commitrequest.Aborted, Reason: reason, LSN: a.appended, Read: read}, nil
 	}
-	if p.req.NoWrite() {
-		return commitrequest.Answer{Kind: commitrequest.Committed}, nil, nil
+	if req.NoWrite() {
+		return commitrequest.Answer{Kind: commitrequest.Committed}, nil
 	}
-	if p.req.Catalog < a.catalog || (p.req.ChangesCatalog && p.req.CatalogVersion > 0 && p.req.CatalogVersion <= a.catalog) {
-		return commitrequest.Answer{Kind: commitrequest.BuildAgain, Catalog: a.catalogLSN}, nil, nil
+	if req.Catalog < a.catalog || (req.ChangesCatalog && req.CatalogVersion > 0 && req.CatalogVersion <= a.catalog) {
+		return commitrequest.Answer{Kind: commitrequest.BuildAgain, Catalog: a.catalogLSN}, nil
 	}
 	now := a.clock.Now()
-	mutations, filled := a.fill(p.req.Mutations, p.req.Marks, now)
-	lsn, err := a.append(ctx, now, p.req.CatalogVersion, mutations)
+	mutations, filled := a.fill(req.Mutations, req.Marks, now)
+	lsn, err := a.append(ctx, now, req.CatalogVersion, mutations)
 	if err != nil {
-		return commitrequest.Answer{}, nil, err
+		return commitrequest.Answer{}, err
 	}
-	a.counters.appended(lsn, filled, p.req.Mutations)
-	a.history.add(lsn, p.writes)
-	if p.req.ChangesCatalog {
+	a.counters.appended(lsn, filled, req.Mutations)
+	a.history.add(lsn, req.Writes)
+	if req.ChangesCatalog {
 		a.catalogLSN = lsn
-		if p.req.CatalogVersion > 0 {
-			a.catalog = p.req.CatalogVersion
+		if req.CatalogVersion > 0 {
+			a.catalog = req.CatalogVersion
 		} else {
 			a.catalog = lsn
 		}
 	}
 	a.metrics.TxHistorySize(a.history.size)
-	return commitrequest.Answer{Kind: commitrequest.Committed, LSN: lsn}, nil, nil
+	return commitrequest.Answer{Kind: commitrequest.Committed, LSN: lsn}, nil
 }
 
 // fill returns the mutations of an entry: mutations, and then the write of
