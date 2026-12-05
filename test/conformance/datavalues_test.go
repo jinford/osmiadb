@@ -39,7 +39,12 @@ func callError(t *testing.T, cl *client, method string, step *osmiav1.SqlStep) w
 		res, err = cl.send(t.Context(), &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{step}})
 		record(t, method, res, err)
 	case "Query":
-		err = queryError(t, cl, &osmiav1.QueryRequest{Sql: step.GetSql(), Params: step.GetParams()})
+		err = queryError(t, cl, &osmiav1.QueryRequest{
+			Sql:       step.GetSql(),
+			Params:    step.GetParams(),
+			PageSize:  step.GetPageSize(),
+			PageToken: step.GetPageToken(),
+		})
 		record(t, method, nil, err)
 	default:
 		t.Fatalf("callError has no method %q", method)
@@ -130,6 +135,8 @@ func TestMarkedDataValuesStayOutOfSQLErrorsAndLogs(t *testing.T) {
 				{"more values than parameters", sqlStep("SELECT k FROM marked WHERE k = ?", str, num), "INVALID_REQUEST", both},
 				{"a missing column", sqlStep("SELECT k FROM marked WHERE nope = " + lit), "OBJECT_NOT_FOUND", both},
 				{"a subquery of one value with two rows", sqlStep("SELECT k FROM marked WHERE n = (SELECT n FROM marked WHERE k = "+lit+" OR k = ?)", str), "VALUE_OUT_OF_RANGE", both},
+				{"a malformed page_token", &osmiav1.SqlStep{Sql: "SELECT k FROM marked ORDER BY k", PageSize: 1, PageToken: markerPageToken}, "INVALID_VALUE", both},
+				{"a page_token without page_size", &osmiav1.SqlStep{Sql: "SELECT k FROM marked ORDER BY k", PageToken: markerPageToken}, "INVALID_REQUEST", both},
 			} {
 				for _, method := range cs.methods {
 					w := callError(t, cl, method, cs.step)
@@ -140,6 +147,26 @@ func TestMarkedDataValuesStayOutOfSQLErrorsAndLogs(t *testing.T) {
 					if cs.reason == "TYPE_MISMATCH" && (!strings.Contains(w.message, "INT64") || !strings.Contains(w.message, "STRING")) {
 						t.Errorf("%s of %s has the message %q, want the types INT64 and STRING", method, cs.what, w.message)
 					}
+				}
+			}
+
+			// Paginate over rows containing marker values (so next_page_token encodes
+			// a marker boundary value) and verify both succeeding continuation and
+			// mismatched-query rejection leak neither the token nor the boundary value.
+			page1Res := cl.batch(t, &osmiav1.SqlStep{Sql: "SELECT k, n FROM marked ORDER BY k", PageSize: 1})
+			if len(page1Res) != 1 || page1Res[0].GetNextPageToken() == "" {
+				t.Fatalf("paginated marked query returned %+v, want non-empty next_page_token", page1Res)
+			}
+			validTok := page1Res[0].GetNextPageToken()
+			_ = cl.batch(t, &osmiav1.SqlStep{Sql: "SELECT k, n FROM marked ORDER BY k", PageSize: 1, PageToken: validTok})
+			mismatchStep := &osmiav1.SqlStep{Sql: "SELECT k, n FROM marked ORDER BY k DESC", PageSize: 1, PageToken: validTok}
+			for _, method := range both {
+				w := callError(t, cl, method, mismatchStep)
+				if r := reasonOf(w); r != "INVALID_VALUE" {
+					t.Errorf("%s of mismatched page_token = %v %q %q, want INVALID_VALUE", method, w.code, r, w.message)
+				}
+				if strings.Contains(w.message, validTok) {
+					t.Errorf("%s of mismatched page_token leaked token in message: %q", method, w.message)
 				}
 			}
 

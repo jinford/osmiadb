@@ -276,3 +276,41 @@ func TestARequestCarriesItsTenantAndItsClass(t *testing.T) {
 		t.Errorf("the request has the tenant %q (%t) and the class %d, want acme and Background", id, ok, tx.Request().Class())
 	}
 }
+
+// ReleaseBytes frees held bytes on both a root Statement and a nested Scope so
+// bounded eviction structures stay within MemoryMax.
+func TestStatementReleaseBytesFreesMemory(t *testing.T) {
+	st := newTransaction(t).Statement()
+	sc := st.Scope()
+	half := MemoryMax / 2
+	for range 10 {
+		if err := sc.Hold(half); err != nil {
+			t.Fatalf("Hold(%d) failed: %v", half, err)
+		}
+		if st.Memory() != int64(half) || sc.Memory() != int64(half) {
+			t.Fatalf("after Hold: st=%d sc=%d, want %d", st.Memory(), sc.Memory(), half)
+		}
+		sc.ReleaseBytes(half)
+		if st.Memory() != 0 || sc.Memory() != 0 {
+			t.Fatalf("after ReleaseBytes: st=%d sc=%d, want 0", st.Memory(), sc.Memory())
+		}
+	}
+	if err := sc.Hold(100); err != nil {
+		t.Fatal(err)
+	}
+	sc.ReleaseBytes(40)
+	if st.Memory() != 60 || sc.Memory() != 60 {
+		t.Fatalf("after partial ReleaseBytes: st=%d sc=%d, want 60", st.Memory(), sc.Memory())
+	}
+	sc.Release()
+	if st.Memory() != 0 || sc.Memory() != 0 {
+		t.Fatalf("after Scope.Release: st=%d sc=%d, want 0", st.Memory(), sc.Memory())
+	}
+	if err := st.Hold(200); err != nil {
+		t.Fatal(err)
+	}
+	st.ReleaseBytes(80)
+	if st.Memory() != 120 {
+		t.Fatalf("root st.Memory() = %d, want 120", st.Memory())
+	}
+}

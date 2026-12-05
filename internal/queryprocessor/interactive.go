@@ -188,9 +188,13 @@ func (it *Interactive) Execute(s Step) (exec.Result, error) {
 	i := it.steps
 	it.steps++
 	var res exec.Result
+	var page exec.PageRequest
 	parsed, err := parse(s.SQL, len(s.Params), statements.RpcTransaction, it.tx.Tenant())
 	if err == nil {
-		res, err = execute(it.tx, i, parsed, s, it.p.lead)
+		page, err = buildPageRequest(s.SQL, parsed, s.Params, it.tx.Tenant(), s.PageSize, s.PageToken)
+	}
+	if err == nil {
+		res, err = execute(it.tx, i, parsed, s, page, it.p.lead)
 	}
 	if saves := it.tx.Unsaved(); err == nil && len(saves) > 0 {
 		err = it.p.adj.SaveNumbers(it.ctx, saves)

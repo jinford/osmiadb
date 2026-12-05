@@ -123,6 +123,8 @@ type Request struct {
 	// Query is true for the Query RPC (read-only) and false for ExecuteTx
 	// and Transaction.
 	Query bool
+	// Paginated is true when the request sets page_size > 0.
+	Paginated bool
 }
 
 // Statement is a statement after bind: *Select, *Explain, *Insert,
@@ -156,6 +158,8 @@ type Column struct {
 type Select struct {
 	Query
 	Nested
+	// Paginated is true when bound for a paginated request (page_size > 0).
+	Paginated bool
 }
 
 // SortKey is an item of ORDER BY. NullsFirst is true when NULL comes
@@ -287,8 +291,9 @@ func (*Nothing) bound()       {}
 type binder struct {
 	catalog Catalog
 	params  []types.Type
-	tenant  tenant.ID
-	query   bool
+	tenant    tenant.ID
+	query     bool
+	paginated bool
 	// subqueries holds the subqueries of the statement so far, and paths
 	// its paths.
 	subqueries []*Subquery
@@ -305,7 +310,16 @@ type binder struct {
 // gives a type for each parameter of p. A statement of a kind that this
 // server does not run fails with UNIMPLEMENTED.
 func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
-	b := &binder{catalog: c, params: req.Params, tenant: req.Tenant, query: req.Query}
+	if req.Paginated {
+		inner := p.Statement
+		if ex, ok := inner.(*syntax.Explain); ok {
+			inner = ex.Statement
+		}
+		if _, ok := inner.(*syntax.Query); !ok {
+			return nil, dberr.New(reasons.InvalidRequest, "pagination is only supported for SELECT and EXPLAIN SELECT statements")
+		}
+	}
+	b := &binder{catalog: c, params: req.Params, tenant: req.Tenant, query: req.Query, paginated: req.Paginated}
 	return b.statement(p.Statement)
 }
 
@@ -338,6 +352,10 @@ func (b *binder) useTable(name *syntax.ObjectName) (Table, error) {
 	full := schema + "." + name.Name.Name
 	if err := b.checkTableAccess(t, full); err != nil {
 		return Table{}, err
+	}
+	if b.paginated && t.HasTenant() && b.tenant == (tenant.ID{}) {
+		//msgcheck:allow full is the qualified name of the table
+		return Table{}, dberr.New(reasons.InvalidRequest, fmt.Sprintf("a paginated SELECT cannot read the TENANT BY table %s across tenants; specify a tenant ID on the request", full))
 	}
 	tn := b.tenant
 	if testport.Enabled && testport.Defect(defectIgnoresTenant) {

@@ -69,6 +69,23 @@ func (s *memSnapshot) Scan(lower, upper []byte, fn func(key, value []byte) error
 	return nil
 }
 
+func (s *memSnapshot) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	var keys []string
+	for k := range s.values {
+		if k >= string(lower) && (upper == nil || k < string(upper)) {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	for i := len(keys) - 1; i >= 0; i-- {
+		k := keys[i]
+		if err := fn([]byte(k), s.values[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *memSnapshot) LSN() logentry.LSN { return s.lsn }
 func (s *memSnapshot) Taken() time.Time  { return time.Time{} }
 func (s *memSnapshot) Check() error      { return s.expired }
@@ -758,5 +775,55 @@ func TestTheRecordNamesEachReadByItsSource(t *testing.T) {
 	}
 	if got := keyed.Conflicted(0); !reflect.DeepEqual(got, Conflicted{}) {
 		t.Errorf("the read of the record of the idempotency key is %+v, want no statement and no name", got)
+	}
+}
+
+func TestScanReverseMergesBufferedWritesAndRecordsReads(t *testing.T) {
+	tx := New(newSnapshot(5, "a", "1", "b", "2", "c", "3", "d", "4", "e", "5"), &counter{}, request(t))
+	tx.Put([]byte("b"), []byte("22"))
+	tx.Put([]byte("c5"), []byte("35"))
+	tx.Delete([]byte("d"))
+	tx.DeleteRange([]byte("a"), []byte("b"))
+
+	var got []string
+	err := tx.ScanReverse(nil, []byte("a"), []byte("z"), func(k, v []byte) error {
+		got = append(got, string(k)+"="+string(v))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"e=5", "c5=35", "c=3", "b=22"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ScanReverse got %v, want %v", got, want)
+	}
+
+	// LookupRangeReverse must NOT record reads unless RecordReadRange is called.
+	tx2 := New(newSnapshot(5, "a", "1", "b", "2", "c", "3", "d", "4", "e", "5"), &counter{}, request(t))
+	stop := errors.New("stop")
+	var got2 []string
+	err = tx2.LookupRangeReverse([]byte("b"), []byte("e"), func(k, v []byte) error {
+		got2 = append(got2, string(k)+"="+string(v))
+		if len(got2) == 2 {
+			return stop
+		}
+		return nil
+	})
+	if !errors.Is(err, stop) {
+		t.Fatalf("LookupRangeReverse err = %v, want stop", err)
+	}
+	if !reflect.DeepEqual(got2, []string{"d=4", "c=3"}) {
+		t.Fatalf("LookupRangeReverse got %v, want [d=4 c=3]", got2)
+	}
+	if err := tx2.RecordReadRange(nil, []byte("c"), []byte("e")); err != nil {
+		t.Fatal(err)
+	}
+	tx2.Put([]byte("w"), []byte("1"))
+	req, _, err := tx2.Request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(req.Reads) != 1 || string(req.Reads[0].Lower) != "c" || string(req.Reads[0].Upper) != "e" {
+		t.Fatalf("RecordReadRange recorded %+v, want [c, e)", req.Reads)
 	}
 }

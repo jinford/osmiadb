@@ -100,7 +100,13 @@ func toStep(st *osmiav1.SqlStep, where string) (queryprocessor.Step, error) {
 	if err != nil {
 		return queryprocessor.Step{}, err
 	}
-	return queryprocessor.Step{SQL: st.GetSql(), Params: ps, Assert: a}, nil
+	return queryprocessor.Step{
+		SQL:       st.GetSql(),
+		Params:    ps,
+		Assert:    a,
+		PageSize:  st.GetPageSize(),
+		PageToken: st.GetPageToken(),
+	}, nil
 }
 
 // assertion returns a, the assert of a statement, as the leader checks it.

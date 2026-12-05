@@ -1,0 +1,730 @@
+package conformance
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+)
+
+// queryPage sends a paginated QueryRequest, asserts that only the final
+// streamed part carries non-empty pagination tokens, and returns the merged
+// response along with the outcome.
+func queryPage(t *testing.T, cl *client, req *osmiav1.QueryRequest) (outcome, *osmiav1.QueryResponse) {
+	t.Helper()
+	all := &osmiav1.QueryResponse{}
+	stream, err := cl.db.Query(t.Context(), req)
+	if err != nil {
+		return record(t, "Query", nil, err), all
+	}
+	var parts []*osmiav1.QueryResponse
+	for {
+		part, err := stream.Receive()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			if cerr := stream.Close(); cerr != nil {
+				t.Fatalf("close Query stream: %v", cerr)
+			}
+			return record(t, "Query", nil, err), all
+		}
+		parts = append(parts, part)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatalf("close Query stream: %v", err)
+	}
+	for i, part := range parts {
+		if i == 0 {
+			all.Columns = part.GetColumns()
+		}
+		all.Rows = append(all.Rows, part.GetRows()...)
+		isLast := i == len(parts)-1
+		if !isLast && (part.GetNextPageToken() != "" || part.GetPrevPageToken() != "") {
+			t.Errorf("non-final QueryResponse part %d/%d carried pagination tokens", i, len(parts))
+		}
+		if isLast {
+			all.NextPageToken = part.GetNextPageToken()
+			all.PrevPageToken = part.GetPrevPageToken()
+		}
+	}
+	return record(t, "Query", all, nil), all
+}
+
+func rowInt64s(rows []*osmiav1.Row, col int) []int64 {
+	out := make([]int64, len(rows))
+	for i, r := range rows {
+		out[i] = r.GetValues()[col].GetInt64Value()
+	}
+	return out
+}
+
+func rowStrings(rows []*osmiav1.Row, col int) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.GetValues()[col].GetStringValue()
+	}
+	return out
+}
+
+func pageStep(sql string, pageSize uint32, token string, params ...*osmiav1.Value) *osmiav1.SqlStep {
+	return &osmiav1.SqlStep{
+		Sql:       sql,
+		Params:    params,
+		PageSize:  pageSize,
+		PageToken: token,
+	}
+}
+
+// Forward and backward pagination across Query, ExecuteTx, and Transaction
+// with PK auto-completion, duplicate ORDER BY values, NULL ordering, dynamic
+// CREATE INDEX between pages, and EXPLAIN equivalence.
+func TestPaginationForwardBackwardAndAutoCompletion(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE items (g INT64, id INT64, score Nullable(INT64), label STRING, PRIMARY KEY (g, id))"),
+			)
+			cl.batch(t, sqlStep(
+				"INSERT INTO items (g, id, score, label) VALUES "+
+					"(1, 1, 10, 'a'), (1, 2, 10, 'b'), (2, 1, 10, 'c'), "+
+					"(1, 3, 20, 'd'), (2, 2, NULL, 'e'), (1, 4, NULL, 'f'), (2, 3, 30, 'g')",
+			))
+
+			// Walk forward and backward on both Query and ExecuteTx/Transaction,
+			// omitting PK columns from both SELECT list and ORDER BY to verify
+			// PK auto-completion for ASC and DESC and duplicate/NULL boundaries.
+			cases := []struct {
+				name       string
+				sql        string
+				wantLabels []string
+			}{
+				{
+					name: "score ASC NULLS LAST (PK auto-completes g ASC, id ASC)",
+					sql:  "SELECT label FROM items ORDER BY score ASC",
+					// score=10: (1,1)='a', (1,2)='b', (2,1)='c'; score=20: (1,3)='d'; score=30: (2,3)='g'; NULL: (1,4)='f', (2,2)='e'
+					wantLabels: []string{"a", "b", "c", "d", "g", "f", "e"},
+				},
+				{
+					name: "score DESC NULLS FIRST (PK auto-completes g DESC, id DESC)",
+					sql:  "SELECT label FROM items ORDER BY score DESC",
+					// NULL: (2,2)='e', (1,4)='f'; score=30: (2,3)='g'; score=20: (1,3)='d'; score=10: (2,1)='c', (1,2)='b', (1,1)='a'
+					wantLabels: []string{"e", "f", "g", "d", "c", "b", "a"},
+				},
+				{
+					name: "score ASC NULLS FIRST (PK auto-completes g ASC, id ASC)",
+					sql:  "SELECT label FROM items ORDER BY score ASC NULLS FIRST",
+					// NULL: (1,4)='f', (2,2)='e'; score=10: 'a','b','c'; score=20: 'd'; score=30: 'g'
+					wantLabels: []string{"f", "e", "a", "b", "c", "d", "g"},
+				},
+				{
+					name: "PK reverse key-order (ORDER BY g DESC)",
+					sql:  "SELECT label FROM items ORDER BY g DESC",
+					// g=2: (2,3)='g', (2,2)='e', (2,1)='c'; g=1: (1,4)='f', (1,3)='d', (1,2)='b', (1,1)='a'
+					wantLabels: []string{"g", "e", "c", "f", "d", "b", "a"},
+				},
+			}
+
+			for _, tc := range cases {
+				// 1. Walk via Query (page_size = 2)
+				var gotQ []string
+				var tok, lastPrev string
+				var lastPage []string
+				for page := 0; ; page++ {
+					out, res := queryPage(t, cl, &osmiav1.QueryRequest{Sql: tc.sql, PageSize: 2, PageToken: tok})
+					if out.code != 0 {
+						t.Fatalf("%s Query page %d failed: %+v", tc.name, page, out)
+					}
+					if page == 0 && res.GetPrevPageToken() != "" {
+						t.Errorf("%s Query page 0 had non-empty prev_page_token", tc.name)
+					}
+					if page > 0 && res.GetPrevPageToken() == "" {
+						t.Errorf("%s Query page %d had empty prev_page_token", tc.name, page)
+					}
+					lbls := rowStrings(res.GetRows(), 0)
+					gotQ = append(gotQ, lbls...)
+					lastPrev = res.GetPrevPageToken()
+					lastPage = lbls
+					if res.GetNextPageToken() == "" {
+						break
+					}
+					tok = res.GetNextPageToken()
+				}
+				if !slices.Equal(gotQ, tc.wantLabels) {
+					t.Errorf("%s Query forward = %v, want %v", tc.name, gotQ, tc.wantLabels)
+				}
+
+				// Walk backward via Query from lastPrev.
+				revPages := [][]string{lastPage}
+				for tok = lastPrev; tok != ""; {
+					out, res := queryPage(t, cl, &osmiav1.QueryRequest{Sql: tc.sql, PageSize: 2, PageToken: tok})
+					if out.code != 0 {
+						t.Fatalf("%s Query backward failed: %+v", tc.name, out)
+					}
+					if res.GetNextPageToken() == "" {
+						t.Errorf("%s Query backward had empty next_page_token", tc.name)
+					}
+					revPages = append(revPages, rowStrings(res.GetRows(), 0))
+					tok = res.GetPrevPageToken()
+				}
+				var gotBwd []string
+				for i := len(revPages) - 1; i >= 0; i-- {
+					gotBwd = append(gotBwd, revPages[i]...)
+				}
+				if !slices.Equal(gotBwd, tc.wantLabels) {
+					t.Errorf("%s Query backward = %v, want %v", tc.name, gotBwd, tc.wantLabels)
+				}
+
+				// 2. Walk via ExecuteTx / Transaction (page_size = 3) and check StepResult.count == len(rows).
+				var gotTx []string
+				tok = ""
+				for page := 0; ; page++ {
+					steps := cl.batch(t, pageStep(tc.sql, 3, tok))
+					r := steps[0]
+					if r.GetCount() != uint64(len(r.GetRows().GetRows())) {
+						t.Errorf("%s ExecuteTx page %d count=%d, want %d", tc.name, page, r.GetCount(), len(r.GetRows().GetRows()))
+					}
+					gotTx = append(gotTx, rowStrings(r.GetRows().GetRows(), 0)...)
+					if r.GetNextPageToken() == "" {
+						break
+					}
+					tok = r.GetNextPageToken()
+				}
+				if !slices.Equal(gotTx, tc.wantLabels) {
+					t.Errorf("%s ExecuteTx forward = %v, want %v", tc.name, gotTx, tc.wantLabels)
+				}
+			}
+
+			// Index added or removed between pages (via table recreate with a new
+			// physical table ID and index): exact same page_token continues seamlessly
+			// in both directions (unindexed -> indexed and indexed -> unindexed).
+			sqlIdx := "SELECT label FROM items2 WHERE score >= 10 ORDER BY score ASC"
+			insertItems2 := "INSERT INTO items2 (g, id, score, label) VALUES " +
+				"(1, 1, 10, 'a'), (1, 2, 10, 'b'), (2, 1, 10, 'c'), " +
+				"(1, 3, 20, 'd'), (2, 2, NULL, 'e'), (1, 4, NULL, 'f'), (2, 3, 30, 'g')"
+			cl.execDDL(t, sqlStep("CREATE TABLE items2 (g INT64, id INT64, score Nullable(INT64), label STRING, PRIMARY KEY (g, id))"))
+			cl.batch(t, sqlStep(insertItems2))
+			out1, p1 := queryPage(t, cl, &osmiav1.QueryRequest{Sql: sqlIdx, PageSize: 2})
+			if out1.code != 0 || p1.GetNextPageToken() == "" {
+				t.Fatalf("page 1 before index add failed: %+v", out1)
+			}
+			cl.execDDL(t,
+				sqlStep("DROP TABLE items2"),
+				sqlStep("CREATE TABLE items2 (g INT64, id INT64, score Nullable(INT64), label STRING, PRIMARY KEY (g, id))"),
+				sqlStep("CREATE INDEX items2_by_score ON items2 (score)"),
+			)
+			cl.batch(t, sqlStep(insertItems2))
+			var rest []string
+			var idxTok string
+			for tok := p1.GetNextPageToken(); tok != ""; {
+				outN, pN := queryPage(t, cl, &osmiav1.QueryRequest{Sql: sqlIdx, PageSize: 2, PageToken: tok})
+				if outN.code != 0 {
+					t.Fatalf("page after index add failed: %+v", outN)
+				}
+				if idxTok == "" {
+					idxTok = pN.GetNextPageToken()
+				}
+				rest = append(rest, rowStrings(pN.GetRows(), 0)...)
+				tok = pN.GetNextPageToken()
+			}
+			combined := append(rowStrings(p1.GetRows(), 0), rest...)
+			wantIdx := []string{"a", "b", "c", "d", "g"}
+			if !slices.Equal(combined, wantIdx) {
+				t.Errorf("pagination across index add = %v, want %v", combined, wantIdx)
+			}
+
+			// Now drop the index (recreate without index) and resume using the token produced by the indexed scan.
+			cl.execDDL(t,
+				sqlStep("DROP TABLE items2"),
+				sqlStep("CREATE TABLE items2 (g INT64, id INT64, score Nullable(INT64), label STRING, PRIMARY KEY (g, id))"),
+			)
+			cl.batch(t, sqlStep(insertItems2))
+			outDrop, pDrop := queryPage(t, cl, &osmiav1.QueryRequest{Sql: sqlIdx, PageSize: 2, PageToken: idxTok})
+			if outDrop.code != 0 || !slices.Equal(rowStrings(pDrop.GetRows(), 0), []string{"g"}) {
+				t.Errorf("pagination after index removal = out:%+v rows:%v, want ['g']", outDrop, rowStrings(pDrop.GetRows(), 0))
+			}
+
+			// EXPLAIN <SELECT> returns all EXPLAIN rows unpaginated with empty tokens,
+			// accepts the SELECT's page_token, and rejects a mismatched token.
+			expOut, expRes := queryPage(t, cl, &osmiav1.QueryRequest{
+				Sql:       "EXPLAIN " + sqlIdx,
+				PageSize:  1,
+				PageToken: p1.GetNextPageToken(),
+			})
+			if expOut.code != 0 {
+				t.Fatalf("EXPLAIN with SELECT page_token failed: %+v", expOut)
+			}
+			if len(expRes.GetRows()) == 0 {
+				t.Errorf("EXPLAIN returned 0 rows")
+			}
+			if expRes.GetNextPageToken() != "" || expRes.GetPrevPageToken() != "" {
+				t.Errorf("EXPLAIN returned non-empty tokens: next=%q prev=%q", expRes.GetNextPageToken(), expRes.GetPrevPageToken())
+			}
+			expBad, _ := queryPage(t, cl, &osmiav1.QueryRequest{
+				Sql:       "EXPLAIN SELECT label FROM items2 ORDER BY label",
+				PageSize:  1,
+				PageToken: p1.GetNextPageToken(),
+			})
+			if expBad.reason != "INVALID_VALUE" {
+				t.Errorf("EXPLAIN with mismatched token = %+v, want INVALID_VALUE", expBad)
+			}
+		},
+	})
+}
+
+// Concurrent boundary-row deletion and empty-page inclusive bounce in both
+// forward->prev and prev->next directions.
+func TestPaginationConcurrentWritesAndEmptyBoundaryBounce(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t, sqlStep("CREATE TABLE seq (id INT64, tag STRING, PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO seq (id, tag) VALUES (1,'a'), (2,'b'), (3,'c'), (4,'d'), (5,'e')"))
+
+			// 1. Delete boundary row (id=2) between page 1 and page 2: page 2 still starts at id=3.
+			p1 := cl.batch(t, pageStep("SELECT id FROM seq ORDER BY id", 2, ""))[0]
+			if !slices.Equal(rowInt64s(p1.GetRows().GetRows(), 0), []int64{1, 2}) {
+				t.Fatalf("page 1 = %v, want [1 2]", rowInt64s(p1.GetRows().GetRows(), 0))
+			}
+			cl.batch(t, sqlStep("DELETE FROM seq WHERE id = 2"))
+			p2 := cl.batch(t, pageStep("SELECT id FROM seq ORDER BY id", 2, p1.GetNextPageToken()))[0]
+			if !slices.Equal(rowInt64s(p2.GetRows().GetRows(), 0), []int64{3, 4}) {
+				t.Fatalf("page 2 after deleting boundary row = %v, want [3 4]", rowInt64s(p2.GetRows().GetRows(), 0))
+			}
+
+			// 2. Forward empty-page inclusive bounce: delete all rows after id=4 (id=5),
+			// follow page 2's next_page_token -> empty page, next="", prev!="",
+			// following that prev_page_token includes id=4 (inclusive=true)!
+			cl.batch(t, sqlStep("DELETE FROM seq WHERE id = 5"))
+			emptyFwd := cl.batch(t, pageStep("SELECT id FROM seq ORDER BY id", 2, p2.GetNextPageToken()))[0]
+			if len(emptyFwd.GetRows().GetRows()) != 0 || emptyFwd.GetNextPageToken() != "" || emptyFwd.GetPrevPageToken() == "" {
+				t.Fatalf("empty forward page: rows=%d next=%q prev=%q, want 0 rows, empty next, non-empty prev",
+					len(emptyFwd.GetRows().GetRows()), emptyFwd.GetNextPageToken(), emptyFwd.GetPrevPageToken())
+			}
+			bouncePrev := cl.batch(t, pageStep("SELECT id FROM seq ORDER BY id", 2, emptyFwd.GetPrevPageToken()))[0]
+			if !slices.Equal(rowInt64s(bouncePrev.GetRows().GetRows(), 0), []int64{3, 4}) {
+				t.Fatalf("bounce prev after empty forward = %v, want [3 4]", rowInt64s(bouncePrev.GetRows().GetRows(), 0))
+			}
+
+			// 3. Backward empty-page inclusive bounce: delete all rows before id=3 (id=1),
+			// follow page 2's prev_page_token -> empty page, prev="", next!="",
+			// following that next_page_token includes id=3 (inclusive=true)!
+			cl.batch(t, sqlStep("DELETE FROM seq WHERE id = 1"))
+			emptyBwd := cl.batch(t, pageStep("SELECT id FROM seq ORDER BY id", 2, p2.GetPrevPageToken()))[0]
+			if len(emptyBwd.GetRows().GetRows()) != 0 || emptyBwd.GetPrevPageToken() != "" || emptyBwd.GetNextPageToken() == "" {
+				t.Fatalf("empty backward page: rows=%d next=%q prev=%q, want 0 rows, non-empty next, empty prev",
+					len(emptyBwd.GetRows().GetRows()), emptyBwd.GetNextPageToken(), emptyBwd.GetPrevPageToken())
+			}
+			bounceNext := cl.batch(t, pageStep("SELECT id FROM seq ORDER BY id", 2, emptyBwd.GetNextPageToken()))[0]
+			if !slices.Equal(rowInt64s(bounceNext.GetRows().GetRows(), 0), []int64{3, 4}) {
+				t.Fatalf("bounce next after empty backward = %v, want [3 4]", rowInt64s(bounceNext.GetRows().GetRows(), 0))
+			}
+		},
+	})
+}
+
+// Token fingerprint mismatches (INVALID_VALUE), canonical query equivalence,
+// ineligible paginated queries (INVALID_REQUEST), tenant/shared-table routing,
+// and ExecuteTx idempotency caching of pagination tokens.
+func TestPaginationErrorsFingerprintingTenantsAndIdempotency(t *testing.T) {
+	parallel(t)
+	tenants := conformanceDistinctTenants(t, 2)
+	t1, t2 := tenants[0], tenants[1]
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("tests ExecuteTx idempotency caching and Query/ExecuteTx validation"),
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE shared (id INT64, v INT64, tags Array(INT64), PRIMARY KEY (id))"),
+				sqlStep("CREATE TABLE scoped (ten STRING, id INT64, v INT64, PRIMARY KEY (ten, id)) TENANT BY ten"),
+			)
+			cl.batch(t, sqlStep("INSERT INTO shared (id, v, tags) VALUES (1, 10, ARRAY[1]), (2, 20, ARRAY[2]), (3, 30, ARRAY[3])"))
+			cl.batchIn(t, t1, sqlStep("INSERT INTO scoped (ten, id, v) VALUES (?, 1, 100), (?, 2, 200), (?, 3, 300)", stringValue(t1), stringValue(t1), stringValue(t1)))
+			cl.batchIn(t, t2, sqlStep("INSERT INTO scoped (ten, id, v) VALUES (?, 1, 900), (?, 2, 800)", stringValue(t2), stringValue(t2)))
+
+			// Shared table paginated Query with empty tenant succeeds.
+			outSh, pSh := queryPage(t, cl, &osmiav1.QueryRequest{
+				Sql:      "SELECT id, v FROM shared WHERE v >= ? ORDER BY id ASC",
+				Params:   []*osmiav1.Value{int64Value(10)},
+				PageSize: 1,
+			})
+			if outSh.code != 0 || pSh.GetNextPageToken() == "" {
+				t.Fatalf("shared paginated Query failed: %+v", outSh)
+			}
+			baseTok := pSh.GetNextPageToken()
+
+			// Canonical equivalence: comments, whitespace, trailing semicolon,
+			// keyword/built-in casing all accept the exact same page_token.
+			equivSQLs := []string{
+				"/* lead */ select id, v from shared where v >= ? -- note\n order by id asc ;",
+				"SELECT   id,  v   FROM  shared  WHERE  v >= ?  ORDER  BY  id  ASC",
+			}
+			for _, eq := range equivSQLs {
+				outEq, resEq := queryPage(t, cl, &osmiav1.QueryRequest{
+					Sql:       eq,
+					Params:    []*osmiav1.Value{int64Value(10)},
+					PageSize:  1,
+					PageToken: baseTok,
+				})
+				if outEq.code != 0 || !slices.Equal(rowInt64s(resEq.GetRows(), 0), []int64{2}) {
+					t.Errorf("canonical equivalent SQL %q failed: out=%+v rows=%v", eq, outEq, resEq.GetRows())
+				}
+			}
+
+			// Fingerprint mismatches & corrupt tokens must fail with INVALID_VALUE.
+			mismatchReqs := []struct {
+				name string
+				req  *osmiav1.QueryRequest
+			}{
+				{"different ORDER BY", &osmiav1.QueryRequest{Sql: "SELECT id, v FROM shared WHERE v >= ? ORDER BY id DESC", Params: []*osmiav1.Value{int64Value(10)}, PageSize: 1, PageToken: baseTok}},
+				{"different param value", &osmiav1.QueryRequest{Sql: "SELECT id, v FROM shared WHERE v >= ? ORDER BY id ASC", Params: []*osmiav1.Value{int64Value(11)}, PageSize: 1, PageToken: baseTok}},
+				{"padded base64 token", &osmiav1.QueryRequest{Sql: "SELECT id, v FROM shared WHERE v >= ? ORDER BY id ASC", Params: []*osmiav1.Value{int64Value(10)}, PageSize: 1, PageToken: baseTok + "="}},
+				{"corrupt token", &osmiav1.QueryRequest{Sql: "SELECT id, v FROM shared WHERE v >= ? ORDER BY id ASC", Params: []*osmiav1.Value{int64Value(10)}, PageSize: 1, PageToken: "not-valid-base64!!!"}},
+			}
+			for _, tc := range mismatchReqs {
+				out, _ := queryPage(t, cl, tc.req)
+				if out.reason != "INVALID_VALUE" {
+					t.Errorf("mismatch %s: got %+v, want INVALID_VALUE", tc.name, out)
+				}
+			}
+
+			// Different parameter type with same numeric value (INT64 vs UINT64) must mismatch.
+			outPT, resPT := queryPage(t, cl, &osmiav1.QueryRequest{Sql: "SELECT id, ? FROM shared ORDER BY id", Params: []*osmiav1.Value{int64Value(10)}, PageSize: 1})
+			if outPT.code != 0 || resPT.GetNextPageToken() == "" {
+				t.Fatalf("param type query page 1 failed: %+v", outPT)
+			}
+			outPTBad, _ := queryPage(t, cl, &osmiav1.QueryRequest{Sql: "SELECT id, ? FROM shared ORDER BY id", Params: []*osmiav1.Value{uint64Value(10)}, PageSize: 1, PageToken: resPT.GetNextPageToken()})
+			if outPTBad.reason != "INVALID_VALUE" {
+				t.Errorf("different param type: got %+v, want INVALID_VALUE", outPTBad)
+			}
+
+			// Literal type/spelling difference: 1 vs 1.0 vs 1.00 vs 1e0 must mismatch.
+			outLit, resLit := queryPage(t, cl, &osmiav1.QueryRequest{Sql: "SELECT id, 1 FROM shared ORDER BY id", PageSize: 1})
+			if outLit.code != 0 || resLit.GetNextPageToken() == "" {
+				t.Fatalf("literal query page 1 failed: %+v", outLit)
+			}
+			for _, alt := range []string{
+				"SELECT id, 1.0 FROM shared ORDER BY id",
+				"SELECT id, 1.00 FROM shared ORDER BY id",
+				"SELECT id, 1e0 FROM shared ORDER BY id",
+			} {
+				outAlt, _ := queryPage(t, cl, &osmiav1.QueryRequest{Sql: alt, PageSize: 1, PageToken: resLit.GetNextPageToken()})
+				if outAlt.reason != "INVALID_VALUE" {
+					t.Errorf("literal mismatch %q: got %+v, want INVALID_VALUE", alt, outAlt)
+				}
+			}
+
+			// Tenant-scoped pagination succeeds on distinct data shards and rejects cross-tenant token reuse.
+			outT1, pT1 := queryPage(t, cl, &osmiav1.QueryRequest{Tenant: t1, Sql: "SELECT id FROM scoped ORDER BY id", PageSize: 1})
+			if outT1.code != 0 || !slices.Equal(rowInt64s(pT1.GetRows(), 0), []int64{1}) || pT1.GetNextPageToken() == "" {
+				t.Fatalf("tenant %s page 1 failed: %+v", t1, outT1)
+			}
+			outT2Bad, _ := queryPage(t, cl, &osmiav1.QueryRequest{Tenant: t2, Sql: "SELECT id FROM scoped ORDER BY id", PageSize: 1, PageToken: pT1.GetNextPageToken()})
+			if outT2Bad.reason != "INVALID_VALUE" {
+				t.Errorf("cross-tenant token reuse: got %+v, want INVALID_VALUE", outT2Bad)
+			}
+
+			// Ineligible paginated requests must fail with INVALID_REQUEST on both Query and ExecuteTx.
+			ineligible := []struct {
+				name   string
+				tenant string
+				step   *osmiav1.SqlStep
+				txOnly bool
+			}{
+				{"page_token without page_size", "", pageStep("SELECT id FROM shared ORDER BY id", 0, baseTok), false},
+				{"missing ORDER BY", "", pageStep("SELECT id FROM shared", 1, ""), false},
+				{"with LIMIT", "", pageStep("SELECT id FROM shared ORDER BY id LIMIT 1", 1, ""), false},
+				{"with GROUP BY", "", pageStep("SELECT v FROM shared GROUP BY v ORDER BY v", 1, ""), false},
+				{"with aggregate", "", pageStep("SELECT count(*) AS c FROM shared ORDER BY c", 1, ""), false},
+				{"with DISTINCT", "", pageStep("SELECT DISTINCT v FROM shared ORDER BY v", 1, ""), false},
+				{"with UNION", "", pageStep("SELECT id FROM shared UNION ALL SELECT id FROM shared ORDER BY id", 1, ""), false},
+				{"with unnest join", "", pageStep("SELECT id, x FROM shared, unnest(tags) AS x ORDER BY id", 1, ""), false},
+				{"with CTE FROM", "", pageStep("WITH c AS (SELECT id FROM shared) SELECT id FROM c ORDER BY id", 1, ""), false},
+				{"with system view FROM", "", pageStep("SELECT table_name FROM system.tables ORDER BY table_name", 1, ""), false},
+				{"without FROM", "", pageStep("SELECT 1 AS a ORDER BY a", 1, ""), false},
+				{"CROSS TENANT (TENANT BY with empty tenant)", "", pageStep("SELECT id FROM scoped ORDER BY id", 1, ""), false},
+				{"non-SELECT DML", "", pageStep("INSERT INTO shared (id, v, tags) VALUES (99, 99, ARRAY[99]) RETURNING id", 1, ""), true},
+				{"EXPLAIN non-SELECT", "", pageStep("EXPLAIN DELETE FROM shared WHERE id = 99", 1, ""), true},
+			}
+			for _, tc := range ineligible {
+				outTx, _ := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{
+					Tenant:     tc.tenant,
+					Statements: []*osmiav1.SqlStep{tc.step},
+				})
+				if outTx.reason != "INVALID_REQUEST" {
+					t.Errorf("ExecuteTx ineligible %s: got %+v, want INVALID_REQUEST", tc.name, outTx)
+				}
+				if !tc.txOnly {
+					outQ, _ := queryPage(t, cl, &osmiav1.QueryRequest{
+						Tenant:    tc.tenant,
+						Sql:       tc.step.GetSql(),
+						Params:    tc.step.GetParams(),
+						PageSize:  tc.step.GetPageSize(),
+						PageToken: tc.step.GetPageToken(),
+					})
+					if outQ.reason != "INVALID_REQUEST" {
+						t.Errorf("Query ineligible %s: got %+v, want INVALID_REQUEST", tc.name, outQ)
+					}
+				}
+			}
+
+			// ExecuteTx idempotency: replays exact pagination tokens and rejects
+			// changed page_size or page_token with IDEMPOTENCY_KEY_REUSED.
+			idemReq := &osmiav1.ExecuteTxRequest{
+				IdempotencyKey: "page-idem-key-1",
+				Statements:     []*osmiav1.SqlStep{pageStep("SELECT id FROM shared ORDER BY id", 1, "")},
+			}
+			outIdem1, resIdem1 := cl.executeTxResponse(t, idemReq)
+			if outIdem1.code != 0 || resIdem1.GetReplayed() || resIdem1.GetResults()[0].GetNextPageToken() == "" {
+				t.Fatalf("idempotent first call failed: out=%+v res=%+v", outIdem1, resIdem1)
+			}
+			outIdem2, resIdem2 := cl.executeTxResponse(t, idemReq)
+			if outIdem2.code != 0 || !resIdem2.GetReplayed() {
+				t.Fatalf("idempotent replay failed: out=%+v res=%+v", outIdem2, resIdem2)
+			}
+			if resIdem2.GetResults()[0].GetNextPageToken() != resIdem1.GetResults()[0].GetNextPageToken() ||
+				resIdem2.GetResults()[0].GetPrevPageToken() != resIdem1.GetResults()[0].GetPrevPageToken() {
+				t.Errorf("replayed tokens mismatch: got (%q, %q), want (%q, %q)",
+					resIdem2.GetResults()[0].GetNextPageToken(), resIdem2.GetResults()[0].GetPrevPageToken(),
+					resIdem1.GetResults()[0].GetNextPageToken(), resIdem1.GetResults()[0].GetPrevPageToken())
+			}
+			outReuseSize, _ := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{
+				IdempotencyKey: "page-idem-key-1",
+				Statements:     []*osmiav1.SqlStep{pageStep("SELECT id FROM shared ORDER BY id", 2, "")},
+			})
+			if outReuseSize.reason != "IDEMPOTENCY_KEY_REUSED" {
+				t.Errorf("idempotency changed page_size: got %+v, want IDEMPOTENCY_KEY_REUSED", outReuseSize)
+			}
+			outReuseTok, _ := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{
+				IdempotencyKey: "page-idem-key-1",
+				Statements:     []*osmiav1.SqlStep{pageStep("SELECT id FROM shared ORDER BY id", 1, resIdem1.GetResults()[0].GetNextPageToken())},
+			})
+			if outReuseTok.reason != "IDEMPOTENCY_KEY_REUSED" {
+				t.Errorf("idempotency changed page_token: got %+v, want IDEMPOTENCY_KEY_REUSED", outReuseTok)
+			}
+		},
+	})
+}
+
+// 64 MiB scan cutoff (including 0-matching-row cutoff), deferred select-list
+// evaluation (100 / v), and prev_page_token reversal memory accounting.
+func TestPaginationScanCutoffDeferredEvalAndPrevMemory(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    []entryPoint{entryGRPC},
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("exercises large-payload scan cutoff, deferred evaluation, and prev_page_token memory accounting"),
+		large:          true,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE divt (id INT64, v INT64, tag STRING, PRIMARY KEY (id))"),
+				sqlStep("CREATE TABLE bigt (id INT64, keep BOOL, pad STRING, PRIMARY KEY (id))"),
+			)
+
+			// 1. Deferred select-list evaluation: row id=3 has v=0.
+			cl.batch(t, sqlStep("INSERT INTO divt (id, v, tag) VALUES (1,10,'r1'), (2,20,'r2'), (3,0,'r3'), (4,40,'r4'), (5,50,'r5')"))
+			for _, sql := range []string{
+				"SELECT id, 100 / v FROM divt ORDER BY id",
+				"SELECT id, 100 / v FROM divt ORDER BY tag",
+			} {
+				// Page 1 (ids 1, 2) must succeed.
+				out1, r1 := queryPage(t, cl, &osmiav1.QueryRequest{Sql: sql, PageSize: 2})
+				if out1.code != 0 || !slices.Equal(rowInt64s(r1.GetRows(), 0), []int64{1, 2}) {
+					t.Fatalf("%s page 1 failed: out=%+v", sql, out1)
+				}
+				// Page 2 (includes id=3 with v=0) must fail with DIVISION_BY_ZERO.
+				out2, _ := queryPage(t, cl, &osmiav1.QueryRequest{Sql: sql, PageSize: 2, PageToken: r1.GetNextPageToken()})
+				if out2.reason != "DIVISION_BY_ZERO" {
+					t.Errorf("%s page 2 = %+v, want DIVISION_BY_ZERO", sql, out2)
+				}
+				// Backward from end (ids 4, 5 only) via descending query or skipping id=3:
+				// Query starting from id > 3 succeeds forward & backward without hitting id=3.
+				sqlDesc := sql + " DESC"
+				outD1, rD1 := queryPage(t, cl, &osmiav1.QueryRequest{Sql: sqlDesc, PageSize: 2})
+				if outD1.code != 0 || !slices.Equal(rowInt64s(rD1.GetRows(), 0), []int64{5, 4}) {
+					t.Fatalf("%s page 1 failed: out=%+v", sqlDesc, outD1)
+				}
+			}
+
+			// 2. 64 MiB scan cutoff including 0-matching-row cutoff.
+			// Insert 5 rows of 18 MiB each (total 90 MiB > 64 MiB); only id=5 has keep=TRUE.
+			chunk18 := strings.Repeat("z", 18<<20)
+			for i := int64(1); i <= 5; i++ {
+				cl.batch(t, sqlStep("INSERT INTO bigt (id, keep, pad) VALUES (?, ?, ?)", int64Value(i), boolValue(i == 5), stringValue(chunk18)))
+			}
+			// Request page_size=10 with WHERE keep=TRUE: rows 1..3 = 54 MiB, row 4 pushes > 64 MiB ->
+			// cuts off with 0 matching rows and non-empty next_page_token; continuing returns id=5!
+			outC1, rC1 := queryPage(t, cl, &osmiav1.QueryRequest{Sql: "SELECT id FROM bigt WHERE keep = TRUE ORDER BY id", PageSize: 10})
+			if outC1.code != 0 {
+				t.Fatalf("0-row cutoff page 1 failed: %+v", outC1)
+			}
+			if len(rC1.GetRows()) != 0 || rC1.GetNextPageToken() == "" {
+				t.Fatalf("0-row cutoff page 1: rows=%d next=%q, want 0 rows and non-empty next_page_token", len(rC1.GetRows()), rC1.GetNextPageToken())
+			}
+			var foundIDs []int64
+			for tok := rC1.GetNextPageToken(); tok != ""; {
+				outCN, rCN := queryPage(t, cl, &osmiav1.QueryRequest{Sql: "SELECT id FROM bigt WHERE keep = TRUE ORDER BY id", PageSize: 10, PageToken: tok})
+				if outCN.code != 0 {
+					t.Fatalf("cutoff continuation failed: %+v", outCN)
+				}
+				foundIDs = append(foundIDs, rowInt64s(rCN.GetRows(), 0)...)
+				tok = rCN.GetNextPageToken()
+			}
+			if !slices.Equal(foundIDs, []int64{5}) {
+				t.Errorf("after 0-row cutoff continuation got %v, want [5]", foundIDs)
+			}
+
+			// 3. prev_page_token reversal memory accounting:
+			// 6 rows x 7 MiB = 42 MiB scanned (< 64 MiB scan cutoff), SELECT id, pad || pad
+			// produces 14 MiB per row:
+			// - Reversing 3 rows (42 MiB <= 64 MiB) succeeds in ExecuteTx (no double-count!).
+			// - Reversing 5 rows (70 MiB > 64 MiB) fails with SIZE_LIMIT_EXCEEDED(statement_memory) on both Query and ExecuteTx!
+			cl.execDDL(t, sqlStep("CREATE TABLE revt (id INT64, pad STRING, PRIMARY KEY (id))"))
+			chunk7 := strings.Repeat("m", 7<<20)
+			for i := int64(1); i <= 6; i++ {
+				cl.batch(t, sqlStep("INSERT INTO revt (id, pad) VALUES (?, ?)", int64Value(i), stringValue(chunk7)))
+			}
+			revSQL := "SELECT id, pad || pad FROM revt ORDER BY id"
+			// Step forward to page starting at id=4 (page 1 has ids 1..3).
+			outF1, rF1 := queryPage(t, cl, &osmiav1.QueryRequest{Sql: revSQL, PageSize: 3})
+			if outF1.code != 0 || rF1.GetNextPageToken() == "" {
+				t.Fatalf("revt forward page 1 failed: %+v", outF1)
+			}
+			outF2, rF2 := queryPage(t, cl, &osmiav1.QueryRequest{Sql: revSQL, PageSize: 1, PageToken: rF1.GetNextPageToken()})
+			if outF2.code != 0 || rF2.GetPrevPageToken() == "" {
+				t.Fatalf("revt forward page 2 failed: %+v", outF2)
+			}
+			// Prev 3 rows (42 MiB) must succeed in ExecuteTx without double-counting.
+			prevOK := cl.batch(t, pageStep(revSQL, 3, rF2.GetPrevPageToken()))[0]
+			if !slices.Equal(rowInt64s(prevOK.GetRows().GetRows(), 0), []int64{1, 2, 3}) {
+				t.Fatalf("revt ExecuteTx prev 42 MiB = %v, want [1 2 3]", rowInt64s(prevOK.GetRows().GetRows(), 0))
+			}
+
+			// Step forward to id=6 (page of 5 ids 1..5 -> next starts at id=6).
+			outF5, rF5 := queryPage(t, cl, &osmiav1.QueryRequest{Sql: revSQL, PageSize: 5})
+			if outF5.code != 0 || rF5.GetNextPageToken() == "" {
+				t.Fatalf("revt forward 5 failed: %+v", outF5)
+			}
+			outF6, rF6 := queryPage(t, cl, &osmiav1.QueryRequest{Sql: revSQL, PageSize: 1, PageToken: rF5.GetNextPageToken()})
+			if outF6.code != 0 || rF6.GetPrevPageToken() == "" {
+				t.Fatalf("revt forward page at id=6 failed: %+v", outF6)
+			}
+			// Prev 5 rows (70 MiB > 64 MiB) must fail with SIZE_LIMIT_EXCEEDED(limit=statement_memory) on Query & ExecuteTx.
+			outPrevQ, _ := queryPage(t, cl, &osmiav1.QueryRequest{Sql: revSQL, PageSize: 5, PageToken: rF6.GetPrevPageToken()})
+			if outPrevQ.reason != "SIZE_LIMIT_EXCEEDED" || outPrevQ.metadata["limit"] != "statement_memory" {
+				t.Errorf("Query prev 70 MiB = %+v, want SIZE_LIMIT_EXCEEDED(limit=statement_memory)", outPrevQ)
+			}
+			outPrevTx, _ := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{
+				Statements: []*osmiav1.SqlStep{pageStep(revSQL, 5, rF6.GetPrevPageToken())},
+			})
+			if outPrevTx.reason != "SIZE_LIMIT_EXCEEDED" || outPrevTx.metadata["limit"] != "statement_memory" {
+				t.Errorf("ExecuteTx prev 70 MiB = %+v, want SIZE_LIMIT_EXCEEDED(limit=statement_memory)", outPrevTx)
+			}
+		},
+	})
+}
+
+// Page-scoped OCC read bounds: concurrent writes outside the touched page
+// range commit cleanly without false conflicts, while writes inside the
+// touched range produce TX_CONFLICT whose metadata matches EXPLAIN. Multi-page
+// interactive transactions share one snapshot and union their per-page ranges.
+func TestPaginationPageScopedOCCConflicts(t *testing.T) {
+	parallel(t)
+	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
+		s := startIn(t, c.configuration)
+		cl := newClient(t, s, c.entryPoint)
+		cl.execDDL(t,
+			sqlStep("CREATE TABLE occ (id INT64, k INT64, v INT64, PRIMARY KEY (id))"),
+			sqlStep("CREATE INDEX occ_k ON occ (k)"),
+			sqlStep("CREATE TABLE occlog (id INT64, PRIMARY KEY (id))"),
+		)
+		var vals []string
+		for i := 1; i <= 10; i++ {
+			vals = append(vals, fmt.Sprintf("(%d, %d, 0)", i, i*10))
+		}
+		cl.batch(t, sqlStep("INSERT INTO occ (id, k, v) VALUES "+strings.Join(vals, ", ")))
+
+		// 1. Write OUTSIDE page 1's touched range ([id=1..3] including 1-entry lookahead)
+		// must NOT cause a conflict.
+		txNoConflict := cl.begin(t, &osmiav1.BeginTx{})
+		p1 := txNoConflict.run(t, pageStep("SELECT id, v FROM occ ORDER BY id", 2, ""))
+		if !slices.Equal(rowInt64s(p1.GetRows().GetRows(), 0), []int64{1, 2}) {
+			t.Fatalf("page 1 = %v, want [1 2]", rowInt64s(p1.GetRows().GetRows(), 0))
+		}
+		txNoConflict.run(t, sqlStep("INSERT INTO occlog (id) VALUES (1)"))
+		// Concurrent commit updates id=9 (well outside page 1's range [1, 3]).
+		cl.batch(t, sqlStep("UPDATE occ SET v = 99 WHERE id = 9"))
+		if out := txNoConflict.commit(t); out.code != 0 {
+			t.Fatalf("commit after write outside page range failed (false conflict): %+v", out)
+		}
+
+		// 2. Write INSIDE page 1's touched range MUST conflict with EXPLAIN-matching metadata.
+		txConflictPK := cl.begin(t, &osmiav1.BeginTx{})
+		txConflictPK.run(t, pageStep("SELECT id, v FROM occ ORDER BY id", 2, ""))
+		txConflictPK.run(t, sqlStep("INSERT INTO occlog (id) VALUES (2)"))
+		cl.batch(t, sqlStep("UPDATE occ SET v = 11 WHERE id = 2"))
+		wantError(t, "paginated PK conflict", txConflictPK.commit(t), connect.CodeAborted, "TX_CONFLICT",
+			readMetadata("public.occ", "PRIMARY KEY", "", "", "occ"))
+
+		// 3. Secondary index paginated read: outside write commits cleanly; inside write conflicts
+		// with INDEX metadata matching EXPLAIN.
+		txIdxOK := cl.begin(t, &osmiav1.BeginTx{})
+		txIdxOK.run(t, pageStep("SELECT id, k FROM occ WHERE k >= 10 ORDER BY k", 2, ""))
+		txIdxOK.run(t, sqlStep("INSERT INTO occlog (id) VALUES (3)"))
+		cl.batch(t, sqlStep("UPDATE occ SET k = 95 WHERE id = 9"))
+		if out := txIdxOK.commit(t); out.code != 0 {
+			t.Fatalf("index page commit after outside write failed: %+v", out)
+		}
+
+		txIdxConflict := cl.begin(t, &osmiav1.BeginTx{})
+		txIdxConflict.run(t, pageStep("SELECT id, k FROM occ WHERE k >= 10 ORDER BY k", 2, ""))
+		txIdxConflict.run(t, sqlStep("INSERT INTO occlog (id) VALUES (4)"))
+		cl.batch(t, sqlStep("UPDATE occ SET k = 15 WHERE id = 1"))
+		wantError(t, "paginated INDEX conflict", txIdxConflict.commit(t), connect.CodeAborted, "TX_CONFLICT",
+			readMetadata("public.occ", "INDEX", "occ_k", "k", "occ"))
+
+		// 4. Multi-page interactive transaction shares one snapshot and unions per-page read ranges.
+		txMulti := cl.begin(t, &osmiav1.BeginTx{})
+		mp1 := txMulti.run(t, pageStep("SELECT id, v FROM occ ORDER BY id", 2, ""))
+		// Concurrent tx updates id=4 (in page 2) after txMulti's snapshot.
+		cl.batch(t, sqlStep("UPDATE occ SET v = 444 WHERE id = 4"))
+		mp2 := txMulti.run(t, pageStep("SELECT id, v FROM occ ORDER BY id", 2, mp1.GetNextPageToken()))
+		// Snapshot isolation: txMulti must still see v=0 for id=4, not 444.
+		if gotV := mp2.GetRows().GetRows()[1].GetValues()[1].GetInt64Value(); gotV != 0 {
+			t.Errorf("interactive multi-page saw v=%d for id=4, want snapshot value 0", gotV)
+		}
+		txMulti.run(t, sqlStep("INSERT INTO occlog (id) VALUES (5)"))
+		// Commit must conflict because page 2's read range was unioned into txMulti.
+		wantError(t, "interactive multi-page unioned conflict", txMulti.commit(t), connect.CodeAborted, "TX_CONFLICT",
+			readMetadata("public.occ", "PRIMARY KEY", "", "", "occ"))
+
+		// 5. Concurrent TRUNCATE TABLE conflicts with paginated interactive tx that writes.
+		txTrunc := cl.begin(t, &osmiav1.BeginTx{})
+		txTrunc.run(t, pageStep("SELECT id FROM occ ORDER BY id", 2, ""))
+		txTrunc.run(t, sqlStep("INSERT INTO occlog (id) VALUES (6)"))
+		cl.batch(t, sqlStep("TRUNCATE TABLE occ"))
+		wantError(t, "paginated TRUNCATE conflict", txTrunc.commit(t), connect.CodeAborted, "TX_CONFLICT",
+			readMetadata("public.occ", "PRIMARY KEY", "", "", "occ"))
+	}))
+}

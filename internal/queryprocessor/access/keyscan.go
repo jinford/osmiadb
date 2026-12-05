@@ -290,3 +290,46 @@ func scanEntries(tx Txn, acct *account.Statement, t Table, r Range, src txn.Sour
 		return fn(Row{Values: values, key: rowKey}, len(rowKey)+len(value))
 	})
 }
+
+func scanEntriesReverse(tx ReverseTxn, acct *account.Statement, t Table, r Range, src txn.Source, fn func(row Row, size int) (bool, error)) error {
+	e, err := t.entryKeysOf(r.Key)
+	if err != nil {
+		return err
+	}
+	var seen map[string]struct{}
+	held := acct.Scope()
+	defer held.Release()
+	if e.repeats(r) {
+		seen = map[string]struct{}{}
+	}
+	return scanKeysReverse(tx, acct, t, r, src, func(key, _ []byte) (bool, error) {
+		if err := acct.Pass(len(key)); err != nil {
+			return false, err
+		}
+		rowKey, err := e.rowKey(key)
+		if err != nil {
+			return false, err
+		}
+		if seen != nil {
+			if _, ok := seen[string(rowKey)]; ok {
+				return true, nil
+			}
+			if err := held.Hold(len(rowKey)); err != nil {
+				return false, err
+			}
+			seen[string(rowKey)] = struct{}{}
+		}
+		value, found, err := tx.Get(src, rowKey)
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			return false, fmt.Errorf("the entry %x of the key %+v of the table %d has no row at %x", key, r.Key, t.Def.ID, rowKey)
+		}
+		values, err := t.DecodeRow(rowKey, value)
+		if err != nil {
+			return false, err
+		}
+		return fn(Row{Values: values, key: rowKey}, len(rowKey)+len(value))
+	})
+}

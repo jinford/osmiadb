@@ -336,7 +336,11 @@ func row(values []types.Value, cols []exec.Column) *osmiav1.Row {
 // stepResult returns the result of one statement of a batch as a StepResult
 // of osmia.v1.
 func stepResult(res exec.Result) *osmiav1.StepResult {
-	out := &osmiav1.StepResult{Count: res.Count}
+	out := &osmiav1.StepResult{
+		Count:         res.Count,
+		NextPageToken: res.NextPageToken,
+		PrevPageToken: res.PrevPageToken,
+	}
 	if res.Columns != nil {
 		out.Rows = &osmiav1.ResultSet{Columns: resultColumns(res.Columns), Rows: make([]*osmiav1.Row, len(res.Rows))}
 		for i, r := range res.Rows {

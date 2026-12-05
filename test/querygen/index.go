@@ -807,3 +807,114 @@ func (g *IndexGen) Query() Twin {
 	}
 	return Twin{Indexed: q[0], Plain: q[1], Ordered: ordered}
 }
+
+// PaginatedTwin is a paginated query pair with unpaginated reference forms
+// whose explicit ORDER BY matches primary-key auto-completion.
+type PaginatedTwin struct {
+	// Indexed reads the tables with indexes; Plain reads the tables without them.
+	Indexed, Plain string
+	// RefIndexed and RefPlain are unpaginated queries with explicit PK tie-breaking.
+	RefIndexed, RefPlain string
+	// SameOrder is true when Indexed and Plain share the same completed ORDER BY.
+	SameOrder bool
+}
+
+// PaginatedQuery returns a single-table SELECT with ORDER BY (and no LIMIT)
+// covering ASC/DESC, NULLS FIRST/LAST, single and multi-column keys, nullable
+// and non-nullable columns, indexed and unindexed columns, and PK auto-completion.
+func (g *IndexGen) PaginatedQuery() PaginatedTwin {
+	g.names = 0
+	i := g.r.IntN(len(g.tables))
+	tb := g.tables[i]
+	src := source{q: both("t"), table: i}
+	items := []pair{both("t.id")}
+	for range 1 + g.r.IntN(3) {
+		items = append(items, g.item(src))
+	}
+	base := cat(both("SELECT "), joined(", ", items), both(" FROM "), g.tableName(i), both(" AS t"))
+	if g.r.IntN(8) > 0 {
+		base = cat(base, both(" WHERE "), g.where(src, 1))
+	}
+
+	type orderCol struct {
+		text pair
+		name string
+	}
+	// Candidate scalar columns on the base table (avoid paths that join).
+	candidates := []orderCol{
+		{both("t.id"), "id"},
+		{both("t.a"), "a"},
+		{both("t.b"), "b"},
+		{both("t.s"), "s"},
+		{both("t.u"), "u"},
+	}
+	for _, l := range tb.links {
+		candidates = append(candidates, orderCol{pair{"t." + l.name + ".id", "t." + l.name}, l.name})
+	}
+
+	numKeys := 1 + g.r.IntN(2)
+	var orderParts []pair
+	seen := map[string]bool{}
+	lastDesc := false
+	for k := 0; k < numKeys; k++ {
+		c := pick(g.gen(), candidates)
+		if seen[c.name] {
+			continue
+		}
+		seen[c.name] = true
+		desc := g.r.IntN(2) == 1
+		lastDesc = desc
+		dir := ""
+		if desc {
+			dir = " DESC"
+		} else if g.r.IntN(2) == 0 {
+			dir = " ASC"
+		}
+		nulls := ""
+		switch g.r.IntN(3) {
+		case 1:
+			nulls = " NULLS FIRST"
+		case 2:
+			nulls = " NULLS LAST"
+		}
+		orderParts = append(orderParts, cat(c.text, both(dir+nulls)))
+	}
+
+	q := cat(base, both(" ORDER BY "), joined(", ", orderParts))
+
+	// Build unpaginated reference queries with explicit PK completion matching
+	// pagination's rule: missing PK columns appended in PK definition order
+	// with lastDesc (ASC NULLS LAST when !lastDesc, DESC NULLS FIRST when lastDesc).
+	pkDir := " ASC NULLS LAST"
+	if lastDesc {
+		pkDir = " DESC NULLS FIRST"
+	}
+	refIdx := q[0]
+	refPlain := q[1]
+	if tb.keyLink != "" {
+		// Indexed t3 has PRIMARY KEY (o, id). Because t.o.id is a path expression
+		// (not a bare column slot), bind auto-completes t.o (ordered by its INT64
+		// target key) and t.id unless already present by slot.
+		if !seen[tb.keyLink] {
+			refIdx += ", t." + tb.keyLink + ".id" + pkDir
+		}
+		if !seen["id"] {
+			refIdx += ", t.id" + pkDir
+		}
+	} else {
+		if !seen["id"] {
+			refIdx += ", t.id" + pkDir
+		}
+	}
+	if !seen["id"] {
+		refPlain += ", t.id" + pkDir
+	}
+
+	return PaginatedTwin{
+		Indexed:    q[0],
+		Plain:      q[1],
+		RefIndexed: refIdx,
+		RefPlain:   refPlain,
+		SameOrder:  tb.keyLink == "" || seen["id"],
+	}
+}

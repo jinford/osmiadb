@@ -1,6 +1,10 @@
 package bind
 
 import (
+	"slices"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
@@ -59,11 +63,79 @@ func (sel *selectPart) orderByResult() {
 
 // bindSelect binds the statement SELECT.
 func (b *binder) bindSelect(q *syntax.Query) (Statement, error) {
+	if b.paginated {
+		return b.bindPaginatedSelect(q)
+	}
 	bound, err := b.bindQuery(q, newScope(nil))
 	if err != nil {
 		return nil, err
 	}
 	return &Select{Query: *bound}, nil
+}
+
+// bindPaginatedSelect validates pagination eligibility on the top-level SELECT,
+// binds it, and auto-completes missing primary-key columns at the end of ORDER
+// BY using the direction of the last explicit ORDER BY item.
+func (b *binder) bindPaginatedSelect(q *syntax.Query) (Statement, error) {
+	switch {
+	case len(q.OrderBy) == 0:
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT requires ORDER BY")
+	case q.Limit != nil:
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT cannot have LIMIT")
+	case len(q.Unions) > 0:
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT cannot have UNION")
+	case q.Selects[0].Distinct:
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT cannot have DISTINCT")
+	case len(q.Selects[0].GroupBy) > 0 || q.Selects[0].Having != nil:
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT cannot have GROUP BY or HAVING")
+	case q.Selects[0].From == nil:
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT requires FROM a single table")
+	case q.Selects[0].From.Unnest != nil:
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT cannot have unnest in FROM")
+	}
+	sc := newScope(nil)
+	sc.level.items = q.Selects[0].From.Items()
+	if err := b.bindWith(q, sc); err != nil {
+		return nil, err
+	}
+	sel, err := b.bindSelectPart(q.Selects[0], sc)
+	if err != nil {
+		return nil, err
+	}
+	out := sel.query
+	if out.Grouped() {
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT cannot use aggregate functions")
+	}
+	if len(out.From) != 1 {
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT requires FROM a single table")
+	}
+	tbl, ok := out.From[0].Source.(*Table)
+	if !ok {
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT requires a standard base table in FROM")
+	}
+	if tbl.EveryTenant() {
+		return nil, dberr.New(reasons.InvalidRequest, "a paginated SELECT cannot read across tenants; specify a tenant ID on the request")
+	}
+	if out.Order, err = b.orderBy(q.OrderBy, sel); err != nil {
+		return nil, err
+	}
+	// Auto-complete missing primary-key columns in primary-key definition order
+	// using the direction of the last explicit ORDER BY item (ASC NULLS LAST
+	// when ASC, DESC NULLS FIRST when DESC).
+	lastDesc := out.Order[len(out.Order)-1].Desc
+	baseRel := sel.sc.relations[0]
+	for _, colID := range tbl.Def.PrimaryKey.Columns {
+		pos, _ := tbl.Def.ColumnIndex(colID)
+		if slices.ContainsFunc(out.Order, func(k SortKey) bool { return k.Value.Slot == pos }) {
+			continue
+		}
+		out.Order = append(out.Order, SortKey{
+			Value:      columnRef{rel: baseRel, pos: pos}.expr(0),
+			Desc:       lastDesc,
+			NullsFirst: lastDesc,
+		})
+	}
+	return &Select{Query: *out, Paginated: true}, nil
 }
 
 // bindQuery binds the query q: [WITH ...] SELECT ... [UNION ...] [ORDER BY

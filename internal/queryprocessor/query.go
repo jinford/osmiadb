@@ -32,75 +32,99 @@ import (
 // SNAPSHOT_EXPIRED. The rows that it passed to out before an error are the
 // first rows of the result.
 func (p *Processor) Query(ctx context.Context, tn tenant.ID, sql string, params []types.Value, out exec.Rows) error {
+	_, err := p.QueryPage(ctx, tn, sql, params, 0, "", out)
+	return err
+}
+
+// QueryPage runs the query sql with optional pagination (pageSize > 0 and
+// pageToken), streaming columns and rows to out and returning any
+// next_page_token and prev_page_token.
+func (p *Processor) QueryPage(ctx context.Context, tn tenant.ID, sql string, params []types.Value, pageSize uint32, pageToken string, out exec.Rows) (exec.PageTokens, error) {
 	parsed, err := parse(sql, len(params), statements.RpcQuery, tn)
 	if err != nil {
-		return err
+		return exec.PageTokens{}, err
+	}
+	page, err := buildPageRequest(sql, parsed, params, tn, pageSize, pageToken)
+	if err != nil {
+		return exec.PageTokens{}, err
 	}
 	req := newRequest(ctx, tn)
 	if p.multiShard {
 		if id, ok := tn.Get(); ok {
 			target, err := p.router.ShardForTenant(id)
 			if err != nil {
-				return err
+				return exec.PageTokens{}, err
 			}
 			if sp, ok := target.(ShardProcessor); ok && sp.Processor() != p {
-				return sp.Processor().queryLocal(ctx, req, parsed, params, target.ID(), out)
+				return sp.Processor().queryLocalPage(ctx, req, parsed, params, page, target.ID(), out)
 			}
 			if err := p.begin(kindQuery); err != nil {
-				return err
+				return exec.PageTokens{}, err
 			}
 			defer p.end(kindQuery)
-			return p.querySingleTenant(ctx, req, parsed, params, tn, out)
+			return p.querySingleTenantPage(ctx, req, parsed, params, tn, page, out)
+		}
+		if page.Size > 0 {
+			if sp, ok := p.router.Global().(ShardProcessor); ok && sp.Processor() != p {
+				return sp.Processor().queryLocalPage(ctx, req, parsed, params, page, shardmap.GlobalID, out)
+			}
 		}
 		if err := p.begin(kindQuery); err != nil {
-			return err
+			return exec.PageTokens{}, err
 		}
 		defer p.end(kindQuery)
-		return p.queryMulti(ctx, req, parsed, params, out)
+		return p.queryMultiPage(ctx, req, parsed, params, page, out)
 	}
 	if err := p.begin(kindQuery); err != nil {
-		return err
+		return exec.PageTokens{}, err
 	}
 	defer p.end(kindQuery)
 	if err := p.catchUpCatalog(ctx, shardmap.GlobalID); err != nil {
-		return err
+		return exec.PageTokens{}, err
 	}
-	return p.query(ctx, req, parsed, params, out)
+	return p.queryPage(ctx, req, parsed, params, page, out)
 }
 
-func (p *Processor) queryLocal(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, targetShard string, out exec.Rows) error {
+func (p *Processor) queryLocalPage(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, page exec.PageRequest, targetShard string, out exec.Rows) (exec.PageTokens, error) {
 	if err := p.begin(kindQuery); err != nil {
-		return err
+		return exec.PageTokens{}, err
 	}
 	defer p.end(kindQuery)
 	if err := p.catchUpCatalog(ctx, targetShard); err != nil {
-		return err
+		return exec.PageTokens{}, err
 	}
-	return p.query(ctx, req, parsed, params, out)
+	return p.queryPage(ctx, req, parsed, params, page, out)
 }
 
-// query runs the parsed query of the request req with the values params of
-// its parameters on the state at the LSN that the Journal committed, and
-// passes its result to out.
+// query runs the parsed query without pagination, delegating to queryPage.
 func (r *reader) query(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, out exec.Rows) error {
+	_, err := r.queryPage(ctx, req, parsed, params, exec.PageRequest{}, out)
+	return err
+}
+
+// queryPage runs the parsed query of the request req with the values params of
+// its parameters and optional pagination on the state at the LSN that the
+// Journal committed, passing its result to out.
+func (r *reader) queryPage(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, page exec.PageRequest, out exec.Rows) (exec.PageTokens, error) {
 	s, err := r.snapshot(ctx, r.journal.CommittedLSN(), false)
 	if err != nil {
-		return err
+		return exec.PageTokens{}, err
 	}
 	q := &queryRead{snapshot: s, view: s.View}
 	q.acct = req.Transaction(func() error { return r.snapshots.check(s.entry, holderQuery) })
 	r.snapshots.watch(s.entry, holderQuery, q.expire)
-	p, err := prepare(q, parsed, params, true)
+	p, err := preparePage(q, parsed, params, true, page.Size > 0)
+	var tokens exec.PageTokens
 	if err == nil {
-		err = exec.Stream(q, q.acct.Statement(), p, params, r.lead, out)
+		tokens, err = exec.StreamPage(q, q.acct.Statement(), p, params, r.lead, page, out)
 	}
 	if werr := q.wrote(); err == nil {
 		err = werr
 	}
 	if cerr := q.close(); cerr != nil {
-		return errors.Join(err, cerr)
+		return exec.PageTokens{}, errors.Join(err, cerr)
 	}
-	return err
+	return tokens, err
 }
 
 // The size of the chunks in which a query scans its view: the number of the
@@ -194,6 +218,18 @@ func (q *queryRead) LookupRange(lower, upper []byte, fn func(key, value []byte) 
 	return q.Scan(nil, lower, upper, fn)
 }
 
+// LookupRangeReverse calls fn with each key from lower up to upper and its
+// value, in reverse key order, as ScanReverse does: a query records no read.
+func (q *queryRead) LookupRangeReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	return q.ScanReverse(nil, lower, upper, fn)
+}
+
+// RecordReadRange is a no-op because a query records no read.
+func (q *queryRead) RecordReadRange(txn.Source, []byte, []byte) error { return nil }
+
+// RecordReadKey is a no-op because a query records no read.
+func (q *queryRead) RecordReadKey(txn.Source, []byte) error { return nil }
+
 // Scan calls fn with each key from lower up to upper and its value. It reads
 // the keys in chunks, and calls fn for the keys of a chunk after it has
 // read the chunk. A query records no read, so it has no use for the source
@@ -202,9 +238,20 @@ func (q *queryRead) Scan(_ txn.Source, lower, upper []byte, fn func(key, value [
 	return q.chunks(lower, upper, fn, func(v View) scanner { return v })
 }
 
+// ScanReverse calls fn with each key from lower up to upper and its value, in
+// reverse key order, chunked by queryChunkKeys and queryChunkBytes.
+func (q *queryRead) ScanReverse(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return q.chunksReverse(lower, upper, fn, func(v View) reverseScanner { return v })
+}
+
 // scanner scans the keys of a range.
 type scanner interface {
 	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+}
+
+// reverseScanner scans the keys of a range in reverse key order.
+type reverseScanner interface {
+	ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error
 }
 
 // chunks calls fn with each key from lower up to upper and its value, as
@@ -254,6 +301,52 @@ func (q *queryRead) chunks(lower, upper []byte, fn func(key, value []byte) error
 	}
 }
 
+// chunksReverse calls fn with each key from lower up to upper and its value,
+// in reverse key order, updating upper = lastKey between chunks.
+func (q *queryRead) chunksReverse(lower, upper []byte, fn func(key, value []byte) error, by func(v View) reverseScanner) error {
+	for {
+		var (
+			buf  []byte
+			ends []int
+			more bool
+		)
+		err := q.read(func(v View) error {
+			err := by(v).ScanReverse(lower, upper, func(key, value []byte) error {
+				if len(ends) > 0 && (len(ends) == 2*queryChunkKeys || len(buf) >= queryChunkBytes) {
+					more = true
+					return errChunkFull
+				}
+				buf = append(buf, key...)
+				ends = append(ends, len(buf))
+				buf = append(buf, value...)
+				ends = append(ends, len(buf))
+				return nil
+			})
+			if errors.Is(err, errChunkFull) {
+				return nil
+			}
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		var lastKey []byte
+		start := 0
+		for i := 0; i < len(ends); i += 2 {
+			key, value := buf[start:ends[i]:ends[i]], buf[ends[i]:ends[i+1]:ends[i+1]]
+			start = ends[i+1]
+			lastKey = key
+			if err := fn(key, value); err != nil {
+				return err
+			}
+		}
+		if !more {
+			return nil
+		}
+		upper = lastKey
+	}
+}
+
 // Cursor returns a cursor that reads its ranges in chunks, as Scan does,
 // through one cursor of the view. The close of the view closes it, so a
 // read after that fails as Scan does.
@@ -286,6 +379,12 @@ type queryCursor struct {
 // queryRead.Scan does.
 func (c *queryCursor) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
 	return c.q.chunks(lower, upper, fn, func(View) scanner { return c.c })
+}
+
+// ScanReverse calls fn with each key from lower up to upper and its value, in
+// reverse key order, as queryRead.ScanReverse does.
+func (c *queryCursor) ScanReverse(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return c.q.chunksReverse(lower, upper, fn, func(View) reverseScanner { return c.c })
 }
 
 // Close closes the cursor of the view, unless the close of the view closed

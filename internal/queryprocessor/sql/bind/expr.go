@@ -108,6 +108,9 @@ type Expr struct {
 	eval evalFunc
 }
 
+// Type returns the static type of x, or the zero Type for NULL written alone.
+func (x *Expr) Type() types.Type { return x.typ }
+
 // Deps says which rows an expression reads besides its Env. A query joins
 // the items of its FROM in the order of the statement, so the items that an
 // expression reads count by the last of them: the expression has its value

@@ -1,0 +1,220 @@
+package access
+
+import (
+	"bytes"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+)
+
+type pageMemTxn struct {
+	memTxn
+	recordedRanges [][2][]byte
+	recordedKeys   [][]byte
+	getCount       int
+	lookupCount    int
+}
+
+func newPageMemTxn() *pageMemTxn {
+	return &pageMemTxn{memTxn: memTxn{keys: map[string][]byte{}}}
+}
+
+func (m *pageMemTxn) Get(src txn.Source, key []byte) ([]byte, bool, error) {
+	m.getCount++
+	m.recordedKeys = append(m.recordedKeys, bytes.Clone(key))
+	return m.memTxn.Get(src, key)
+}
+
+func (m *pageMemTxn) Lookup(key []byte) ([]byte, bool, error) {
+	m.lookupCount++
+	return m.memTxn.Lookup(key)
+}
+
+func (m *pageMemTxn) ScanReverse(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	m.recordedRanges = append(m.recordedRanges, [2][]byte{bytes.Clone(lower), bytes.Clone(upper)})
+	return m.LookupRangeReverse(lower, upper, fn)
+}
+
+func (m *pageMemTxn) LookupRange(lower, upper []byte, fn func(key, value []byte) error) error {
+	return m.Scan(nil, lower, upper, fn)
+}
+
+func (m *pageMemTxn) LookupRangeReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	var in []string
+	for k := range m.keys {
+		if k >= string(lower) && (upper == nil || k < string(upper)) {
+			in = append(in, k)
+		}
+	}
+	slices.Sort(in)
+	for i := len(in) - 1; i >= 0; i-- {
+		k := in[i]
+		if err := fn([]byte(k), m.keys[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *pageMemTxn) RecordReadRange(_ txn.Source, lower, upper []byte) error {
+	m.recordedRanges = append(m.recordedRanges, [2][]byte{bytes.Clone(lower), bytes.Clone(upper)})
+	return nil
+}
+
+func (m *pageMemTxn) RecordReadKey(_ txn.Source, key []byte) error {
+	m.recordedKeys = append(m.recordedKeys, bytes.Clone(key))
+	return nil
+}
+
+func pageTestTable(t *testing.T) Table {
+	t.Helper()
+	def := catalog.NewTable(42)
+	if _, err := def.AddColumn("id", types.Of(types.Int64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := def.AddColumn("k", types.Of(types.Int64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := def.AddColumn("pad", types.Of(types.String)); err != nil {
+		t.Fatal(err)
+	}
+	if err := def.SetPrimaryKey("_pkey", []catalog.ColumnID{1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := def.AddIndex("by_k", []catalog.IndexColumn{{ID: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	return Table{Def: def, Name: "public.t"}.Prepare()
+}
+
+func TestScanReversePrimaryAndIndex(t *testing.T) {
+	tx := newPageMemTxn()
+	acct := account.NewRequest(t.Context(), tenant.ID{}, account.User).Transaction(func() error { return nil }).Statement()
+	tbl := pageTestTable(t)
+
+	for _, r := range [][]types.Value{
+		{types.Int64Value(1), types.Int64Value(20), types.StringValue("a")},
+		{types.Int64Value(2), types.Int64Value(10), types.StringValue("b")},
+		{types.Int64Value(3), types.Int64Value(20), types.StringValue("c")},
+		{types.Int64Value(4), types.Int64Value(30), types.StringValue("d")},
+	} {
+		row, err := Encode(tbl, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Apply(tx, acct, &tbl, "VALUES", Change{New: &row}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var pkIDs []int64
+	if err := ScanReverse(tx, acct, tbl, Range{}, nil, func(row Row, _ int) (bool, error) {
+		pkIDs = append(pkIDs, row.Values[0].AsInt64())
+		return true, nil
+	}); err != nil {
+		t.Fatalf("ScanReverse PK: %v", err)
+	}
+	if !slices.Equal(pkIDs, []int64{4, 3, 2, 1}) {
+		t.Fatalf("ScanReverse PK = %v, want [4 3 2 1]", pkIDs)
+	}
+
+	var idxIDs []int64
+	idxKey := Key{Kind: IndexKey, ID: uint32(tbl.Def.Indexes[0].ID)}
+	if err := ScanReverse(tx, acct, tbl, Range{Key: idxKey}, nil, func(row Row, _ int) (bool, error) {
+		idxIDs = append(idxIDs, row.Values[0].AsInt64())
+		return true, nil
+	}); err != nil {
+		t.Fatalf("ScanReverse Index: %v", err)
+	}
+	if !slices.Equal(idxIDs, []int64{4, 3, 1, 2}) {
+		t.Fatalf("ScanReverse Index = %v, want [4 3 1 2]", idxIDs)
+	}
+}
+
+func TestScanPageCutoffLookaheadAndOCCBounds(t *testing.T) {
+	tx := newPageMemTxn()
+	acct := account.NewRequest(t.Context(), tenant.ID{}, account.User).Transaction(func() error { return nil }).Statement()
+	tbl := pageTestTable(t)
+
+	for i := int64(1); i <= 5; i++ {
+		row, err := Encode(tbl, []types.Value{types.Int64Value(i), types.Int64Value(i * 10), types.StringValue(strings.Repeat("x", 200))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Apply(tx, acct, &tbl, "VALUES", Change{New: &row}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Single first entry exceeding ScanLimit is read unconditionally.
+	tx.recordedRanges = nil
+	tx.recordedKeys = nil
+	tx.lookupCount = 0
+	var got []int64
+	res, err := ScanPage(tx, acct, tbl, Range{}, nil, PageScanOptions{ScanLimit: 50}, func(row Row, _ int) (PageAction, error) {
+		got = append(got, row.Values[0].AsInt64())
+		return PageContinue, nil
+	})
+	if err != nil {
+		t.Fatalf("ScanPage unconditional first entry: %v", err)
+	}
+	if !slices.Equal(got, []int64{1}) || !res.HasMore || !res.CutOff {
+		t.Fatalf("got=%v res=%+v, want [1] HasMore=true CutOff=true", got, res)
+	}
+	if res.LastScannedRow[0].AsInt64() != 1 {
+		t.Fatalf("LastScannedRow id = %d, want 1", res.LastScannedRow[0].AsInt64())
+	}
+
+	// 2. Lookahead on secondary index does NOT fetch the lookahead base row and
+	// is excluded from ScanLimit, while extending the OCC range to the lookahead key.
+	tx.recordedRanges = nil
+	tx.recordedKeys = nil
+	tx.lookupCount = 0
+	idxKey := Key{Kind: IndexKey, ID: uint32(tbl.Def.Indexes[0].ID)}
+	got = nil
+	res, err = ScanPage(tx, acct, tbl, Range{Key: idxKey}, nil, PageScanOptions{ScanLimit: 50}, func(row Row, _ int) (PageAction, error) {
+		got = append(got, row.Values[0].AsInt64())
+		return PageLookahead, nil
+	})
+	if err != nil {
+		t.Fatalf("ScanPage secondary lookahead: %v", err)
+	}
+	if !slices.Equal(got, []int64{1}) || !res.HasMore || res.CutOff {
+		t.Fatalf("secondary lookahead got=%v res=%+v, want [1] HasMore=true CutOff=false", got, res)
+	}
+	if tx.lookupCount != 1 || len(tx.recordedKeys) != 1 {
+		t.Fatalf("secondary lookahead fetched %d base rows and recorded %d point reads, want 1 and 1", tx.lookupCount, len(tx.recordedKeys))
+	}
+	if len(tx.recordedRanges) != 1 {
+		t.Fatalf("recordedRanges = %d, want 1", len(tx.recordedRanges))
+	}
+	// Verify key 2 (lookahead) is inside recorded range and key 3 is outside.
+	e, err := tbl.entryKeysOf(idxKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryKeyFor := func(id int64) []byte {
+		k, err := boundarySpan(tbl, idxKey, &PageBoundary{
+			ColValues: []types.Value{types.Int64Value(id), types.Int64Value(id * 10), types.Null()},
+			HasCol:    []bool{true, true, false},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k.Start
+	}
+	_ = e
+	rng := tx.recordedRanges[0]
+	if bytes.Compare(entryKeyFor(2), rng[0]) < 0 || bytes.Compare(entryKeyFor(2), rng[1]) >= 0 {
+		t.Fatalf("lookahead entry key 2 is outside recorded OCC range")
+	}
+	if bytes.Compare(entryKeyFor(3), rng[1]) < 0 {
+		t.Fatalf("entry key 3 (beyond lookahead) is inside recorded OCC range")
+	}
+}

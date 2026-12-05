@@ -18,11 +18,13 @@ import (
 )
 
 // Step is one statement of a batch: its SQL, the values of its parameters,
-// and the condition on its count.
+// the condition on its count, and optional pagination settings.
 type Step struct {
-	SQL    string
-	Params []types.Value
-	Assert Assertion
+	SQL       string
+	Params    []types.Value
+	Assert    Assertion
+	PageSize  uint32
+	PageToken string
 }
 
 // ExecuteTx runs steps as one batch transaction with the tenant ID tn, or
@@ -71,11 +73,15 @@ func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, f
 // the step results.
 func (p *Processor) ExecuteTxMeta(ctx context.Context, tn tenant.ID, steps []Step, fit func([]exec.Result) error, key *Idempotency) ([]exec.Result, TxMeta, error) {
 	parsed := make([]*syntax.Parsed, len(steps))
+	pages := make([]exec.PageRequest, len(steps))
 	var hasDDL, hasData bool
 	for i, s := range steps {
 		ps, err := parse(s.SQL, len(s.Params), statements.RpcExecuteTx, tn)
 		if err == nil {
 			err = exec.CheckBatchMix(ps.Statement.Kind(), &hasDDL, &hasData)
+		}
+		if err == nil {
+			pages[i], err = buildPageRequest(s.SQL, ps, s.Params, tn, s.PageSize, s.PageToken)
 		}
 		if err != nil {
 			return nil, TxMeta{}, AtStep(i, err)
@@ -100,12 +106,12 @@ func (p *Processor) ExecuteTxMeta(ctx context.Context, tn tenant.ID, steps []Ste
 		target = p.router.Global()
 	}
 	if sp, ok := target.(ShardProcessor); ok && sp.Processor() != p {
-		return sp.Processor().executeTxLocal(ctx, tn, steps, parsed, hasDDL, targetShard, fit, key)
+		return sp.Processor().executeTxLocal(ctx, tn, steps, parsed, pages, hasDDL, targetShard, fit, key)
 	}
-	return p.executeTxLocal(ctx, tn, steps, parsed, hasDDL, targetShard, fit, key)
+	return p.executeTxLocal(ctx, tn, steps, parsed, pages, hasDDL, targetShard, fit, key)
 }
 
-func (p *Processor) executeTxLocal(ctx context.Context, tn tenant.ID, steps []Step, parsed []*syntax.Parsed, hasDDL bool, targetShard string, fit func([]exec.Result) error, key *Idempotency) ([]exec.Result, TxMeta, error) {
+func (p *Processor) executeTxLocal(ctx context.Context, tn tenant.ID, steps []Step, parsed []*syntax.Parsed, pages []exec.PageRequest, hasDDL bool, targetShard string, fit func([]exec.Result) error, key *Idempotency) ([]exec.Result, TxMeta, error) {
 	if err := p.begin(kindBatch); err != nil {
 		return nil, TxMeta{}, err
 	}
@@ -113,7 +119,7 @@ func (p *Processor) executeTxLocal(ctx context.Context, tn tenant.ID, steps []St
 	if err := p.catchUpCatalog(ctx, targetShard); err != nil {
 		return nil, TxMeta{}, err
 	}
-	b := &batchRun{req: newRequest(ctx, tn), parsed: parsed, steps: steps, fit: fit}
+	b := &batchRun{req: newRequest(ctx, tn), parsed: parsed, pages: pages, steps: steps, fit: fit}
 	if key != nil {
 		k, err := recordKey(tn, key.Key)
 		if err != nil {
@@ -153,6 +159,7 @@ func (p *Processor) executeTxLocal(ctx context.Context, tn tenant.ID, steps []St
 type batchRun struct {
 	req    *account.Request
 	parsed []*syntax.Parsed
+	pages  []exec.PageRequest
 	steps  []Step
 	fit    func([]exec.Result) error
 	// conflicted holds the preconditions of the run that conflicted, which
@@ -302,7 +309,11 @@ func (p *Processor) runAloneBatch(ctx context.Context, b *batchRun) ([]exec.Resu
 func run(tx *txn.Tx, b batchRun, lead exec.Leader) ([]exec.Result, error) {
 	results := make([]exec.Result, len(b.steps))
 	for i, s := range b.steps {
-		res, err := execute(tx, i, b.parsed[i], s, lead)
+		var page exec.PageRequest
+		if i < len(b.pages) {
+			page = b.pages[i]
+		}
+		res, err := execute(tx, i, b.parsed[i], s, page, lead)
 		if err != nil {
 			return nil, AtStep(i, err)
 		}
@@ -331,13 +342,13 @@ func run(tx *txn.Tx, b batchRun, lead exec.Leader) ([]exec.Result, error) {
 // Then it checks that tx has not failed, and checks the
 // assertion of s. It returns the result of the statement. When it fails, tx
 // can hold a part of the writes of the statement, and must not commit.
-func execute(tx *txn.Tx, i int, parsed *syntax.Parsed, s Step, lead exec.Leader) (exec.Result, error) {
+func execute(tx *txn.Tx, i int, parsed *syntax.Parsed, s Step, page exec.PageRequest, lead exec.Leader) (exec.Result, error) {
 	acct := tx.Statement(i)
-	p, err := prepare(tx, parsed, s.Params, false)
+	p, err := preparePage(tx, parsed, s.Params, false, page.Size > 0)
 	if err != nil {
 		return exec.Result{}, err
 	}
-	res, err := exec.Execute(tx, acct, p, s.Params, lead)
+	res, err := exec.ExecutePage(tx, acct, p, s.Params, lead, page)
 	if err == nil {
 		err = tx.Failed()
 	}
