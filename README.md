@@ -11,11 +11,7 @@ Save data, publish events, and schedule future work in one atomic transaction. D
 > [!WARNING]
 > OsmiaDB is under active development and has no stable release yet. Until the first stable release, the design, SQL, and APIs can change. See [Status](#status) and the [roadmap](docs/roadmap.ja.md).
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/stack-en-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/stack-en-light.svg">
-  <img alt="Typical multi-tenant app stack vs With OsmiaDB" src="docs/assets/stack-en-light.svg" width="880">
-</picture>
+![Typical backend stack vs With OsmiaDB](docs/assets/stack-en.svg)
 
 ## What disappears from your stack
 
@@ -252,11 +248,7 @@ OsmiaDB fits any application where state, history, and background work belong to
 
 OsmiaDB puts **correctness and safety first**, then simplicity, then performance. Its architecture is structured in clean one-way layers so the scariest failure modes in a database — crashes, disk errors, clock jumps, and network faults — can be tested thoroughly on the exact engine you run in production.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/layers-en-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/layers-en-light.svg">
-  <img alt="OsmiaDB Layered Architecture and Data Flow" src="docs/assets/layers-en-light.svg" width="880">
-</picture>
+![OsmiaDB Layered Architecture and Data Flow](docs/assets/layers-en.svg)
 
 Here is what this structure means for you in production:
 
