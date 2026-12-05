@@ -31,7 +31,7 @@
 
 * **時間パーティション：** `TIME INDEX` の値を UTC の暦日（1 日単位）で自動分割する。利用者にパーティション管理をさせない。
 * **パートファイル（`.cpart`）：** 1 つの `.cpart` は「1 シャード × 1 テーブル × 1 時間パーティション」に属する不変ファイルであり、中身全体の SHA-256 ハッシュをファイル名にする。
-* **物理ソート順：** `.cpart` の内部の行は、`(tenant_id, time_index)` の昇順で整列させる（`TENANT BY` のないテーブルは `time_index` の昇順）。
+* **物理ソート順：** `.cpart` の内部の行は、`(tenant_id, time_index, _seq)` の昇順で整列させる（`TENANT BY` のないテーブルは `(time_index, _seq)` の昇順。`_seq` の採番は [書き込み・スナップショット・併合](#書き込みスナップショット併合) にある）。
 * **ファイル構成：**
   1. **ヘッダ：** フォーマット版、テーブル ID、パーティション日、スキーマ列 ID 一覧、総行数、Row Group 目次オフセット。
   2. **Row Group（8,192 行単位）：** 列ごとに連続した圧縮チャンク（`ColumnChunk`）を格納する。各列チャンクは独立した CRC32C チェックサムを持つ。
@@ -54,15 +54,15 @@
 | `Nullable` 列 | 有効性ビットマップ（Validity Bitmap）を別チャンクで保持 |
 
 * **プルーニング：** `Query` が `tenant_id`、`time_index`、または比較可能列に対する条件を持つ場合、まずパーティション日と `.cpart` の時間範囲で不要なファイルを除外し、次に Row Group の ZoneMap および索引付き列の等価スキップフィルタ（`=`、`IN`）で一致しない Row Group をスキップし、最後に SQL が参照する列の `ColumnChunk` だけを読み込む。
-* **`TIME INDEX` 逆順走査の早期打ち切り：** `ORDER BY <time_index> DESC LIMIT N` のように最新順で件数を絞る読み取りでは、新しい時間パーティションと `.cpart` の末尾 Row Group から逆順に走査し、条件を満たす行が `N` 件揃った時点で残りの古いパートを読まずに終了する。
+* **`TIME INDEX` の走査と早期打ち切り：** `ORDER BY <time_index> DESC LIMIT N` のように件数を絞る読み取りや、`ORDER BY <time_index>` の[ページング](api.ja.md#ページング)では、時間パーティションと `.cpart` の Row Group を正順または逆順に `(time_index, _seq)` で走査し、必要な件数（または 1 ページの走査上限）に達した時点で残りのパートを読まずに終了する。
 * **列バッチ実行：** Append-Only テーブルの単体スキャンおよび `WHERE`・`GROUP BY`・集計関数は、行ごとの `Value` 構造体に展開せず、Row Group から復号した型付き列バッチ（例：2,048 行単位）のままフィルタとハッシュ集計を行う。
 
 ## 書き込み・スナップショット・併合
 
 位置づけ：規範
 
-* **Active MemPart：** State Machine が `append_rows` エントリを受け取ると、メモリ上の `(table_id, partition_day)` 別バッファ（Active MemPart）へ追記する。
-* **フラッシュ：** シャード内で MemPart に適用したデータ量がシャード単位の決定論的な閾値に達するか、シャードのチェックポイントが起きると、MemPart を凍結し `(tenant_id, time_index)` 順に並べて `.cpart` へ書き出して `fsync` する。
+* **内部連番（`_seq`）と Active MemPart：** シャードのリーダー（Adjudicator、段階 2）は、追記を確定するときに `(table_id, tenant_id)` ごと（`TENANT BY` のないテーブルは `table_id` ごと）に 1 から 1 ずつ増える内部連番 `_seq`（`UINT64`）を割り当て、各行の `_seq` と更新後のカウンタ値（KV Store の `columnar_seq` キー）を確定エントリに入れる（[責務と、その境界](architecture.ja.md#責務とその境界)）。カウンタはチェックポイント・再起動・シャード分割・`PIN TENANT` / `UNPIN TENANT` をまたいで保たれる。State Machine が `append_rows` エントリを受け取ると、メモリ上の `(table_id, partition_day)` 別バッファ（Active MemPart）へ `_seq` 付きで追記する。`_seq` は SQL の列としては公開せず、[ページング](api.ja.md#ページング)で同一 `time_index` の行の全順序を定める一意なキーとして使う（[外から説明でき、内部を漏らさない](../principles.ja.md#外から説明でき内部を漏らさない)）。
+* **フラッシュ：** シャード内で MemPart に適用したデータ量がシャード単位の決定論的な閾値に達するか、シャードのチェックポイントが起きると、MemPart を凍結し `(tenant_id, time_index, _seq)` 順に並べて `.cpart` へ書き出して `fsync` する。
   * フラッシュ境界はシャードの適用履歴だけで決まる決定論的条件に限る（CL-3）。ノード全体で共有する Columnar MemPart 合計メモリ上限（64 MiB）はフラッシュ境界には使わず、上限到達時の書き込み待機（バックプレッシャ）にのみ使う（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
 * **スナップショット（CL-2）：** ある `LSN` のスナップショットは、その時点で有効な `.cpart` の集合と、MemPart の適用済み位置を保持する。`.cpart` は不変なので、スナップショット保持中にバックグラウンド併合や書き直しが走っても読み取り結果は変わらない。
 * **バックグラウンド併合（Merge Step）：** 同一 `(table_id, partition_day)` に小さな `.cpart` が溜まった場合、KV Store のストレージエンジンと同じ決定論的ステップ＋ペース制御（`background_speed`）で目標サイズ（64 MiB）の `.cpart` へマージソートする。
@@ -77,9 +77,9 @@
 * **TTL による期限切れ削除：** `TTL` を宣言したテーブルで、時間パーティション全体の最大 `time_index` が期限を過ぎた（`max_ts + ttl_duration < leader_time`）場合、シャードのリーダーが確定エントリ（`expire_columnar_parts`）を Journal へ渡す。State Machine がそれを適用して該当 `.cpart` を有効一覧から外し、参照するスナップショットがなくなった時点で $O(1)$ にファイルを削除する。
   * 理由：TTL 削除をリーダーの確定エントリにすることで、シャード内の全レプリカと復元後の状態で削除時点が完全に一致する（OP-2、OP-3）。
 * **`TRUNCATE` / `PURGE TENANT` / `DROP TABLE` / `DROP COLUMN`：**
-  * コミット時点で対象テーブルまたは `(table_id, tenant_id)` の Tombstone を KV Store に記録し、以後のスナップショットから即座に除外する（TN-2）。
+  * コミット時点で対象テーブルまたは `(table_id, tenant_id)` の Tombstone（コミット `LSN` 付き）を KV Store（`columnar_tombstone`）に記録し、それ以前の `LSN` の行を以後のスナップショットから即座に除外する（TN-2）。`TTL` 期限切れと `TRUNCATE TABLE` は `columnar_seq` カウンタを戻さない。`PURGE TENANT` は対象テナントの `columnar_seq` キーも削除し、`DROP TABLE` は `ABSENT` 到達時にそのテーブルの `columnar_seq` と `columnar_tombstone` の範囲も削除する（[領域の回収](schema-changes.ja.md#領域の回収)）。
   * 対象データしか含まない `.cpart`（`DROP TABLE`、`TRUNCATE TABLE`、単一テナント専用 `.cpart` に対する `PURGE TENANT`）は、参照スナップショットが閉じしだい書き直しなしで削除する。
-  * 残るデータと混在する `.cpart`（複数テナントを含む `.cpart` に対する `PURGE TENANT` や `DROP COLUMN`）は、バックグラウンドの Rewrite Step で消したデータを除いた新しい `.cpart` を生成して差し替える。
+  * 残るデータと混在する `.cpart`（複数テナントを含む `.cpart` に対する `PURGE TENANT` や `DROP COLUMN`）は、バックグラウンドの Rewrite Step で消したデータを除いた新しい `.cpart` を生成して差し替える。対象の古い `.cpart` がすべて削除または差し替えられた時点で、不要になった `columnar_tombstone` も削除する。
   * どちらの場合も、[消したデータが残る時間](operations.ja.md#消したデータが残る時間)（データディレクトリ 24 時間）以内に元のバイト列をディスクから完全に消去する（CL-4）。
 
 ## チェックサムと失敗の扱い

@@ -47,7 +47,7 @@
 | [スキーマの変更](design/schema-changes.ja.md) | DDL とトランザクション、オンラインの変更、列の値の変換、削除 |
 | [ジョブ](design/jobs.ja.md) | ジョブの種類、登録、バックグラウンドの `UPDATE`、`DELETE`、`INSERT ... SELECT`、状態と操作 |
 | [マイグレーション](design/migrations.ja.md) | スキーマの宣言、マイグレーションのファイル、差分の規則、`osmia migrate`、`osmia schema inspect` |
-| [API](design/api.ja.md) | gRPC の設計方針とサービス定義、`tag`、型の Protobuf 表現、エラー |
+| [API](design/api.ja.md) | gRPC の設計方針とサービス定義、ページング、`tag`、型の Protobuf 表現、エラー |
 | [公式 SDK の契約](design/sdk.ja.md) | 接続と認証、自動やり直し、トランザクション API、Consumer ランタイム、テスト支援 |
 | [認証と権限](design/security.ja.md) | トークンと JWT、権限、組み込みのロール、システムビューの閲覧範囲、監査 |
 | [運用](design/operations.ja.md) | 起動と設定、エンドポイント、監視指標、ログ、ディスク、バックアップ、消したデータが残る時間、アップグレード、テスト |
