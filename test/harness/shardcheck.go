@@ -112,8 +112,12 @@ func collectTableDescriptors(layersByShard map[string]Model, commitsByShard map[
 			}
 		}
 	}
-	for _, m := range layersByShard {
-		scanKV(m.Tables)
+	if meta, ok := layersByShard[shardmap.MetaID]; ok {
+		scanKV(meta.Tables)
+	} else {
+		for _, m := range layersByShard {
+			scanKV(m.Tables)
+		}
 	}
 	if metaCommits, ok := commitsByShard[shardmap.MetaID]; ok {
 		for _, cm := range metaCommits {

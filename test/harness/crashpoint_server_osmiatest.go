@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/osmiadb/osmia/internal/environment/vfs"
@@ -150,9 +151,39 @@ type serverScenario struct {
 	// rec holds the history, with the marks.
 	rec *recorder
 	// commits are the epoch-grouped global committed entries of the scenario.
-	commits        []Commit
-	commitsByShard map[string][]Commit
-	frames         []commitlog.FrameEntry
+	commits           []Commit
+	commitsByShard    map[string][]Commit
+	frames            []commitlog.FrameEntry
+	shardIDs          []string
+	replaysByShard    map[string][]Replay
+	leaderTimeByShard map[string][][]Violation
+
+	histMu    sync.Mutex
+	histCache map[histMemoKey]*histMemoEntry
+
+	stateMu    sync.Mutex
+	stateCache map[crashLSNs]*stateMemoEntry
+}
+
+const serverShardCount = 10
+
+type crashLSNs [serverShardCount]logentry.LSN
+
+type histMemoKey struct {
+	histLen int
+	lsns    crashLSNs
+}
+
+type histMemoEntry struct {
+	once   sync.Once
+	vs     []Violation
+	scenes Scenes
+	err    error
+}
+
+type stateMemoEntry struct {
+	once sync.Once
+	vs   []Violation
 }
 
 // recordServerScenario runs the crash scenario on a server of the seed s in
@@ -226,6 +257,27 @@ func recordServerScenario(ctx context.Context, dir string, s Seed, defects []str
 		return nil, nil, err
 	}
 	sc.commits, sc.commitsByShard, sc.frames = commits, byShard, frames
+	sc.shardIDs = node.AllShardIDs()
+	if len(sc.shardIDs) != serverShardCount {
+		return nil, nil, fmt.Errorf("unexpected shard count %d, want %d", len(sc.shardIDs), serverShardCount)
+	}
+	sc.replaysByShard = make(map[string][]Replay, len(sc.shardIDs))
+	sc.leaderTimeByShard = make(map[string][][]Violation, len(sc.shardIDs))
+	sc.histCache = make(map[histMemoKey]*histMemoEntry)
+	sc.stateCache = make(map[crashLSNs]*stateMemoEntry)
+	for _, sid := range sc.shardIDs {
+		shardCommits := sc.commitsByShard[sid]
+		replays, rerr := precomputeReplays(ctx, shardCommits)
+		if rerr != nil {
+			return nil, nil, fmt.Errorf("precompute replays for shard %q: %w", sid, rerr)
+		}
+		sc.replaysByShard[sid] = replays
+		lt := make([][]Violation, len(shardCommits)+1)
+		for k := range len(shardCommits) + 1 {
+			lt[k] = CheckLeaderTime(shardCommits[:k])
+		}
+		sc.leaderTimeByShard[sid] = lt
+	}
 	return sc, nil, nil
 }
 
@@ -479,10 +531,12 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 	}
 
 	var vs []Violation
-	committedByShard := make(map[string][]Commit, len(node.AllShardIDs()))
-	liveLayers := make(map[string]Model, len(node.AllShardIDs()))
-	liveStates := make(map[string]State, len(node.AllShardIDs()))
-	for _, sid := range node.AllShardIDs() {
+	var lsns crashLSNs
+	allReplayOK := true
+	committedByShard := make(map[string][]Commit, len(sc.shardIDs))
+	liveLayers := make(map[string]Model, len(sc.shardIDs))
+	liveStates := make(map[string]State, len(sc.shardIDs))
+	for i, sid := range sc.shardIDs {
 		sl, serr := cl.Shard(sid)
 		if serr != nil {
 			return stopped("shard %q log did not open after the crash: %v", sid, serr)
@@ -497,23 +551,15 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 		if oerr != nil {
 			return stopped("shard %q table / state layer could not be read after the crash: %v", sid, errors.Join(oerr, m.Close()))
 		}
-		c := &walCollector{applied: m.AppliedLSN()}
-		if rerr := runUntil(ctx, sl, c); rerr != nil {
-			return stopped("shard %q WAL did not pass its committed entries after LSN %d: %v", sid, m.AppliedLSN(), errors.Join(rerr, m.Close()))
-		}
 		committed := sl.CommittedLSN()
 		recShard := sc.commitsByShard[sid]
 		if int(committed) > len(recShard) {
 			_ = m.Close()
 			return append(vs, Violation{Check: CheckNameHistory, Invariant: "TX-1", Message: fmt.Sprintf("shard %q WAL after the crash has entries up to LSN %d, and the scenario committed %d", sid, committed, len(recShard))}), scenes, nil
 		}
+		lsns[i] = committed
 		prefix := recShard[:committed]
-		for _, cm := range c.commits {
-			if want := prefix[cm.LSN-1]; string(cm.Data) != string(want.Data) {
-				vs = append(vs, Violation{Check: CheckNameHistory, Invariant: "TX-2", Message: fmt.Sprintf("shard %q WAL after the crash has another entry at LSN %d than committed", sid, cm.LSN)})
-			}
-		}
-		r := &serverRestart{m: m.Machine}
+		r := &serverRestart{sid: sid, m: m.Machine, prefix: prefix}
 		var rerr error
 		if m.AppliedLSN() < committed {
 			rerr = runUntil(ctx, sl, r)
@@ -526,30 +572,17 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 		if rerr != nil {
 			return stopped("shard %q state machine did not apply committed entries after the crash: %v", sid, rerr)
 		}
-		replay, rpErr := replayCommits(ctx, prefix)
-		if rpErr != nil {
-			return nil, nil, rpErr
-		}
+		vs = append(vs, r.vs...)
 		committedByShard[sid] = prefix
 		liveLayers[sid] = layers
 		liveStates[sid] = state
-		vs = append(vs, CheckReplay(state, []Replay{replay})...)
-		vs = append(vs, CheckRemovedKeys(prefix, state, layers)...)
-		vs = append(vs, CheckOpened(prefix, opened)...)
-		vs = append(vs, CheckLeaderTime(prefix)...)
-	}
-
-	// Reconstruct the epoch-grouped global commits corresponding to recovered
-	// shard LSNs by taking frames up to each shard's surviving CommittedLSN.
-	var survivingFrames []commitlog.FrameEntry
-	for _, fe := range sc.frames {
-		if int(fe.LSN) <= len(committedByShard[fe.ShardID]) {
-			survivingFrames = append(survivingFrames, fe)
+		replayVs := CheckReplay(state, []Replay{sc.replaysByShard[sid][committed]})
+		if len(replayVs) > 0 {
+			allReplayOK = false
 		}
-	}
-	globalCommits, shardOf, _, _, err := buildEpochCommits(survivingFrames)
-	if err != nil {
-		return nil, nil, err
+		vs = append(vs, replayVs...)
+		vs = append(vs, CheckOpened(prefix, opened)...)
+		vs = append(vs, sc.leaderTimeByShard[sid][committed]...)
 	}
 
 	// Verify SH-4: every recovered WAL frame entry matches sc.commitsByShard
@@ -561,80 +594,152 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 		}
 	}
 
+	histVs, histScenes, err := sc.evalHist(b, lsns)
+	if err != nil {
+		return nil, nil, err
+	}
+	vs = append(vs, histVs...)
+	scenes.Add(histScenes)
+
+	if allReplayOK {
+		vs = append(vs, sc.evalState(lsns, committedByShard, liveStates, liveLayers)...)
+	} else {
+		vs = append(vs, evalShardState(sc.shardIDs, committedByShard, liveStates, liveLayers)...)
+	}
+	return vs, scenes, nil
+}
+
+func (sc *serverScenario) evalHist(b int, lsns crashLSNs) ([]Violation, Scenes, error) {
 	h := sc.rec.prefix(b)
-	ops, err := Ops(h)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read the history: %w", err)
+	key := histMemoKey{histLen: len(h), lsns: lsns}
+	sc.histMu.Lock()
+	entry, ok := sc.histCache[key]
+	if !ok {
+		entry = &histMemoEntry{}
+		sc.histCache[key] = entry
 	}
-	tc, err := checkTransactionsMulti(ops, globalCommits, shardOf)
-	if err != nil {
-		return nil, nil, fmt.Errorf("check the history: %w", err)
+	sc.histMu.Unlock()
+	entry.once.Do(func() {
+		committedByID := make(map[string]logentry.LSN, len(sc.shardIDs))
+		for i, sid := range sc.shardIDs {
+			committedByID[sid] = lsns[i]
+		}
+		var survivingFrames []commitlog.FrameEntry
+		for _, fe := range sc.frames {
+			if fe.LSN <= committedByID[fe.ShardID] {
+				survivingFrames = append(survivingFrames, fe)
+			}
+		}
+		globalCommits, shardOf, _, _, err := buildEpochCommits(survivingFrames)
+		if err != nil {
+			entry.err = err
+			return
+		}
+		ops, err := Ops(h)
+		if err != nil {
+			entry.err = fmt.Errorf("read the history: %w", err)
+			return
+		}
+		tc, err := checkTransactionsMulti(ops, globalCommits, shardOf)
+		if err != nil {
+			entry.err = fmt.Errorf("check the history: %w", err)
+			return
+		}
+		var vs []Violation
+		vs = append(vs, tc.violations...)
+		vs = append(vs, CheckCatalogSync(survivingFrames, ops)...)
+		entry.vs = vs
+		entry.scenes = CountScenes(h, globalCommits)
+	})
+	return entry.vs, entry.scenes, entry.err
+}
+
+func (sc *serverScenario) evalState(lsns crashLSNs, committedByShard map[string][]Commit, liveStates map[string]State, liveLayers map[string]Model) []Violation {
+	sc.stateMu.Lock()
+	entry, ok := sc.stateCache[lsns]
+	if !ok {
+		entry = &stateMemoEntry{}
+		sc.stateCache[lsns] = entry
 	}
-	vs = append(vs, tc.violations...)
-	vs = append(vs, CheckCatalogSync(survivingFrames, ops)...)
+	sc.stateMu.Unlock()
+	entry.once.Do(func() {
+		entry.vs = evalShardState(sc.shardIDs, committedByShard, liveStates, liveLayers)
+	})
+	return entry.vs
+}
+
+func evalShardState(shardIDs []string, committedByShard map[string][]Commit, liveStates map[string]State, liveLayers map[string]Model) []Violation {
+	var vs []Violation
+	for _, sid := range shardIDs {
+		vs = append(vs, CheckRemovedKeys(committedByShard[sid], liveStates[sid], liveLayers[sid])...)
+	}
 	if _, found := liveLayers[shardmap.MetaID].Tables[string(keyspace.ShardMapKey())]; found {
 		vs = append(vs, CheckShardPlacement(liveLayers, committedByShard)...)
 	}
 	merged, mergeVs := mergeShardLayers(liveLayers)
 	vs = append(vs, mergeVs...)
 	vs = append(vs, CheckState(merged)...)
-	scenes.Add(CountScenes(h, globalCommits))
-	return vs, scenes, nil
+	return vs
 }
 
-// replayCommits applies commits to a new State Machine, from the empty
-// state, and returns the replay. A refused entry ends the replay, and the
-// replay has its error.
-func replayCommits(ctx context.Context, commits []Commit) (_ Replay, err error) {
+// precomputeReplays applies commits sequentially to a single State Machine and
+// records the Replay state at every prefix length k in 0..len(commits).
+func precomputeReplays(ctx context.Context, commits []Commit) (_ []Replay, err error) {
 	m, err := newMachine()
 	if err != nil {
-		return Replay{}, err
+		return nil, err
 	}
 	defer func() {
 		if cerr := m.Close(); cerr != nil {
 			err = errors.Join(err, cerr)
 		}
 	}()
-	replay := Replay{Path: PathEmpty}
-	for _, c := range commits {
+	out := make([]Replay, len(commits)+1)
+	st0, err := stateOf(m.Machine)
+	if err != nil {
+		return nil, err
+	}
+	out[0] = Replay{Path: PathEmpty, State: st0}
+	var applyErr string
+	for i, c := range commits {
+		if applyErr != "" {
+			out[i+1] = out[i]
+			continue
+		}
 		if err := ctx.Err(); err != nil {
-			return Replay{}, err
+			return nil, err
 		}
 		if aerr := m.Apply(c.LSN, c.Data); aerr != nil {
-			replay.Error = aerr.Error()
-			break
+			applyErr = aerr.Error()
 		}
+		st, err := stateOf(m.Machine)
+		if err != nil {
+			return nil, err
+		}
+		out[i+1] = Replay{Path: PathEmpty, State: st, Error: applyErr}
 	}
-	if replay.State, err = stateOf(m.Machine); err != nil {
-		return Replay{}, err
-	}
-	return replay, nil
-}
-
-// walCollector is a State Machine that records each committed entry after
-// the LSN at which it starts, and keeps no state.
-type walCollector struct {
-	// The goroutine of Run writes these fields. The check reads them after
-	// Run returns.
-	applied logentry.LSN
-	commits []Commit
-}
-
-func (c *walCollector) AppliedLSN() logentry.LSN { return c.applied }
-
-func (c *walCollector) Apply(lsn logentry.LSN, data []byte) error {
-	c.commits = append(c.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})
-	c.applied = lsn
-	return nil
+	return out, nil
 }
 
 // serverRestart is the State Machine of a start of a server after a crash:
-// it starts at the root of its durable state, and applies the entries after
-// it.
+// it verifies each WAL entry's bytes against the committed scenario entry and
+// applies it onto its durable state.
 type serverRestart struct {
-	m *statemachine.Machine
+	sid    string
+	m      *statemachine.Machine
+	prefix []Commit
+	vs     []Violation
 }
 
 func (r *serverRestart) AppliedLSN() logentry.LSN { return r.m.AppliedLSN() }
 
-func (r *serverRestart) Apply(lsn logentry.LSN, data []byte) error { return r.m.Apply(lsn, data) }
+func (r *serverRestart) Apply(lsn logentry.LSN, data []byte) error {
+	if int(lsn) >= 1 && int(lsn) <= len(r.prefix) && string(data) != string(r.prefix[lsn-1].Data) {
+		r.vs = append(r.vs, Violation{
+			Check:     CheckNameHistory,
+			Invariant: "TX-2",
+			Message:   fmt.Sprintf("shard %q WAL after the crash has another entry at LSN %d than committed", r.sid, lsn),
+		})
+	}
+	return r.m.Apply(lsn, data)
+}

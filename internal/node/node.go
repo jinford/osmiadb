@@ -177,6 +177,7 @@ func Open(o Options) (*Node, error) {
 		},
 	}
 
+	ids := AllShardIDs()
 	var cl *commitlog.CommitLog
 	if o.InMemory {
 		cl = commitlog.OpenMem()
@@ -186,6 +187,10 @@ func Open(o Options) (*Node, error) {
 			return nil, err
 		}
 		if err := makeDataDir(o.FS, filepath.Join(o.Dir, ShardsDir)); err != nil {
+			_ = pool.Close()
+			return nil, err
+		}
+		if err := makeShardDirs(o.FS, o.Dir, ids); err != nil {
 			_ = pool.Close()
 			return nil, err
 		}
@@ -201,7 +206,6 @@ func Open(o Options) (*Node, error) {
 		}
 	}
 
-	ids := AllShardIDs()
 	shards := make([]*shardUnit, 0, len(ids))
 	cleanup := func(cause error) error {
 		for _, sh := range shards {
@@ -239,12 +243,7 @@ func Open(o Options) (*Node, error) {
 		if o.InMemory {
 			m, err = statemachine.Open(vfs.NewMem(), id, opts)
 		} else {
-			sdir := ShardDir(o.Dir, id)
-			if derr := makeDataDir(o.FS, sdir); derr != nil {
-				_ = sl.Close()
-				return nil, cleanup(fmt.Errorf("open the data directory %s (%s): %w", o.Dir, serverflags.DataDir.Name(), derr))
-			}
-			m, err = statemachine.Open(o.FS, sdir, opts)
+			m, err = statemachine.Open(o.FS, ShardDir(o.Dir, id), opts)
 		}
 		if err != nil {
 			_ = sl.Close()
@@ -870,6 +869,43 @@ func (n *Node) Journal() journal.Log { return n.global.log }
 func (n *Node) ShardJournal(shardID string) journal.Log {
 	if sh := n.byID[shardID]; sh != nil {
 		return sh.log
+	}
+	return nil
+}
+
+func makeShardDirs(fsys vfs.FS, dir string, ids []string) error {
+	shardsRoot := filepath.Join(dir, ShardsDir)
+	created := false
+	for _, id := range ids {
+		sdir := ShardDir(dir, id)
+		info, err := fsys.Stat(sdir)
+		switch {
+		case err == nil && !info.IsDir():
+			return fmt.Errorf("the data directory %s (%s) is a file that is not a directory", sdir, serverflags.DataDir.Name())
+		case err == nil:
+			continue
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("read the data directory %s (%s): %w", sdir, serverflags.DataDir.Name(), err)
+		}
+		if err := fsys.Mkdir(sdir); err != nil {
+			return fmt.Errorf("make the data directory %s (%s): %w", sdir, serverflags.DataDir.Name(), err)
+		}
+		created = true
+	}
+	if !created {
+		return nil
+	}
+	d, err := fsys.OpenDir(shardsRoot)
+	if err != nil {
+		return fmt.Errorf("open the directory %s to sync the new shard directories: %w", shardsRoot, err)
+	}
+	serr := d.Sync()
+	cerr := d.Close()
+	if serr != nil {
+		return fmt.Errorf("sync the directory %s after it got the new shard directories: %w", shardsRoot, serr)
+	}
+	if cerr != nil {
+		return fmt.Errorf("close the directory %s after its sync: %w", shardsRoot, cerr)
 	}
 	return nil
 }

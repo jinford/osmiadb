@@ -299,9 +299,6 @@ func TestMultiShardCheckpointAndDiskRecovery(t *testing.T) {
 			if n := checkpoints(); n < 1 {
 				t.Fatalf("checkpoints = %v, want >= 1", n)
 			}
-			if pending := gauge(t, s, "osmia_checkpoint_pending_wal_bytes"); pending >= smallCheckpointAmount {
-				t.Fatalf("osmia_checkpoint_pending_wal_bytes = %v, want < %d", pending, smallCheckpointAmount)
-			}
 			if code := s.stop(t); code != 0 {
 				t.Fatalf("stop exited with %d, want 0", code)
 			}

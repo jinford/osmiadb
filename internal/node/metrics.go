@@ -53,18 +53,19 @@ func (m *shardMetrics) TxHistoryLimitConflicted(kind string) {
 func (m *shardMetrics) TxHistorySize(bytes int64) {
 	a := m.agg
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.historyBytes[m.shardID] = bytes
 	var maxBytes int64
 	for _, b := range a.historyBytes {
 		maxBytes = max(maxBytes, b)
 	}
-	a.mu.Unlock()
 	a.reg.TxHistorySize(maxBytes)
 }
 
 func (m *shardMetrics) InProgress(kind string, n int) {
 	a := m.agg
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	byKind := a.inProgress[m.shardID]
 	if byKind == nil {
 		byKind = make(map[string]int)
@@ -75,13 +76,13 @@ func (m *shardMetrics) InProgress(kind string, n int) {
 	for _, shardKinds := range a.inProgress {
 		sum += shardKinds[kind]
 	}
-	a.mu.Unlock()
 	a.reg.InProgress(kind, sum)
 }
 
 func (m *shardMetrics) IdempotencyRecords(n, bytes int64) {
 	a := m.agg
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.idemRecords[m.shardID] = n
 	a.idemRecordByte[m.shardID] = bytes
 	var sumN, sumBytes int64
@@ -91,7 +92,6 @@ func (m *shardMetrics) IdempotencyRecords(n, bytes int64) {
 	for _, v := range a.idemRecordByte {
 		sumBytes += v
 	}
-	a.mu.Unlock()
 	a.reg.IdempotencyRecords(sumN, sumBytes)
 }
 

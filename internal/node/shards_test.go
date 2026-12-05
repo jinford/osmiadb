@@ -812,3 +812,45 @@ func TestCatalogSyncerDoesNotCommitDuplicateCatalogVersionAfterCanceledWait(t *t
 		t.Fatalf("shard_0 committed CatalogVersion %d %d times, want 1", v1, count)
 	}
 }
+
+func TestNodeMetricsAggConcurrentUpdatesMatchFinalState(t *testing.T) {
+	reg, err := metrics.NewRegistry(func() uint64 { return 0 }, 0)
+	if err != nil {
+		t.Fatalf("new metrics registry: %v", err)
+	}
+	agg := newNodeMetricsAgg(reg)
+	ids := AllShardIDs()
+	if err := testworkers.Each(len(ids), func(i int) error {
+		sm := agg.forShard(ids[i])
+		for iter := range 200 {
+			sm.TxHistorySize(int64((iter%5 + 1) * (i + 1) * 100))
+			sm.InProgress("QUERY", iter%4+1)
+			sm.InProgress("BATCH", iter%3+1)
+			sm.IdempotencyRecords(int64(iter%7+1), int64((iter%7+1)*64))
+		}
+		sm.TxHistorySize(int64((i + 1) * 1000))
+		sm.InProgress("QUERY", 0)
+		sm.InProgress("BATCH", i)
+		sm.IdempotencyRecords(int64(i+1), int64((i+1)*128))
+		return nil
+	}); err != nil {
+		t.Fatalf("concurrent metric updates: %v", err)
+	}
+
+	lines := scrapeMetricLines(t, reg)
+	if got, want := lines["osmia_tx_history_bytes"], "osmia_tx_history_bytes 10000"; got != want {
+		t.Errorf("osmia_tx_history_bytes = %q, want %q", got, want)
+	}
+	if got, want := lines[`osmia_queries_active{kind="QUERY"}`], `osmia_queries_active{kind="QUERY"} 0`; got != want {
+		t.Errorf(`osmia_queries_active{kind="QUERY"} = %q, want %q`, got, want)
+	}
+	if got, want := lines[`osmia_queries_active{kind="BATCH"}`], `osmia_queries_active{kind="BATCH"} 45`; got != want {
+		t.Errorf(`osmia_queries_active{kind="BATCH"} = %q, want %q`, got, want)
+	}
+	if got, want := lines["osmia_idempotency_records"], "osmia_idempotency_records 55"; got != want {
+		t.Errorf("osmia_idempotency_records = %q, want %q", got, want)
+	}
+	if got, want := lines["osmia_idempotency_record_bytes"], "osmia_idempotency_record_bytes 7040"; got != want {
+		t.Errorf("osmia_idempotency_record_bytes = %q, want %q", got, want)
+	}
+}
