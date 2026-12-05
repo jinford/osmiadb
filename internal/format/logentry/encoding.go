@@ -23,7 +23,12 @@ func EncodeEntry(e Entry) ([]byte, error) {
 	if err := ts.CheckValid(); err != nil {
 		return nil, fmt.Errorf("encode the entry: the leader time %s is outside the years 1 to 9999: %w", e.LeaderTime.UTC().Format(time.RFC3339Nano), err)
 	}
-	msg := &internalv1.Entry{LeaderTime: ts, Effects: make([]*internalv1.Effect, len(e.Mutations))}
+	msg := &internalv1.Entry{
+		LeaderTime:     ts,
+		Effects:        make([]*internalv1.Effect, len(e.Mutations)),
+		CatalogVersion: uint64(e.CatalogVersion),
+		ShardMapEpoch:  e.ShardMapEpoch,
+	}
 	for i, eff := range e.Mutations {
 		var kind *internalv1.Effect
 		switch eff := eff.(type) {
@@ -98,7 +103,12 @@ func DecodeEntry(lsn LSN, data []byte) (Entry, error) {
 	if err := msg.LeaderTime.CheckValid(); err != nil {
 		return Entry{}, fmt.Errorf("decode the entry at LSN %d: the leader time is not valid: %w", lsn, err)
 	}
-	e := Entry{LSN: lsn, LeaderTime: msg.LeaderTime.AsTime()}
+	e := Entry{
+		LSN:            lsn,
+		LeaderTime:     msg.LeaderTime.AsTime(),
+		CatalogVersion: LSN(msg.GetCatalogVersion()),
+		ShardMapEpoch:  msg.GetShardMapEpoch(),
+	}
 	if len(msg.Effects) > 0 {
 		e.Mutations = make([]Mutation, len(msg.Effects))
 	}

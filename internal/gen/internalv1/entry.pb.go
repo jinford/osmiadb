@@ -39,7 +39,21 @@ type Entry struct {
 	LeaderTime *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=leader_time,json=leaderTime,proto3" json:"leader_time,omitempty"`
 	// The absolute writes of the entry, in the order in which the State Machine
 	// applies them.
-	Effects       []*Effect `protobuf:"bytes,2,rep,name=effects,proto3" json:"effects,omitempty"`
+	Effects []*Effect `protobuf:"bytes,2,rep,name=effects,proto3" json:"effects,omitempty"`
+	// The Meta catalog version synced by this entry on a Data Shard, or 0 on
+	// Meta entries where catalog mutations advance the version to the entry LSN.
+	//
+	// Skip: an old binary that skips this field applies the same mutations to
+	// the KV and Stream layers, because the field only carries catalog version
+	// metadata for AppliedRecord.
+	CatalogVersion uint64 `protobuf:"varint,3,opt,name=catalog_version,json=catalogVersion,proto3" json:"catalog_version,omitempty"`
+	// The ShardMap epoch under which the leader built this entry, or 0 when
+	// unset.
+	//
+	// Skip: an old binary that skips this field applies the same mutations to
+	// the KV and Stream layers, because the State Machine never alters state
+	// from shard_map_epoch.
+	ShardMapEpoch uint64 `protobuf:"varint,4,opt,name=shard_map_epoch,json=shardMapEpoch,proto3" json:"shard_map_epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -86,6 +100,20 @@ func (x *Entry) GetEffects() []*Effect {
 		return x.Effects
 	}
 	return nil
+}
+
+func (x *Entry) GetCatalogVersion() uint64 {
+	if x != nil {
+		return x.CatalogVersion
+	}
+	return 0
+}
+
+func (x *Entry) GetShardMapEpoch() uint64 {
+	if x != nil {
+		return x.ShardMapEpoch
+	}
+	return 0
 }
 
 // Effect is one absolute write. A build that finds a kind that it does not
@@ -432,11 +460,13 @@ var File_internal_v1_entry_proto protoreflect.FileDescriptor
 
 const file_internal_v1_entry_proto_rawDesc = "" +
 	"\n" +
-	"\x17internal/v1/entry.proto\x12\vinternal.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"s\n" +
+	"\x17internal/v1/entry.proto\x12\vinternal.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc4\x01\n" +
 	"\x05Entry\x12;\n" +
 	"\vleader_time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"leaderTime\x12-\n" +
-	"\aeffects\x18\x02 \x03(\v2\x13.internal.v1.EffectR\aeffects\"\x96\x02\n" +
+	"\aeffects\x18\x02 \x03(\v2\x13.internal.v1.EffectR\aeffects\x12'\n" +
+	"\x0fcatalog_version\x18\x03 \x01(\x04R\x0ecatalogVersion\x12&\n" +
+	"\x0fshard_map_epoch\x18\x04 \x01(\x04R\rshardMapEpoch\"\x96\x02\n" +
 	"\x06Effect\x124\n" +
 	"\ttable_put\x18\x01 \x01(\v2\x15.internal.v1.TablePutH\x00R\btablePut\x12=\n" +
 	"\ftable_delete\x18\x02 \x01(\v2\x18.internal.v1.TableDeleteH\x00R\vtableDelete\x12@\n" +

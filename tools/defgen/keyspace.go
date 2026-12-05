@@ -97,9 +97,9 @@ func appendPart(b *bytes.Buffer, kind string, p keyPart, fail string) {
 	case encString:
 		fmt.Fprintf(b, "\tkey = keyenc.AppendString(key, %s)\n", partParam(p))
 	case encTenant:
-		fmt.Fprintf(b, "\tkey, err := keyenc.AppendTenantID(key, tenant.id)\n\tif err != nil {\n\t\treturn %s, fmt.Errorf(\"encode a key of the kind %s: %%w\", err)\n\t}\n", fail, kind)
+		fmt.Fprintf(b, "\tkey, err := appendTenant(key, tenant)\n\tif err != nil {\n\t\treturn %s, fmt.Errorf(\"encode a key of the kind %s: %%w\", err)\n\t}\n", fail, kind)
 	case encTableTenant:
-		fmt.Fprintf(b, "\tif tenant.set {\n\t\tvar err error\n\t\tif key, err = keyenc.AppendTenantID(key, tenant.id); err != nil {\n\t\t\treturn %s, fmt.Errorf(\"encode a key of the kind %s: %%w\", err)\n\t\t}\n\t}\n", fail, kind)
+		fmt.Fprintf(b, "\tkey, err := appendTableTenant(key, tenant)\n\tif err != nil {\n\t\treturn %s, fmt.Errorf(\"encode a key of the kind %s: %%w\", err)\n\t}\n", fail, kind)
 	}
 }
 
@@ -164,12 +164,12 @@ func (k *keyList) kindCodec(b *bytes.Buffer, kk keyKind) {
 		if args != "" {
 			args += ", "
 		}
-		fmt.Fprintf(b, "// %sSpan returns the range of the keys of the kind %s in the\n// scope: the keys of one tenant, the keys with no tenant ID, or, for AllTenants, the keys\n// of every tenant. It fails when the tenant ID has the byte that ends a tenant\n// ID in a key.\n", name, kk.name)
+		fmt.Fprintf(b, "// %sSpan returns the range of the keys of the kind %s in the\n// scope: the keys of one tenant, the keys with no tenant ID, a half-open\n// bucket range, or, for AllTenants, the keys of every tenant. It fails when\n// the tenant ID has the byte that ends a tenant ID in a key, or when a\n// bucket range is not valid.\n", name, kk.name)
 		fmt.Fprintf(b, "func %sSpan(%sscope Scope) (Span, error) {\n\tkey := keys.%s.Tag()\n", name, args, name)
 		for _, p := range before {
 			appendPart(b, kk.name, p, "Span{}")
 		}
-		b.WriteString("\tif scope.all {\n\t\treturn prefixSpan(key), nil\n\t}\n\ttenant := scope.tenant\n")
+		fmt.Fprintf(b, "\tswitch scope.kind {\n\tcase scopeAll:\n\t\treturn prefixSpan(key), nil\n\tcase scopeBuckets:\n\t\tspan, err := bucketSpan(key, scope.start, scope.end)\n\t\tif err != nil {\n\t\t\treturn Span{}, fmt.Errorf(\"encode a key of the kind %s: %%w\", err)\n\t\t}\n\t\treturn span, nil\n\t}\n\ttenant := scope.tenant\n", kk.name)
 		appendPart(b, kk.name, typed[tenant], "Span{}")
 		b.WriteString("\treturn prefixSpan(key), nil\n}\n\n")
 	}
@@ -233,9 +233,9 @@ func (k *keyList) decoder(b *bytes.Buffer, kk keyKind, suffix string) {
 		case encString:
 			fmt.Fprintf(b, "\t%s, rest, err = keyenc.DecodeString(rest)\n%s", v, wrap)
 		case encTenant:
-			fmt.Fprintf(b, "\tvar id string\n\tid, rest, err = keyenc.DecodeTenantID(rest)\n%s\tif id != \"\" {\n\t\ttenant = ForTenant(id)\n\t}\n", wrap)
+			fmt.Fprintf(b, "\ttenant, rest, err = decodeTenant(rest)\n%s", wrap)
 		case encTableTenant:
-			fmt.Fprintf(b, "\tif hasTenant {\n\t\tvar id string\n\t\tid, rest, err = keyenc.DecodeTenantID(rest)\n\t%s\t\ttenant = ForTenant(id)\n\t}\n", strings.ReplaceAll(wrap, "\n\t", "\n\t\t"))
+			fmt.Fprintf(b, "\tif hasTenant {\n\t\ttenant, rest, err = decodeBucketedTenant(rest)\n\t%s\t}\n", strings.ReplaceAll(wrap, "\n\t", "\n\t\t"))
 		}
 	}
 	names := make([]string, len(typed))
@@ -294,7 +294,7 @@ func Group(key []byte) int {
 		fmt.Fprintf(b, "\tcase %s:\n\t\t_, rest, err = keyenc.DecodeUint(key[tag:])\n", strings.Join(uints, ", "))
 	}
 	if len(tenants) > 0 {
-		fmt.Fprintf(b, "\tcase %s:\n\t\t_, rest, err = keyenc.DecodeTenantID(key[tag:])\n", strings.Join(tenants, ", "))
+		fmt.Fprintf(b, "\tcase %s:\n\t\t_, rest, err = decodeTenant(key[tag:])\n", strings.Join(tenants, ", "))
 	}
 	b.WriteString(`	default:
 		return tag

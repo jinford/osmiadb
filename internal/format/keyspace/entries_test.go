@@ -37,7 +37,7 @@ func TestTheEntriesHaveTheBytesOfTheirParts(t *testing.T) {
 	if got := key(keyspace.IndexEntryKey(7, 2, keyspace.NoTenant(), values, pk)); !bytes.Equal(got, index) {
 		t.Errorf("the key of the entry of an index is %x, want %x", got, index)
 	}
-	unique := append(append(tenantID(t, keyenc.AppendUint(keyenc.AppendUint(keys.UniqueEntry.Tag(), 7), 3), "t1"), columns...), primary...)
+	unique := append(append(bucketedTenantID(t, keyenc.AppendUint(keyenc.AppendUint(keys.UniqueEntry.Tag(), 7), 3), "t1"), columns...), primary...)
 	if got := key(keyspace.UniqueEntryKey(7, 3, keyspace.ForTenant("t1"), values, pk)); !bytes.Equal(got, unique) {
 		t.Errorf("the key of the entry of a unique constraint is %x, want %x", got, unique)
 	}

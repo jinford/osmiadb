@@ -472,7 +472,8 @@ osmiadb/
 ├── internal/
 │   ├── format/                     # 別の版のバイナリが読むバイト列の定義（パッケージをまとめるだけのディレクトリ）
 │   │   ├── logentry/               # LSN・エントリ・mutation とその符号化
-│   │   └── keyspace/               # KV キーの組み立てと読み取り（生成）＋ keyenc（順序保存エンコード）
+│   │   ├── keyspace/               # KV キーの組み立てと読み取り（生成）＋ keyenc（順序保存エンコード）
+│   │   └── shardmap/               # シャード配置表（ShardMap・SH-1 検証）とその符号化
 │   ├── commitrequest/              # commit request とその答え（どの責務にも属さない）
 │   ├── queryprocessor/             # Query Processor の入り口（一括トランザクション・Query）
 │   │   ├── sql/                    # 文の段階：構文解析・束縛・計画・実行
@@ -521,7 +522,7 @@ osmiadb/
 * 公開 `osmia.v1` の生成コードは、`api/go` の 1 か所だけに置く。サーバーと `sdk/go` は、どちらも `api/go` に依存する。同じ proto の型を 2 か所に生成すると、両方を読み込むプロセス（検証ハーネスなど）で、型の登録が衝突して起動に失敗するためである。
 * `sdk/go` は独立した `go.mod` とし、利用者のアプリへサーバー側の依存を引き込まない。開発中は `go.work` で 3 つのモジュールを束ね、`replace` は使わない。リリースでは、`api/go` を先にタグ付けし、本体と `sdk/go` はそのタグを参照する。
 * `internal/` のディレクトリは、パッケージか、パッケージをまとめるだけのディレクトリである。子の名前だけでは、何を共有するのかが分からないときに、子をまとめるディレクトリを作る。まとめるだけのディレクトリには、Go のファイルを置かない。よく知られた名前（`server`、`logging` など）は、`internal/` の直下に置く。
-* `format` は、別の版のバイナリが読む、または書いたバイト列の定義をまとめる。WAL のエントリ（`format/logentry`）と、KV Store のキー（`format/keyspace`）である。`format` の下を変えるときは、互換性を確かめる。
+* `format` は、別の版のバイナリが読む、または書いたバイト列の定義をまとめる。WAL のエントリ（`format/logentry`）、KV Store のキー（`format/keyspace`）、シャード配置表（`format/shardmap`）である。`format` の下を変えるときは、互換性を確かめる。
 * `internal/` の依存方向は、次の表のとおりとする。`tools/archcheck` は、`go list -deps` の結果をこの表と照合し、表に合わない依存があると失敗する。照合するのは、テストのファイルを除くコードである。通常のビルドと `osmiatest` のビルドの両方を照合する。
   * 表の行は、責務ごとにまとめて並べる。使う向きは、行の順ではなく、層の番号が決める。
   * パッケージは、自分より番号の大きい層のパッケージだけを使う。同じ層のパッケージどうしは、互いに使わない。
@@ -557,6 +558,7 @@ osmiadb/
 | 10 | `storage/statemachine` | Storage | |
 | 11 | `storage` | Storage | |
 | 11 | `commitrequest` | | 使う側：`queryprocessor`、`adjudicator`、`node` |
+| 11 | `format/shardmap` | | 使わない：責務のパッケージ、`commitrequest` |
 | 12 | `format/logentry`、`format/keyspace` | | 使わない：責務のパッケージ、`commitrequest` |
 | 3 | `backup`、`process/config`、`process/halt` | | |
 | 4 | `cron` | | |

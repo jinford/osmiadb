@@ -247,8 +247,8 @@ func TestAScanReadsTheRowsOfTheTenantOfTheTransaction(t *testing.T) {
 		{name: "the tenant a", tbl: Table{Def: tbl.Def, Tenant: a}, want: [][]types.Value{row("a", 1), row("a", 2)}},
 		{name: "the tenant a, id = 1", tbl: Table{Def: tbl.Def, Tenant: a}, r: one, want: [][]types.Value{row("a", 1)}},
 		{name: "a tenant with no row", tbl: Table{Def: tbl.Def, Tenant: tenantID(t, "c")}},
-		{name: "every tenant", tbl: tbl, want: [][]types.Value{row("a", 1), row("a", 2), row("ab", 1), row("b", 1)}},
-		{name: "every tenant, id = 1", tbl: tbl, r: one, want: [][]types.Value{row("a", 1), row("a", 2), row("ab", 1), row("b", 1)}},
+		{name: "every tenant", tbl: tbl, want: [][]types.Value{row("b", 1), row("a", 1), row("a", 2), row("ab", 1)}},
+		{name: "every tenant, id = 1", tbl: tbl, r: one, want: [][]types.Value{row("b", 1), row("a", 1), row("a", 2), row("ab", 1)}},
 	} {
 		if got := read(c.tbl, c.r); !slices.EqualFunc(got, c.want, func(a, b []types.Value) bool { return slices.EqualFunc(a, b, types.Equal) }) {
 			t.Errorf("%s: the scan reads %#v, want %#v", c.name, got, c.want)

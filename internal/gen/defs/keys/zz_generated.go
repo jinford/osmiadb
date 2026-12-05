@@ -70,7 +70,8 @@ var (
 	StreamEnd         = Kind{f: fields{name: "stream_end", tag: "\x14", end: "\x15", catalog: false}}
 	ColumnarPart      = Kind{f: fields{name: "columnar_part", tag: "\x15", end: "\x16", catalog: false}}
 	ColumnarTombstone = Kind{f: fields{name: "columnar_tombstone", tag: "\x16", end: "\x17", catalog: false}}
+	ShardMap          = Kind{f: fields{name: "shard_map", tag: "\x17", end: "\x18", catalog: false}}
 )
 
 // kinds are the kinds of the list, in its order.
-var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, ClusterState, StreamEnd, ColumnarPart, ColumnarTombstone}
+var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, ClusterState, StreamEnd, ColumnarPart, ColumnarTombstone, ShardMap}

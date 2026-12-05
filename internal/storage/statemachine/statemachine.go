@@ -23,12 +23,14 @@
 // the Views of a Machine, while the Journal applies entries. A View reads
 // the Table / State layer at the LSN of one entry.
 //
-// The catalog version of a state is the LSN of the last entry that wrote or
-// deleted a key of a kind of the catalog, or 0 when none did. The Machine
-// looks only at the kinds of the keys of each entry, and decodes no
-// definition. The applied record of each entry holds the catalog version of
-// the state after the entry, in the same batch as the entry, so a View reads
-// the data, the LSN, and the catalog version of one state.
+// The catalog version of a state is the Meta LSN of the catalog synced to the
+// state, or 0 before any catalog update. On Meta entries (CatalogVersion == 0),
+// an entry that writes or deletes a key of a kind of the catalog advances the
+// catalog version to the entry LSN. On Data Shard entries (CatalogVersion > 0),
+// the entry carries the synced Meta catalog version directly. The Machine
+// decodes no definition, and records the catalog version in the applied record
+// of the same batch as the entry so a View reads the data, LSN, and catalog
+// version of one state.
 package statemachine
 
 import (
@@ -188,9 +190,10 @@ func (m *Machine) CatalogVersion() logentry.LSN { return m.catalog }
 // the entry to the Table / State layer as one batch, with the end of each
 // stream that the entry appends to, and an applied record that names lsn,
 // the leader time of the entry, and the catalog version after the entry:
-// lsn when a mutation of the entry changes the catalog, as
-// logentry.ChangesCatalog tells, and the catalog version before the entry
-// when none does. Then Apply publishes lsn to the Views.
+// e.CatalogVersion when e.CatalogVersion > 0, lsn when e.CatalogVersion == 0
+// and a mutation of the entry changes the catalog as logentry.ChangesCatalog
+// tells, and the catalog version before the entry otherwise. Then Apply
+// publishes lsn to the Views.
 //
 // Apply fails, and leaves the state as it is, when lsn does not follow, when
 // data is not an entry that this build can apply, when the leader time goes
@@ -222,7 +225,10 @@ func (m *Machine) Apply(lsn logentry.LSN, data []byte) error {
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
 	}
 	r := record{lsn: lsn, leaderTime: e.LeaderTime, catalog: m.catalog}
-	if slices.ContainsFunc(e.Mutations, logentry.ChangesCatalog) {
+	switch {
+	case e.CatalogVersion > 0:
+		r.catalog = e.CatalogVersion
+	case slices.ContainsFunc(e.Mutations, logentry.ChangesCatalog):
 		r.catalog = lsn
 	}
 	record, err := r.encode()

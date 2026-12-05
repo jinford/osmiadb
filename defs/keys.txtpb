@@ -232,4 +232,11 @@ kinds {
   encodings: "opaque"
   class: KEY_CLASS_DATA
 }
+kinds {
+  name: "shard_map"
+  tag: "17"
+  value: "The shard placement map: epoch, virtual bucket ranges, and tenant pins"
+  description: "The shard placement map of the cluster. Meta has one key of this kind"
+  class: KEY_CLASS_DATA
+}
 retired: "reclaim"
