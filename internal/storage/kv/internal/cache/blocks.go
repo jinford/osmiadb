@@ -7,14 +7,17 @@ import (
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 )
 
-// Key names a block: the file that holds it, the offset of the block in the
-// file, and the kind of the block, which the caller chooses. The read
-// function of a caller can check the bytes as a block of the kind, so that a
-// hit needs no check. The bytes at one offset that are read as two kinds are
-// two blocks, so a hit never returns bytes that were checked as another kind.
+// Key names a block: the store that holds the file, the file that holds the
+// block, the offset of the block in the file, and the kind of the block, which
+// the caller chooses. The Store separates blocks of files with identical names
+// across stores. The read function of a caller can check the bytes as a block
+// of the kind, so that a hit needs no check. The bytes at one offset that are
+// read as two kinds are two blocks, so a hit never returns bytes that were
+// checked as another kind.
 type Key struct {
-	File   base.FileName
 	Offset int64
+	Store  uint32
+	File   base.FileName
 	Kind   uint8
 }
 

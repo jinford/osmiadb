@@ -11,7 +11,8 @@ import (
 
 // openFile is a file that Files opened or opens.
 type openFile struct {
-	name base.FileName
+	owner *Files
+	name  base.FileName
 	// done is closed when the open ends. r and err are its result.
 	done chan struct{}
 	r    *disk.Reader
@@ -22,25 +23,138 @@ type openFile struct {
 	// evicted says that the file left the map: it closes on its last
 	// Release.
 	evicted bool
-	// prev and next link the files that no reader uses, from the most
-	// recently used.
+	// prev and next link the files in the pool LRU that no reader uses, from
+	// the most recently used.
 	prev, next *openFile
 }
 
-// Files keeps files open through a disk.FS, within a limit of the number of
-// open files. It is safe for concurrent use.
-type Files struct {
-	fs  *disk.FS
-	dir string
+// FilePool bounds the total number of open files across attached stores in
+// one LRU list. It is safe for concurrent use.
+type FilePool struct {
 	max int
 
-	mu    sync.Mutex
-	files map[base.FileName]*openFile
-	// unused lists the open files that no reader uses, from the most
-	// recently used (head) to the least recently used (tail).
+	mu sync.Mutex
+	// unused lists the open files across all stores that no reader uses, from
+	// the most recently used (head) to the least recently used (tail).
 	head, tail *openFile
-	// open is the number of open files.
-	open int
+	// open is the total number of open files across all attached stores.
+	open   int
+	stores map[*Files]struct{}
+}
+
+// NewFilePool returns a FilePool that keeps at most limit unused files open
+// across all attached stores.
+func NewFilePool(limit int) *FilePool {
+	return &FilePool{
+		max:    max(limit, 0),
+		stores: map[*Files]struct{}{},
+	}
+}
+
+// Attach creates a Files for the store id using fsys and dir, sharing the
+// pool's open-file limit.
+func (p *FilePool) Attach(store uint32, fsys *disk.FS, dir string) *Files {
+	f := &Files{
+		pool:  p,
+		store: store,
+		fs:    fsys,
+		dir:   dir,
+		files: map[base.FileName]*openFile{},
+	}
+	p.mu.Lock()
+	p.stores[f] = struct{}{}
+	p.mu.Unlock()
+	return f
+}
+
+// Count returns the total number of open files across the pool. It is above
+// the limit only while readers use more files than the limit.
+func (p *FilePool) Count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.open
+}
+
+// Close closes the files across all attached stores that no reader uses, and
+// evicts the others, so that they close on their last Release. It returns
+// the first error of a close.
+func (p *FilePool) Close() error {
+	p.mu.Lock()
+	var toClose []*openFile
+	for of := p.head; of != nil; of = p.head {
+		p.unlink(of)
+		of.owner.forget(of)
+		of.owner.open--
+		p.open--
+		toClose = append(toClose, of)
+	}
+	for f := range p.stores {
+		for _, of := range f.files {
+			f.forget(of)
+		}
+	}
+	clear(p.stores)
+	p.mu.Unlock()
+	var first error
+	for _, of := range toClose {
+		if err := of.r.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// trim takes the least recently used files out while more files are open
+// across the pool than the limit, and returns them so the caller closes them
+// after releasing p.mu.
+func (p *FilePool) trim() []*openFile {
+	var toClose []*openFile
+	for p.open > p.max && p.tail != nil {
+		of := p.tail
+		p.unlink(of)
+		of.owner.forget(of)
+		of.owner.open--
+		p.open--
+		toClose = append(toClose, of)
+	}
+	return toClose
+}
+
+func (p *FilePool) pushHead(of *openFile) {
+	of.prev, of.next = nil, p.head
+	if p.head != nil {
+		p.head.prev = of
+	} else {
+		p.tail = of
+	}
+	p.head = of
+}
+
+func (p *FilePool) unlink(of *openFile) {
+	if of.prev != nil {
+		of.prev.next = of.next
+	} else {
+		p.head = of.next
+	}
+	if of.next != nil {
+		of.next.prev = of.prev
+	} else {
+		p.tail = of.prev
+	}
+	of.prev, of.next = nil, nil
+}
+
+// Files keeps files open for one store through its disk.FS, sharing a
+// FilePool's limit on the number of open files. It is safe for concurrent use.
+type Files struct {
+	pool  *FilePool
+	store uint32
+	fs    *disk.FS
+	dir   string
+
+	// files and open are guarded by pool.mu.
+	files map[base.FileName]*openFile
+	open  int
 
 	// onWait, when set, is called when a reader starts to wait for the open
 	// of another reader. Only tests set it.
@@ -50,14 +164,14 @@ type Files struct {
 // NewFiles returns a Files that opens the files of the directory dir of fsys,
 // and keeps at most limit files open that no reader uses.
 func NewFiles(fsys *disk.FS, dir string, limit int) *Files {
-	return &Files{fs: fsys, dir: dir, max: max(limit, 0), files: map[base.FileName]*openFile{}}
+	return NewFilePool(limit).Attach(0, fsys, dir)
 }
 
-// Count returns the number of open files. It is above the limit only while
-// readers use more files than the limit.
+// Count returns the number of open files of this store. It is above the
+// pool's limit only while readers use more files than the limit.
 func (f *Files) Count() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.pool.mu.Lock()
+	defer f.pool.mu.Unlock()
 	return f.open
 }
 
@@ -74,34 +188,37 @@ type File struct {
 func (h *File) Reader() *disk.Reader { return h.of.r }
 
 // Release tells Files that the reader no longer reads the file, and makes h
-// the zero File. When the file is then unused and more files are open than
-// the limit, or the file was evicted, Release closes it, and returns the
-// error of the close. Release of the zero File does nothing.
+// the zero File. When the file is then unused and more files are open across
+// the pool than the limit, or the file was evicted, Release closes it, and
+// returns the error of closing a file owned by this Files. Release of the zero
+// File does nothing.
 func (h *File) Release() error {
 	f, of := h.f, h.of
 	*h = File{}
 	if f == nil {
 		return nil
 	}
-	f.mu.Lock()
+	p := f.pool
+	p.mu.Lock()
 	if of.refs <= 0 {
-		f.mu.Unlock()
+		p.mu.Unlock()
 		panic("cache: Release of a file that the File no longer holds")
 	}
 	of.refs--
 	if of.refs > 0 {
-		f.mu.Unlock()
+		p.mu.Unlock()
 		return nil
 	}
 	if of.evicted {
 		f.open--
-		f.mu.Unlock()
+		p.open--
+		p.mu.Unlock()
 		return of.r.Close()
 	}
-	f.pushHead(of)
-	toClose := f.trim()
-	f.mu.Unlock()
-	return closeAll(toClose)
+	p.pushHead(of)
+	toClose := p.trim()
+	p.mu.Unlock()
+	return closeEvicted(f, toClose)
 }
 
 // Open returns the open file of name. When the file is not open, Open opens
@@ -109,19 +226,20 @@ func (h *File) Release() error {
 // Open waits for that open, and returns its file or its error. An error of
 // the open is not kept: the next Open of the name opens the file again.
 func (f *Files) Open(name base.FileName) (File, error) {
-	f.mu.Lock()
+	p := f.pool
+	p.mu.Lock()
 	if of := f.files[name]; of != nil {
 		if of.r != nil {
 			if of.refs == 0 {
-				f.unlink(of)
+				p.unlink(of)
 			}
 			of.refs++
-			f.mu.Unlock()
+			p.mu.Unlock()
 			return File{f: f, of: of}, nil
 		}
 		of.refs++
 		onWait := f.onWait
-		f.mu.Unlock()
+		p.mu.Unlock()
 		if onWait != nil {
 			onWait(name)
 		}
@@ -131,9 +249,9 @@ func (f *Files) Open(name base.FileName) (File, error) {
 		}
 		return File{f: f, of: of}, nil
 	}
-	of := &openFile{name: name, done: make(chan struct{}), refs: 1}
+	of := &openFile{owner: f, name: name, done: make(chan struct{}), refs: 1}
 	f.files[name] = of
-	f.mu.Unlock()
+	p.mu.Unlock()
 
 	returned := false
 	defer func() {
@@ -142,29 +260,30 @@ func (f *Files) Open(name base.FileName) (File, error) {
 		}
 		// The open panicked. The readers that wait get an error, and the
 		// panic goes on in this goroutine.
-		f.mu.Lock()
+		p.mu.Lock()
 		f.forget(of)
 		of.err = fmt.Errorf("cache: the open of the file %s panicked", name)
-		f.mu.Unlock()
+		p.mu.Unlock()
 		close(of.done)
 	}()
 	r, err := f.fs.Open(filepath.Join(f.dir, name.String()))
 	returned = true
 
-	f.mu.Lock()
+	p.mu.Lock()
 	if err != nil {
 		f.forget(of)
 		of.err = err
-		f.mu.Unlock()
+		p.mu.Unlock()
 		close(of.done)
 		return File{}, err
 	}
 	of.r = r
 	f.open++
-	toClose := f.trim()
-	f.mu.Unlock()
+	p.open++
+	toClose := p.trim()
+	p.mu.Unlock()
 	close(of.done)
-	if cerr := closeAll(toClose); cerr != nil {
+	if cerr := closeEvicted(f, toClose); cerr != nil {
 		// The failed close broke the disk.FS. A close in Release returns
 		// its first error too.
 		h := File{f: f, of: of}
@@ -180,42 +299,47 @@ func (f *Files) Open(name base.FileName) (File, error) {
 // readers use the file, or wait for its open, it closes on the last Release.
 // Evict returns the error of the close.
 func (f *Files) Evict(name base.FileName) error {
-	f.mu.Lock()
+	p := f.pool
+	p.mu.Lock()
 	of := f.files[name]
 	if of == nil {
-		f.mu.Unlock()
+		p.mu.Unlock()
 		return nil
 	}
 	f.forget(of)
 	if of.refs > 0 {
-		f.mu.Unlock()
+		p.mu.Unlock()
 		return nil
 	}
-	f.unlink(of)
+	p.unlink(of)
 	f.open--
-	f.mu.Unlock()
+	p.open--
+	p.mu.Unlock()
 	return of.r.Close()
 }
 
-// Close closes the files that no reader uses, and evicts the others, so that
-// they close on their last Release. It returns the first error of a close.
+// Close closes the files of this store that no reader uses, evicts the others
+// so that they close on their last Release, and detaches this store from its
+// FilePool. It returns the first error of a close.
 func (f *Files) Close() error {
-	f.mu.Lock()
-	var toClose []*disk.Reader
-	for of := f.head; of != nil; of = f.head {
-		f.unlink(of)
-		f.forget(of)
-		f.open--
-		toClose = append(toClose, of.r)
-	}
+	p := f.pool
+	p.mu.Lock()
+	var toClose []*openFile
 	for _, of := range f.files {
 		f.forget(of)
+		if of.refs == 0 && of.r != nil {
+			p.unlink(of)
+			f.open--
+			p.open--
+			toClose = append(toClose, of)
+		}
 	}
-	f.mu.Unlock()
-	return closeAll(toClose)
+	delete(p.stores, f)
+	p.mu.Unlock()
+	return closeEvicted(f, toClose)
 }
 
-// forget takes of out of the map, so that it closes on its last Release.
+// forget takes of out of the store's map, so that it closes on its last Release.
 func (f *Files) forget(of *openFile) {
 	if f.files[of.name] == of {
 		delete(f.files, of.name)
@@ -223,52 +347,15 @@ func (f *Files) forget(of *openFile) {
 	of.evicted = true
 }
 
-// trim takes the least recently used files out while more files are open
-// than the limit, and returns their readers, which the caller closes after
-// it lets go of the lock.
-func (f *Files) trim() []*disk.Reader {
-	var toClose []*disk.Reader
-	for f.open > f.max && f.tail != nil {
-		of := f.tail
-		f.unlink(of)
-		f.forget(of)
-		f.open--
-		toClose = append(toClose, of.r)
-	}
-	return toClose
-}
-
-// closeAll closes each reader, and returns the first error.
-func closeAll(rs []*disk.Reader) error {
+// closeEvicted closes each evicted reader, and returns the first error for a
+// file owned by caller. Errors from closing files owned by sibling stores
+// break only those owning stores' disk.FS without failing caller's operation.
+func closeEvicted(caller *Files, entries []*openFile) error {
 	var first error
-	for _, r := range rs {
-		if err := r.Close(); err != nil && first == nil {
+	for _, of := range entries {
+		if err := of.r.Close(); err != nil && of.owner == caller && first == nil {
 			first = err
 		}
 	}
 	return first
-}
-
-func (f *Files) pushHead(of *openFile) {
-	of.prev, of.next = nil, f.head
-	if f.head != nil {
-		f.head.prev = of
-	} else {
-		f.tail = of
-	}
-	f.head = of
-}
-
-func (f *Files) unlink(of *openFile) {
-	if of.prev != nil {
-		of.prev.next = of.next
-	} else {
-		f.head = of.next
-	}
-	if of.next != nil {
-		of.next.prev = of.prev
-	} else {
-		f.tail = of.prev
-	}
-	of.prev, of.next = nil, nil
 }
