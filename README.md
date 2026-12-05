@@ -4,89 +4,310 @@ English | [日本語](README.ja.md)
 
 *Pronounced /ˈɑːzmiə ˌdiːˈbiː/.*
 
-**Your database and your message queue, in one transaction.**
+**Your database, job queue, and scheduler — built for multi-tenant apps.**
 
-Save data and send events in the same commit. You do not need an outbox, a CDC pipeline, or a separate message broker.
-
-Usually, the database and the message broker are separate systems. If your application saves data and then publishes an event, a crash between the two steps can lose the event, or send an event for data that was never saved. Teams prevent this with an outbox table and a relay or CDC pipeline. In OsmiaDB, events are part of the transaction. If the transaction rolls back, its events are discarded. If it commits, its events are stored and will be delivered, even if no consumer is online.
-
-Because your data and your events live in one database, OsmiaDB can draw one tenant boundary through both. This makes OsmiaDB multi-tenant native. A transaction for one tenant reads and writes only that tenant's rows and events. Events are delivered fairly between tenants, so a busy tenant does not hold up the others.
+Save data, publish events, and schedule future work in one atomic transaction. Declare tables, indexes, streams, consumers, schedules, and permissions in one SQL schema. Start with a single zero-config binary — with official migrations, backups, and SDKs built in — and scale out just by adding servers.
 
 > [!WARNING]
-> OsmiaDB has no stable release yet. Until the first stable release, the design, the SQL, and the APIs can change.
+> OsmiaDB is under active development and has no stable release yet. Until the first stable release, the design, SQL, and APIs can change. See [Status](#status) and the [roadmap](docs/roadmap.ja.md).
 
-## Features
+```mermaid
+flowchart TB
+  subgraph before["Typical multi-tenant app stack"]
+    direction LR
+    A1["App & Workers"] --> DB["OLTP DB + Outbox"]
+    DB --> CDC["Relay / CDC"]
+    CDC --> MQ["Queue + DLQ"]
+    MQ --> A1
+    CR["Cron / Scheduler"] --> A1
+    DB -. "sync" .-> AN["Analytics DB"]
+  end
 
-### Data and events in one transaction
+  subgraph after["With OsmiaDB"]
+    direction LR
+    A2["App & Workers (Official SDK)"] <-->|"gRPC / HTTP+JSON (1 tenant, 1 atomic TX)"| BIN
+    subgraph BIN["osmia — one binary, one tenant boundary"]
+      direction TB
+      S1["Tables & Indexes (with TTL)"]
+      S2["Streams, Timers & Schedules"]
+      S3["Append-Only Columnar"]
+      S4["CLI, Migrations & S3 Backups"]
+    end
+  end
+```
 
-* **Process each event exactly once.** Mark an event as done in the same transaction that updates your data.
-* **Retries and dead letters built in.** Failed events are retried with backoff. Events that keep failing go to a dead letter queue, where you can inspect them with SQL and send them again.
-* **Timers.** Schedule an event for later, such as a payment deadline, and cancel it if it is no longer needed.
+## What disappears from your stack
 
-### Tenants are built in
+| Plumbing you usually maintain | Built into OsmiaDB |
+| --- | --- |
+| Outbox table, CDC / Debezium, separate broker, and DLQ admin tools | `EMIT` and `ACK` in one transaction, plus retries, ordering keys, and SQL-queryable DLQ |
+| Separate cron service, delayed job queue, and cleanup scripts | `SCHEDULE` (with manual `TRIGGER`), `VISIBLE AFTER`, and row/column `TTL` |
+| `WHERE tenant_id = ?`, noisy-neighbor guards, and manual sharding | `TENANT BY` isolation, built-in per-tenant fairness and quotas, and automatic sharding |
+| Separate analytics DB for in-app dashboards and audit logs | Built-in `APPEND ONLY` columnar tables with automatic `TTL` |
+| Slow `OFFSET` queries and hand-rolled cursor pagination | Native forward and backward cursor pagination on every query |
+| Composite-index explosion, query-plan surprises, and index hints | Single-column `INDEX (<column>)` declared in `CREATE TABLE`, combined automatically at read time |
+| Third-party migration tools, backup sidecars, and `sleep` tests | One `osmia` binary with `osmia migrate`, S3 backups, and a virtual clock |
 
-* **Isolation that you cannot forget.** Declare the tenant column once. A transaction for a tenant can only read and write that tenant's data. Access to all tenants at once needs a separate privilege. An access token can be bound to one tenant.
-* **Fairness between tenants.** You can limit how many events of one tenant are processed at the same time, and how much storage one tenant uses.
-* **Per-tenant numbering and constraints.** Auto-increment numbers start from 1 for each tenant, so invoice numbers look natural to each customer. Unique constraints apply within each tenant.
-* **Tenant operations in one statement.** Delete everything about a tenant, including their events. Replay the events of one tenant to rebuild their data. See queue lag and failures for each tenant.
-* **No per-tenant setup.** Adding a tenant needs no new tables, queues, or workers. Idle tenants cost nothing, so millions of tenants are fine.
+## Core building blocks
 
-### Easy to run
+OsmiaDB organizes everything into five first-class objects inside SQL namespaces (`SCHEMA`), while isolation runs across all of them by tenant.
 
-* **Safe client retries.** Retry a request after a network error without doing it twice.
-* **One binary, no configuration.** Continuous backups to S3-compatible storage.
+| Object | Role | What you use it for |
+| --- | --- | --- |
+| **Table** (`CREATE TABLE`) | Current state | Mutable app data with primary keys, `REF` links, constraints, and optional row/column `TTL` |
+| **Append-Only Table** (`CREATE APPEND ONLY TABLE`) | Historical facts | Immutable audit logs, activity history, and dashboard metrics stored in columnar format with `TTL` |
+| **Stream** (`CREATE STREAM`) | Async actions | Durable event logs for domain events, background jobs, and delayed reminders (`EMIT`, `VISIBLE AFTER` / `AT`) |
+| **Consumer** (`CREATE CONSUMER`) | Delivery worker group | Subscribes to a Stream with retries, `ORDERING KEY` serialization, per-tenant fairness, and a built-in DLQ |
+| **Schedule** (`CREATE SCHEDULE`) | Recurring trigger | Fires cron-based events into a Stream on schedule, with `PAUSE` / `RESUME` and manual `TRIGGER SCHEDULE` |
 
-## Example
+A `SCHEMA` groups objects by domain (such as `app`), while a **tenant** is any boundary you want to isolate — a user account, a game player, a workspace, a shop, a project, an AI agent, or an organization. `TENANT BY` isolates every table, history table, and stream in that tenant, and millions of idle tenants cost nothing.
 
-Declare the tenant column once.
+## Everything declared in SQL
+
+### 1. Define your whole backend in `schema.sql`
+
+Tables, relationships, indexes, history tables, event streams, consumers, schedules, and permissions are all declared as SQL DDL. You do not maintain separate queue YAML, cron configs, or external migration tools.
 
 ```sql
-CREATE TABLE invoices (
+-- Current state: regular tables isolated per tenant
+CREATE TABLE projects (
   tenant_id STRING,
-  id        INT64 AUTO_INCREMENT,   -- starts from 1 for each tenant
-  status    STRING,
+  id        UUID DEFAULT uuidv7(),
+  name      STRING,
   PRIMARY KEY (id)
 ) TENANT BY tenant_id;
 
-CREATE STREAM payment_events;
-CREATE STREAM domain_events;
-CREATE CONSUMER invoice_updater ON payment_events (filter = 'payment.succeeded');
+CREATE TABLE tasks (
+  tenant_id  STRING,
+  id         UUID DEFAULT uuidv7(),
+  number     INT64 AUTO_INCREMENT,   -- starts from 1 for each tenant
+  project    REF(projects),          -- declared link to projects (indexed automatically)
+  title      STRING,
+  status     STRING DEFAULT 'OPEN',
+  created_at TIMESTAMP DEFAULT NOW(),
+  ...
+  PRIMARY KEY (id),
+  UNIQUE (number),
+  INDEX (status),                    -- single-column index (no name, no ASC/DESC)
+  INDEX (created_at)
+) TENANT BY tenant_id;
+
+CREATE TABLE subtasks (
+  tenant_id STRING,
+  task      REF(tasks),              -- declared link to parent task
+  seq       INT64,
+  title     STRING,
+  done      BOOL DEFAULT FALSE,
+  PRIMARY KEY (task, seq)
+) TENANT BY tenant_id;
+
+-- Historical facts: append-only columnar table with automatic TTL cleanup
+CREATE APPEND ONLY TABLE activity_logs (
+  tenant_id   STRING,
+  occurred_at TIMESTAMP DEFAULT NOW(),
+  task_id     UUID,
+  action      STRING,
+  TIME INDEX (occurred_at),
+  INDEX (task_id)
+) TENANT BY tenant_id
+TTL occurred_at + INTERVAL '180 days';
+
+-- Async actions: durable event streams and a consumer for background workers
+CREATE STREAM task_events;
+CREATE STREAM notifications;
+CREATE CONSUMER task_worker ON task_events (filter = 'task.complete');
+
+-- Recurring trigger: emits a daily event into notifications on a cron schedule
+CREATE SCHEDULE daily_digest ON notifications (
+  cron      = '0 9 * * *',
+  time_zone = 'Asia/Tokyo',
+  type      = 'digest.daily'
+);
 ```
 
-A worker receives a `payment.succeeded` event for a tenant. It marks the invoice as paid, sends `invoice.paid`, and marks the received event as done. All three happen together, or none of them do. The transaction cannot touch the data of any other tenant.
+### 2. Save data, emit events, and process jobs in one transaction
+
+When your app creates a task, it saves the row, emits an event, and schedules a 7-day reminder in one transaction. All three commit together, or none of them do. The transaction is scoped to `tenant_42`, so it cannot touch any other tenant's data.
 
 ```sql
 BEGIN FOR TENANT 'tenant_42';
-  UPDATE invoices SET status = 'PAID' WHERE id = 7;
-  EMIT INTO domain_events TYPE 'invoice.paid' PAYLOAD ?;
-  ACK ?;  -- the received payment.succeeded event
+  INSERT INTO tasks (project, title) VALUES (?, ?);
+  EMIT INTO notifications TYPE 'task.created' PAYLOAD ?;
+  EMIT INTO notifications TYPE 'task.remind' PAYLOAD ?
+    VISIBLE AFTER INTERVAL '7 days';
 COMMIT;
 ```
 
-When the customer leaves, delete everything about them.
+Background workers get the same guarantee when consuming events. A worker updates the tenant's data, appends an activity log, and marks the received event done (`ACK`) in the same commit. If anything fails, nothing is written and the event retries automatically.
 
 ```sql
-PURGE TENANT 'tenant_42';
+BEGIN FOR TENANT 'tenant_42';
+  UPDATE tasks SET status = 'DONE' WHERE id = ?;
+  INSERT INTO activity_logs (task_id, action) VALUES (?, 'completed');
+  ACK ?;  -- marks the received event as done using its receipt
+COMMIT;
 ```
 
-## Scope
+### 3. Read related rows without `JOIN`, and paginate natively
 
-OsmiaDB is a database for OLTP workloads. The target is up to a few hundred GB of data per instance and thousands of writes per second.
+Because `tasks.project` is declared as `REF(projects)` and `subtasks.task` is declared as `REF(tasks)`, you follow links with `.` and fetch child rows with `ARRAY(SELECT ...)`. OsmiaDB checks referential integrity and maintains reverse indexes for `REF` columns automatically.
 
-OsmiaDB is not compatible with PostgreSQL or MySQL clients. You connect with gRPC or HTTP/JSON.
+```sql
+SELECT t.number,
+       t.project.name AS project_name,
+       ARRAY(
+         SELECT s.title, s.done
+         FROM subtasks AS s
+         WHERE s.task = t.id
+         ORDER BY s.seq
+       ) AS subtasks
+FROM tasks AS t
+WHERE t.status = 'OPEN'
+ORDER BY t.number DESC;
+```
+
+Pass `page_size` and `page_token` to the same query to get native forward and backward cursor pagination (`next_page_token` and `prev_page_token`). You never write `OFFSET` or manual keyset `WHERE` clauses.
+
+### 4. Three clear ways to handle time
+
+OsmiaDB separates time-based work into three dedicated features so you always have the right tool:
+
+| What you want to do | Feature | Why it fits |
+| --- | --- | --- |
+| Delete expired rows or wipe PII columns after N days | Row `TTL` and Column `TTL` | Runs automatically in the database with zero worker code (for example, expire sessions or clear `address` 90 days after shipping while keeping the order row) |
+| Schedule a per-user or per-record deadline or reminder | `EMIT ... VISIBLE AFTER` / `VISIBLE AT` | Commits atomically with your tenant data and can be canceled with `CANCEL` |
+| Run a system-wide recurring job (daily digest, cleanup) | `CREATE SCHEDULE` | Fires reliably without external cron or distributed locks, and supports `PAUSE` / `RESUME` during maintenance |
+
+Need to test a scheduled job during development, verify a deploy, or backfill a past date? Fire any schedule on demand:
+
+```sql
+TRIGGER SCHEDULE daily_digest;
+TRIGGER SCHEDULE daily_digest AT TIMESTAMP '2026-03-31 09:00:00Z';
+```
+
+## Built for everyday development and operations
+
+### One binary, zero configuration
+
+* **Everything in `osmia`.** The server, interactive SQL shell, migration engine, backup restore, DLQ tools, and cluster admin commands live in one binary.
+* **Safe defaults out of the box.** Start with no config file. OsmiaDB sizes its memory limit to 75% of the container limit on Linux, reloads TLS certificates automatically, and serves gRPC, HTTP/JSON, `/metrics`, `/healthz`, and `/readyz` on one port.
+* **Built-in backups and safe upgrades.** Stream continuous backups to S3-compatible storage and restore with `osmia restore`. Upgrades start in compatibility mode so you can roll back safely until you run `osmia finalize`.
+* **Built-in observability.** Inspect tables, streams, consumer lag, schedules, running queries, and cluster state through `system.*` views and Prometheus metrics.
+
+### Official migrations, official SDK, and fast tests
+
+* **Declarative schema migrations.** Edit `schema.sql`, generate a migration with `osmia migrate diff`, verify it in CI with `osmia migrate validate`, and apply it with `osmia migrate up`. Diff and validation run the real engine in memory without starting a server.
+* **Official SDK (`osmiadb`).** Automatic idempotency keys, jittered retries, consumer flow control, automatic lease extension for long-running jobs, and graceful shutdown come built in.
+* **Instant tests for time-based workflows.** Start `osmia --in-memory` in integration tests and advance its virtual clock (`AdvanceClock`) to test 30-day reminders, schedules, TTLs, and retry timeouts in milliseconds.
+
+### Simple, predictable queries and indexes
+
+* **No composite indexes, no column-order rules, no `ASC`/`DESC`.** Declare `INDEX (<column>)` inside `CREATE TABLE` on each column you filter or sort by. OsmiaDB combines single-column indexes automatically (`AND`, `OR`, `NOT`, and `ORDER BY`) — so list screens with arbitrary filter and sort combinations stay fast without maintaining dozens of composite indexes.
+* **Predictable plans with practical index features.** Index usage follows strictly from your SQL and schema, never from shifting table statistics, so you never need index hints. `REF` links get automatic indexes, `Array(T)` columns support multi-valued indexes, and `STORED` generated columns let you index JSON fields or enforce conditional uniqueness (such as unique `email` only for active users).
+* **Native cursor pagination.** Every ordered `SELECT` supports `page_size` and opaque `page_token` cursors in both directions. OsmiaDB appends a tie-breaker key automatically and keeps tokens valid even if rows are deleted or indexes change.
+
+### Reliable background jobs built in
+
+* **Serial when order matters, parallel otherwise.** Attach an `ORDERING KEY` (such as an order ID) to process events for the same entity one at a time while keeping other entities running in parallel. You do not need external distributed locks.
+* **Built-in lease protection against duplicate runs.** Each delivery carries a lease that the official SDK extends automatically while your handler is running. If a worker stalls and its lease expires, its late `ACK` is rejected so it cannot overwrite or duplicate work redelivered to another worker.
+* **Retries, DLQ management, and replay out of the box.** Failed events retry automatically with backoff and move to a dead letter queue after the retry limit. Inspect failures with standard SQL (`dead_letters()`), re-queue them with `REDRIVE` or `osmia dlq`, or replay a tenant's events from an earlier point with `SEEK`.
+
+### Multi-tenancy built in from day one
+
+* **Isolation you cannot forget.** Declare `TENANT BY` once. A tenant transaction can read and write only that tenant's rows, history, and events. Cross-tenant reads require a dedicated privilege, and cross-tenant write transactions are disallowed.
+* **Per-tenant numbering and constraints.** `AUTO_INCREMENT` starts from 1 for each tenant, and `UNIQUE` constraints apply within each tenant.
+* **Built-in noisy-neighbor protection.** Because event delivery, concurrency limits, and storage caps are managed per tenant inside the database, a traffic spike from one heavy tenant does not starve or block everyone else. You do not have to build per-tenant queues, custom fair schedulers, or throttling glue in your app.
+* **Zero cost for idle tenants.** Adding a tenant creates no tables, queues, or workers, so millions of idle tenants cost nothing.
+* **One-statement tenant cleanup.** When a user or organization leaves, `PURGE TENANT 'tenant_42'` deletes all of their rows, history, and events together.
+
+## Start with one server, scale by adding nodes
+
+* **Automatic sharding by tenant.** As your data and tenants grow, OsmiaDB automatically partitions, splits, and rebalances shards by tenant. Your application never thinks about shard keys, shard maps, or manual resharding.
+* **Scale just by adding nodes.** Start with 1 server. Grow to 3 servers for 3-way replication and automatic failover, then keep adding servers (4, 5, 6, ...) to scale throughput and storage. Once you have 3 or more nodes, you do not need an odd number of nodes.
+* **No load balancer required.** Connect your app directly to any node (or place a load balancer in front if you prefer). Every node routes each request to the right shard automatically.
+* **Isolate heavy tenants on demand.** If one large team or account outgrows shared shards, move them onto a dedicated shard with one command (`ALTER CLUSTER PIN TENANT 'tenant_large'`) without changing a line of app code.
+
+## Guarantees, trade-offs, and fit
+
+### Clear guarantees
+
+* **No race-condition surprises or row locks.** Every transaction is Serializable and durable across crashes. You do not choose isolation levels or write `SELECT ... FOR UPDATE`.
+* **Safe client retries.** Retrying a transaction with an idempotency key after a network error never executes it twice.
+* **Clear boundary for side effects.** Workflows inside OsmiaDB run effectively once. External calls (such as third-party APIs) are At-Least-Once, and the application owns external idempotency.
+* **Stale workers cannot corrupt state.** Late `ACK`s after timeout and late `CANCEL`s after a timer fires are guaranteed to be rejected.
+* **Per-tenant ordering.** Events within one tenant are ordered cleanly, and events with the same `ORDERING KEY` run one at a time per consumer.
+
+Read the full contract in [Guarantees](docs/guarantees.ja.md).
+
+### Intentional trade-offs
+
+| Omitted feature | Why OsmiaDB leaves it out | What to use instead |
+| --- | --- | --- |
+| PostgreSQL / MySQL compatibility | Legacy protocols and dialects distort the tenant and event model | Native gRPC and HTTP/JSON APIs built for OsmiaDB |
+| `JOIN` and statistics-based optimizer | Shifting statistics cause sudden query-plan regressions in production | Declared `REF` links (`t.project.name`) and nested `ARRAY(SELECT ...)` |
+| `OFFSET` pagination | Deep offsets scan and discard growing numbers of rows | Native forward/backward cursor pagination (`page_size`, `page_token`) |
+| Weak isolation levels and row locks | Multiple isolation levels hide subtle concurrency bugs | Serializable transactions everywhere, and Streams for job distribution |
+| Triggers and stored procedures | Splitting logic between app and DB makes testing and debugging harder | Application workers driven by Streams and Schedules |
+| Petabyte-scale company-wide BI | Massive OLAP queries compete with OLTP predictability | Built-in `APPEND ONLY` tables for tenant dashboards; project via Streams for company-wide BI |
+
+Read the full rationale in [Design principles](docs/principles.ja.md) and [Non-goals](docs/non-goals.ja.md).
+
+### Where OsmiaDB fits
+
+OsmiaDB fits any application where state, history, and background work belong to independent per-tenant boundaries — whether a tenant is a user, a workspace, a shop, an AI agent, or an organization:
+
+* **Consumer and personal apps (`tenant` = user or player).** Personal finance, habit or study trackers, game player state and timed events, and member portals. Millions of idle accounts cost nothing, and `PURGE TENANT` deletes an account cleanly in one statement.
+* **Workspaces and storefronts (`tenant` = workspace, project, or shop).** Collaborative tools, booking platforms, and creator storefronts. Each workspace or shop gets per-tenant numbering from 1, built-in activity history, and one-command shard isolation (`PIN TENANT`) as large teams grow.
+* **AI agent and automation backends (`tenant` = user, agent, or project).** Agent state and memory, tool-execution queues with retries and DLQs, self-scheduled timers (`VISIBLE AFTER` / `CANCEL`), trace history with `TTL`, and noisy-neighbor protection so one runaway agent never stalls others.
+* **Business and team applications (`tenant` = company or organization).** Billing, CRM, HR, and operational workflows with strict tenant isolation from day one.
+
+### When not to use OsmiaDB
+
+* You need PostgreSQL wire compatibility, existing ORMs, or extensions such as PostGIS.
+* You need atomic writes across multiple tenants (such as account-to-account money transfers, cross-user flash-sale inventory contention, or global social timelines).
+* You need petabyte-scale ad-hoc analytics or company-wide BI queries across all data.
+
+## Built for the long run
+
+OsmiaDB puts **correctness and safety first**, then simplicity, then performance. Its architecture is structured in clean one-way layers so the scariest failure modes in a database — crashes, disk errors, clock jumps, and network faults — can be tested thoroughly on the exact engine you run in production.
+
+```mermaid
+flowchart TB
+  C["Client (gRPC / HTTP+JSON)"] --> API["1. API Layer (auth & routing)"]
+  API --> QP["2. Query & Execution (stateless SQL planning)"]
+  QP -->|"candidate writes"| CM["3. Coordination & Commit (conflict check, order, timestamps, IDs)"]
+  CM -->|"committed entries (exact values)"| LOG["4. Log & Consensus (WAL / Raft)"]
+  LOG -->|"apply in order"| ST["5. Storage & State (Tables · Columnar History · Streams — deterministic, no SQL re-execution)"]
+  QP <-. "consistent snapshot reads (bypass 3 & 4)" .-> ST
+  ST --> ENV["External Environment Layer (Disk · Clock · Network · S3 — isolated at the bottom)"]
+```
+
+Here is what this structure means for you in production:
+
+* **Failure cases are tested, not hoped away.** Because committed entries store exact values, storage applies them deterministically, and disk, clock, network, and S3 live behind one isolated layer at the bottom, OsmiaDB injects real crashes and I/O faults to verify every promise before shipping it. That same isolated clock is also what powers instant virtual-clock testing (`AdvanceClock`) in your own tests.
+* **Fast reads that stay out of the write path.** Snapshot reads go straight to the storage layer without passing through write coordination or the commit log.
+* **Upgrades without breaking your app.** Once stable, the `v1` API only adds new capabilities and never breaks existing clients. On-disk data migrates automatically from older releases, and upgrades stay rollback-safe until you run `osmia finalize` (see [Compatibility](docs/design/operations.ja.md#互換性)).
+* **Errors your code can handle cleanly.** Every error carries a stable reason code and structured metadata, so your application never has to parse error message text.
+
+## Why OsmiaDB & the name
+
+Relational databases are remarkably well-built, yet friction still remains between them and modern applications. First, there is a data-model mismatch: the nested structures, arrays, relationships, and append-only history an application naturally uses do not fit flat tables cleanly. Second, what an application actually needs — queues, outboxes, schedulers, dashboard history, and migrations — is scattered across separate tools, and very few databases treat multi-tenant isolation as a first-class concept from the start. OsmiaDB starts from the application developer's point of view. It is designed around one question: what database would we want to build on today so there is as little friction as possible between the app and the database?
+
+*Osmia* is a genus of bees that build their nests as a row of sealed cells in a tube, with a wall between each cell.
+
+## Status
+
+OsmiaDB is under active development and has no stable release yet. Check the [roadmap](docs/roadmap.ja.md) and [GitHub Milestones](https://github.com/osmiadb/osmia/milestones) for the full plan and live progress.
 
 ## Documentation
 
-* [Design documents](docs/README.md): the specification and the design.
-* [Roadmap](docs/roadmap.ja.md)
+* [Documentation map](docs/README.md): full specification and design documents.
+* [Guarantees](docs/guarantees.ja.md), [Design principles](docs/principles.ja.md), and [Non-goals](docs/non-goals.ja.md).
+* [Roadmap](docs/roadmap.ja.md): milestone order and verification criteria.
 
 ## Contributing
 
 OsmiaDB is not ready for code contributions yet. Questions and feedback on the design are welcome in [GitHub Issues](https://github.com/osmiadb/osmia/issues). The rules for issues are in [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Name
-
-Osmia is a genus of bees that build their nests as a row of cells in a tube, with a wall between each cell.
 
 ## License
 

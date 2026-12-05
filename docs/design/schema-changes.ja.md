@@ -24,7 +24,7 @@ ALTER STREAM <stream> SET (<項目> = <値>, ...);
 DDL と認証・権限の文は、**Meta Raft で実行する専用の一括トランザクション（`ExecuteTx`）**として確定する（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）。1 回の `ExecuteTx` に複数の DDL や認証・権限の文をまとめて原子的に確定できる。対話型トランザクション（`Transaction`）には書けず、**DDL（および認証・権限の文）と、テーブルや Stream に対するデータ DML も、同じトランザクションに混ぜられない**（混ぜた場合や `Transaction` で送った場合はエラー `INVALID_REQUEST` とする）。
 
 * **理由：** カタログは全シャード共通の Meta Raft に置き、データ行とイベントは各 Data Shard Raft に置く。両者を 1 つのトランザクションで原子的に確定するには 2 相コミット（2PC）が必要になる。また、`ExecuteTx` 専用にすることで、入口ノードがリクエスト受信時に全 SQL を見て Meta Raft 宛てであることを即座に判別でき、`BeginTx` 時のルーティングと `idempotency_key` の所属の曖昧さをなくせる。
-* 同じ DDL トランザクションの中の後の文からは、前の DDL による定義の変更が見える（例：`CREATE TABLE` の直後に、同じ DDL トランザクション内でそのテーブルへの `CREATE INDEX` を書ける）。
+* 同じ DDL トランザクションの中の後の文からは、前の DDL による定義の変更が見える（例：`CREATE TABLE` の直後に、同じ DDL トランザクション内でそのテーブルを参照する `REF` 付きの別テーブルや `ALTER TABLE` を書ける）。
 * 他のトランザクションからは、コミットするまで見えない。アボートした場合は、何も残らない。
 * **DDL の直後の別トランザクションでのデータ操作：** DDL トランザクションがコミットすると、サーバーは確定した `catalog_version` を応答ヘッダで返す（[gRPC サービス定義](api.ja.md#grpc-サービス定義)）。公式 SDK はこの `catalog_version` を記憶し、直後のデータトランザクションや `Query` に `min_catalog_version` として添付する。Data Shard は自分のローカルカタログが `min_catalog_version` 未満であれば Meta Raft から差分を取得して追いついてから実行するため、`CREATE TABLE` 完了直後の別トランザクションでの `INSERT` は確実に成功する。
 * **シャード間の段階的スキーマ遷移（Schema Lease）：** 既存行や索引に影響する DDL（列の削除、テーブルの削除、索引や制約の追加）は、Meta Raft がクラスタ内で同時に使用されるカタログ版を隣接する 2 版（`v` と `v+1`）以内に制限する Schema Lease（既定 10 秒）を用いて、`ABSENT → DELETE_ONLY → WRITE_ONLY → PUBLIC`（削除はその逆）の順に安全に遷移させる。
@@ -44,14 +44,12 @@ DDL と認証・権限の文は、**Meta Raft で実行する専用の一括ト�
 
 ```sql
 ALTER TABLE <テーブル> <操作> [IN BACKGROUND];
-ALTER INDEX <索引> ON <テーブル> REBUILD [IN BACKGROUND];
-DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 ```
 
 | `<操作>` | 内容 |
 | --- | --- |
 | `ADD COLUMN <列の定義>` | 列を足す。`<列の定義>` は `CREATE TABLE` と同じ |
-| `DROP COLUMN <列>` | 列を消す |
+| `DROP COLUMN <列>` | 列を消す（その列自身に設定された単一列索引および列の `TTL` も一緒に消す） |
 | `RENAME TO <名前>` | テーブルの名前を変える |
 | `RENAME COLUMN <列> TO <名前>` | 列の名前を変える |
 | `ALTER COLUMN <列> SET DEFAULT <式>` | 既定値を変える |
@@ -61,6 +59,9 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 | `ALTER COLUMN <列> ADD FIELD <フィールド> <型>` | `Struct` にフィールドを足す。足したフィールドは、最後のフィールドになる |
 | `ALTER COLUMN <列> RENAME FIELD <フィールド> TO <名前>` | フィールドの名前を変える |
 | `ALTER COLUMN <列> DROP FIELD <フィールド>` | フィールドを消す |
+| `ADD INDEX (<列>)` | 単一列の索引を足す |
+| `DROP INDEX (<列>)` | 単一列の索引を消す |
+| `REBUILD INDEX (<列>)` | 単一列の索引を、最新のキーの符号化の版で作り直す（通常テーブルのみ） |
 | `ADD [CONSTRAINT <名前>] UNIQUE (<列>, ...)` | ユニーク制約を足す |
 | `ADD [CONSTRAINT <名前>] CHECK (<条件>)` | `CHECK` 制約を足す |
 | `DROP CONSTRAINT <名前>` | ユニーク制約または `CHECK` 制約を消す |
@@ -71,9 +72,9 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 | `ALTER COLUMN <列> DROP TTL` | 通常テーブルの列の TTL を解除する |
 
 * 1 つの `ALTER TABLE` に書ける操作は 1 つとする。
-* Append-Only テーブルでは、`ADD COLUMN`（`Nullable`、または定数・`NOW()` の `DEFAULT` 付き）、`DROP COLUMN`、`RENAME TO`、`RENAME COLUMN`、`ALTER COLUMN ... SET DEFAULT / DROP DEFAULT / SET DATA TYPE`（`Nullable` 化、`DECIMAL` 桁拡張、`TIMESTAMP` タイムゾーン変更）、`ADD / DROP CHECK`、`SET TTL`、`DROP TTL`、および単一列等価検索用の `CREATE INDEX` / `DROP INDEX` を行える。`TIME INDEX` の列は変更・削除できず、主キー・ユニーク制約・`AUTO_INCREMENT` は追加できない（[Append-Only テーブル](tables.ja.md#append-only-テーブル)）。Append-Only テーブルの索引は KV キー符号化の版を持たないため、`ALTER INDEX ... REBUILD` は行えない（`INVALID_REQUEST`）。
+* Append-Only テーブルでは、`ADD COLUMN`（`Nullable`、または定数・`NOW()` の `DEFAULT` 付き）、`DROP COLUMN`、`RENAME TO`、`RENAME COLUMN`、`ALTER COLUMN ... SET DEFAULT / DROP DEFAULT / SET DATA TYPE`（`Nullable` 化、`DECIMAL` 桁拡張、`TIMESTAMP` タイムゾーン変更）、`ADD / DROP CHECK`、`SET TTL`、`DROP TTL`、および単一列等価検索用の `ADD INDEX (<列>)` / `DROP INDEX (<列>)` を行える。`TIME INDEX` の列は変更・削除できず、主キー・ユニーク制約・`AUTO_INCREMENT` は追加できない（[Append-Only テーブル](tables.ja.md#append-only-テーブル)）。Append-Only テーブルの索引は KV キー符号化の版を持たないため、`REBUILD INDEX (<列>)` は行えない（`INVALID_REQUEST`）。
 * `<フィールド>` は、列の型の中の `Struct` のフィールドを、`address.city` のように、`.` で区切った名前の並びで指す。`Array` の要素と `Map` の値の `Struct` は、名前を書かずに通る。たとえば、`Array(Struct(...))` の列では、要素の `Struct` のフィールドを、そのフィールドの名前で指す。
-* `ALTER INDEX ... REBUILD` は、索引を、最新のキーの符号化の版で作り直す。作り直しの規則は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
+* `REBUILD INDEX (<列>)` は、その列の索引を、最新のキーの符号化の版で作り直す。作り直しの規則は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
 * `IN BACKGROUND` は、バックグラウンドで処理する操作にだけ書ける。それ以外の操作に書いた場合はエラー（`INVALID_REQUEST`）とする。
 
 すべての変更はオンラインで行い、書き込みを止めない。
@@ -118,13 +119,13 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 
 列は、主キー、`TENANT BY`、`TIME INDEX`、索引、ユニーク制約、`CHECK` 制約、生成列の式、および行・列の `TTL` の式から参照される。参照されている列への操作は、次のとおりとする。
 
-| 操作 | 主キーの列、`TENANT BY` の列、`TIME INDEX` の列 | 索引、ユニーク制約、`CHECK` 制約、生成列、または `TTL` の式が参照する列 |
+| 操作 | 主キーの列、`TENANT BY` の列、`TIME INDEX` の列 | ユニーク制約、`CHECK` 制約、生成列、または他の列・テーブルの `TTL` の式が参照する列 |
 | --- | --- | --- |
 | `DROP COLUMN` | できない | エラー（`DEPENDENTS_EXIST`）とする。参照しているものを、先に削除する |
 | `RENAME COLUMN` | できる | できる。参照しているものは、名前を変えた列を参照し続ける |
-| 型の変更 | `NULL` を許すようには、変えられない | 変更の後で、生成列、`CHECK` 制約、または `TTL` の式・置換値が型の規則に合わなくなる場合は、エラー（`DEPENDENTS_EXIST`）とする |
+| 型の変更 | `NULL` を許すようには、変えられない | 変更の後で、索引、生成列、`CHECK` 制約、または `TTL` の式・置換値が型の規則に合わなくなる場合は、エラー（`DEPENDENTS_EXIST`）とする |
 
-* 列を削除するときに、その列を参照している索引や制約、他の列やテーブルの `TTL` を、自動では削除しない。複数の列にまたがる索引や制約から、その列だけを外すこともしない。ただし、削除する列自身に設定された列の `TTL` は、列と一緒に削除する。
+* 列を削除するときに、その列を参照している制約、生成列、他の列やテーブルの `TTL` を、自動では削除しない。複数の列にまたがるユニーク制約から、その列だけを外すこともしない。ただし、削除する列自身に設定された単一列索引および列の `TTL` は、列と一緒に削除する。
 * 参照しているものの削除と、列の削除は、同じトランザクションに書けば、同時に確定できる（[DDL とトランザクション](#ddl-とトランザクション)）。
 * `AUTO_INCREMENT` を宣言した列も、`NULL` を許すようには変えられない。
 * `SET NULL` を持つ列の `TTL` が設定された列を `NULL` を許さないように変える操作、および `UNIQUE` 制約の追加によって列の `TTL` の規則（[宣言の規則](tables.ja.md#宣言の規則)）に反することになる操作は、エラー（`DEPENDENTS_EXIST`）とする。

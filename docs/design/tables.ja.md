@@ -6,7 +6,7 @@ Table と Stream の関係および名前空間の規則は、[オブジェク�
 
 ```sql
 CREATE TABLE [IF NOT EXISTS] <テーブル> (
-  { <列の定義> | <制約の定義> }, ...
+  { <列の定義> | <制約の定義> | <索引の定義> }, ...
 ) [TENANT BY <列>] [TTL <timestamp式>];
 ```
 
@@ -14,6 +14,7 @@ CREATE TABLE [IF NOT EXISTS] <テーブル> (
 | --- | --- |
 | `<列の定義>` | `<列> <型> [ DEFAULT <式> \| AUTO_INCREMENT \| AS (<式>) STORED ] [ TTL <timestamp式> SET <式> ]` |
 | `<制約の定義>` | `[CONSTRAINT <名前>] { PRIMARY KEY (<列>, ...) \| UNIQUE (<列>, ...) \| CHECK (<条件>) }` |
+| `<索引の定義>` | `INDEX (<列>)` |
 
 ```sql
 CREATE TABLE invoices (
@@ -140,32 +141,45 @@ CREATE TABLE employees (
 
 ### 逆向きのキー
 
-* 削除の検査と、親から子を読む読み取りは、リンクの列で始まるキーを使う。
+* 削除の検査と、親から子を読む読み取りは、リンクの列の索引を使う。
 * 主キーがリンクの列で始まる場合は、主キーが、そのキーである。上の `invoice_lines.invoice` は、主キーを使う。
-* それ以外の場合は、リンクの列が、その列だけからなる自分のキーを持つ。DB が、そのキーを保つ。上の `invoices.customer` は、自分のキーを持つ。
-* 利用者は、このキーを作らず、名前を付けず、消さない。キーは、列を消したときと、列が `REF` でなくなったときに、なくなる。
-  * 理由：スキーマが、キーが要ることを、すでに述べている。利用者が作るキーにすると、テーブルと索引を 2 つの文で作ることになり、コミットのときに確かめる規則が要る。
-* `EXPLAIN` は、このキーを、`key_type` が `'REF'`、`key_name` がリンクの列の名前の行で示す（[`EXPLAIN`](sql.ja.md#explain)）。
-* 文がこのキーを選ぶ規則は、[索引の選び方](sql.ja.md#索引の選び方)にある。
-* このキーは、行ごとに 1 つのエントリを書く。そのため、テーブルの索引と一意制約の数に数える（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
+* それ以外の場合は、リンクの列が、その列だけの自動の単一列ビットマップ索引（[索引](#索引)）を持つ。DB が、その索引を保つ。上の `invoices.customer` は、自動の単一列ビットマップ索引を持つため、他の単一列索引とそのまま組み合わせて絞り込みや並べ替えに使える。
+* 利用者は、この索引を明示的に宣言せず、名前を付けず、消さない。同じリンクの列に明示的な `INDEX (<列>)` を書くことはできない（`INVALID_REQUEST`）。索引は、列を消したときと、列が `REF` でなくなったときに、なくなる。
+  * 理由：スキーマが、索引が要ることを、すでに述べている。
+* `EXPLAIN` は、この索引を、`key_type` が `'REF'`、`key_name` がリンクの列の名前の行で示す（[`EXPLAIN`](sql.ja.md#explain)）。
+* 文がこの索引を使う規則は、[索引の選び方](sql.ja.md#索引の選び方)にある。
+* この索引は、行ごとにエントリを書く。そのため、テーブルの索引と一意制約の数に数える（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
 
 ## 索引
 
-```sql
-CREATE INDEX [IF NOT EXISTS] <索引> ON <テーブル> (<列> [ASC | DESC], ...) [IN BACKGROUND];
-```
+索引は、`CREATE TABLE`（および `CREATE APPEND ONLY TABLE`）の要素 `INDEX (<列>)` で宣言する。既存のテーブルへの追加・削除・作り直しは、`ALTER TABLE` の `ADD INDEX (<列>)`、`DROP INDEX (<列>)`、`REBUILD INDEX (<列>)` で行う（[変更できるもの](schema-changes.ja.md#変更できるもの)）。独立した `CREATE INDEX`、`ALTER INDEX`、`DROP INDEX` 文は持たない（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
 
 ```sql
-CREATE INDEX invoices_by_status ON invoices (status, id DESC);
-CREATE INDEX articles_by_tag ON articles (tags);
+CREATE TABLE invoices (
+  tenant_id  STRING,
+  id         UUID DEFAULT uuidv7(),
+  status     STRING DEFAULT 'OPEN',
+  amount     DECIMAL(12, 2),
+  created_at TIMESTAMP DEFAULT NOW(),
+  tags       Array(STRING),
+  ...
+  PRIMARY KEY (id),
+  INDEX (status),
+  INDEX (created_at),
+  INDEX (tags)
+) TENANT BY tenant_id;
 ```
 
-* 単一列および複数列の複合セカンダリ索引と、`Array(T)` の列に対する multi-valued index を提供する。
-* 索引に使える型は、[型の一覧と能力](types.ja.md#型の一覧と能力)に従う。索引のキーの大きさの上限は、[大きさと時間の上限](limits.ja.md#大きさと時間の上限)にある。
-* 索引は、読み取りの結果を変えない。索引を使った読み取りは、使わない読み取りと同じ結果を返す。
-* 使う索引は、文の字面とスキーマから自動で選ぶ。選び方は、[索引の選び方](sql.ja.md#索引の選び方)にある。索引を指定するヒント構文は持たない（[SQL のスコープ](sql.ja.md#sql-のスコープ)）。
-* `Array(T)` の列に張った索引は、要素ごとにエントリを作る（multi-valued index）。`has`、`has_any`、`has_all` の絞り込みに使われる。1 つの索引に含められる `Array(T)` の列は 1 つまでとする。
+* 索引は**単一列のみ**とし、名前や `ASC` / `DESC` の並び順指定は持たない。複数列の複合セカンダリ索引は持たない。
+  * 理由：列の並び順や向きを覚える負担と、フィルタ列×ソート列の組み合わせ爆発をなくすためである（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。検索や並べ替えに使う列ごとに `INDEX (<列>)` を 1 つ宣言するだけでよい。
+* 通常テーブルの索引は、行ごとに DB が内部で付与する密な単調増加整数（Row ID。テーブルとテナントの組ごとに採番し、更新で変わらず、削除後に再利用しない。利用者からは見えない）に対する**ビットマップ索引**として保持する。値から `row_id` の集合を引く向きと、`row_id` から値を引く向きの 2 つを持ち、読み取り時に複数列の条件を集合演算（`AND`、`OR`、`NOT`）で結合し、`ORDER BY` の列の索引で並べ替える（[索引の選び方](sql.ja.md#索引の選び方)）。
+* 1 つの列に宣言できる索引は最大 1 つとする。同じ列への重複した `INDEX (<列>)`、単一列の主キー列への `INDEX (<列>)`、および主キーの先頭でない `REF` 列（すでに自動の索引を持つ）への `INDEX (<列>)` はエラー（`INVALID_REQUEST`）とする。複合主キーの 2 列目以降には宣言できる。
+* 索引に使える型は、[型の一覧と能力](types.ja.md#型の一覧と能力)に従う。索引の 1 つの値の大きさの上限（4 KiB）と 1 テーブルあたりの上限（一意制約・`REF` 自動索引と合わせて 64）は、[大きさと時間の上限](limits.ja.md#大きさと時間の上限)にある。
+* 索引は、読み取りの速度だけを変え、読み取りの結果および文の受理・拒否を変えない。索引を使った読み取りは、使わない読み取りと同じ結果を返す。
+* 使う索引は、文の字面とスキーマだけで決まる。統計情報にはよらない。索引を指定するヒント構文は持たない（[SQL のスコープ](sql.ja.md#sql-のスコープ)）。
+* `Array(T)` の列に張った索引は、要素の値ごとにその要素を含む `row_id` のビットマップを持つ（multi-valued index）。`has`、`has_any`、`has_all` の絞り込みに使われ、他の列の条件ともビットマップ集合演算でそのまま結合する。
 * 式に対する索引（式索引）と、`WHERE` 句で対象行を絞る部分索引は持たない。計算結果や特定の条件を満たす行だけに索引や一意性を適用したい場合は、[生成列](#生成列)を使う（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
+* 通常テーブルのビットマップ索引は、1 テナント・1 テーブルあたりおおむね **100 万行程度**までの業務テーブルを主な想定規模とする。1 テナントで数千万〜1 億行を超える履歴・時系列データには、[Append-Only テーブル](#append-only-テーブル)を使う。速度自体は約束せず、1 ページの走査量上限（`64 MiB`）と `system.statement_stats.max_scan_bytes` で観測・制御する。
 * Append-Only テーブルに張る索引の規則（単一列の等価検索専用）は、[Append-Only テーブル](#宣言と制約の規則)にある。
 
 ## 生成列
@@ -177,10 +191,11 @@ CREATE TABLE orders (
   body     JSON,
   customer STRING AS (body->>'customer_id') STORED,
   tags     Array(STRING) AS (COALESCE(CAST(body->'tags' AS Array(STRING)), ARRAY[])) STORED,
-  PRIMARY KEY (id)
+  ...
+  PRIMARY KEY (id),
+  INDEX (customer),
+  INDEX (tags)
 );
-CREATE INDEX orders_by_customer ON orders (customer);
-CREATE INDEX orders_by_tag ON orders (tags);
 
 -- 論理削除された行を除いて一意にする（Nullable の生成列 + UNIQUE）
 CREATE TABLE users (
@@ -276,7 +291,7 @@ Append-Only テーブルは、売上明細、課金イベント、監査ログ�
 
 ```sql
 CREATE APPEND ONLY TABLE [IF NOT EXISTS] <テーブル> (
-  { <列の定義> | TIME INDEX (<列>) | <CHECK 制約> }, ...
+  { <列の定義> | TIME INDEX (<列>) | <CHECK 制約> | INDEX (<列>) }, ...
 )
 [TENANT BY <列>]
 [TTL <timestamp式>];
@@ -292,12 +307,11 @@ CREATE APPEND ONLY TABLE order_facts (
   amount      DECIMAL(12, 2),
   latency_ms  INT64,
   TIME INDEX (occurred_at),
+  INDEX (order_id),
   CHECK (amount >= 0)
 )
 TENANT BY tenant_id
 TTL occurred_at + INTERVAL '180 days';
-
-CREATE INDEX order_facts_by_order_id ON order_facts (order_id);
 ```
 
 ### 宣言と制約の規則
@@ -308,8 +322,7 @@ CREATE INDEX order_facts_by_order_id ON order_facts (order_id);
 * `PRIMARY KEY`、`UNIQUE` 制約、`AUTO_INCREMENT` は持たない。指定した場合はエラー（`INVALID_REQUEST`）とする。
 * リンク（[リンク](#リンク)）の列は持たない。指定した場合はエラー（`INVALID_REQUEST`）とする。主キーを持たないので、リンクの対象にもならない。
   * 理由：Append-Only テーブルの行は、`TTL`、`TRUNCATE`、`PURGE TENANT` でしか消えない。行がリンクを持つと、1 つの事実が、親の削除を `TTL` の間ずっと止める。事実が指す行の ID は、履歴の列と同じく、キーの型の普通の列に持つ。
-* **索引（`CREATE INDEX`）：** 通常テーブルと同じ `CREATE INDEX` / `DROP INDEX` 構文で、高カーディナリティ列（例：`order_id`、`request_id`、`trace_id`）の等価検索（`=`、`IN`）を高速化するための索引を張れる（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)、[外から説明でき、内部を漏らさない](../principles.ja.md#外から説明でき内部を漏らさない)）。
-  * Append-Only テーブルの索引は **単一列** のみとし、`ASC` / `DESC` の並び順指定はできない（複数列または並び順指定は `INVALID_REQUEST`）。
+* **索引（`INDEX (<列>)`）：** 通常テーブルと同じ `INDEX (<列>)`（既存テーブルへは `ALTER TABLE ... ADD INDEX (<列>)` / `DROP INDEX (<列>)`）で、高カーディナリティ列（例：`order_id`、`request_id`、`trace_id`）の等価検索（`=`、`IN`）を高速化するための索引を張れる（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)、[外から説明でき、内部を漏らさない](../principles.ja.md#外から説明でき内部を漏らさない)）。
   * 索引に指定できる型は、`BOOL` を除く比較可能なスカラー型とする。`Array(T)`、`JSON`、`Struct`、`Map`、および `TIME INDEX` の列には張れない（指定した場合は `INVALID_REQUEST`）。
   * この索引は `=` と `IN` の絞り込み（不要な Row Group のスキップ）にだけ使い、範囲比較（`<`、`<=`、`>`、`>=`）や `ORDER BY` には使われない。読み取りの結果および競合の条件（`(tenant_id, time_index の範囲)`）は変えない。
   * 1 テーブルあたりの索引数の上限は通常テーブルと同じく 64 とする（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
