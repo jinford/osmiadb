@@ -7,12 +7,12 @@ Table と Stream の関係および名前空間の規則は、[オブジェク�
 ```sql
 CREATE TABLE [IF NOT EXISTS] <テーブル> (
   { <列の定義> | <制約の定義> }, ...
-) [TENANT BY <列>];
+) [TENANT BY <列>] [TTL <timestamp式>];
 ```
 
 | 要素 | 構文 |
 | --- | --- |
-| `<列の定義>` | `<列> <型> [ DEFAULT <式> \| AUTO_INCREMENT \| AS (<式>) STORED ]` |
+| `<列の定義>` | `<列> <型> [ DEFAULT <式> \| AUTO_INCREMENT \| AS (<式>) STORED ] [ TTL <timestamp式> SET <式> ]` |
 | `<制約の定義>` | `[CONSTRAINT <名前>] { PRIMARY KEY (<列>, ...) \| UNIQUE (<列>, ...) \| CHECK (<条件>) }` |
 
 ```sql
@@ -216,6 +216,60 @@ CREATE TABLE users (
 * 一括トランザクションをサーバーがやり直した場合は、やり直すたびに採番し直す。前の試行の番号は、欠番になる。
 * 同じトランザクションの中で直前に挿入した値を取得するには、[`last_insert_value()`](expressions.ja.md#直前の挿入値の取得)を使う。
 
+## 通常テーブルの行の TTL と列の TTL
+
+通常テーブルでは、期限を過ぎた行を自動で削除する**行の TTL**と、行を残したまま特定の列の値だけを明示的な置換値で上書きする**列の TTL**を宣言できる。セッションや一時トークンの期限切れ削除、および注文や監査の行を残したまま住所・IP アドレスなどの個人情報だけを一定期間後に消去する用途に使う。
+
+```sql
+CREATE TABLE sessions (
+  tenant_id  STRING,
+  id         UUID DEFAULT uuidv7(),
+  expires_at TIMESTAMP,
+  ...
+  PRIMARY KEY (id)
+) TENANT BY tenant_id
+TTL expires_at;
+```
+
+```sql
+-- 列の TTL の宣言例（CREATE TABLE の列定義）
+address STRING           TTL shipped_at + INTERVAL '90 days' SET ''
+memo    Nullable(STRING) TTL created_at + INTERVAL '30 days' SET NULL
+tags    Array(STRING)    TTL created_at + INTERVAL '30 days' SET ARRAY[]
+```
+
+### 宣言の規則
+
+* **期限の式（`TTL <timestamp式>`）：**
+  * 行の TTL と列の TTL のどちらにも、同じ行の通常列と決定論的な式だけを書ける。生成列、`NOW()`、`uuidv7()`、`uuidv4()`、サブクエリ、リンクをたどるパスは書けない（`INVALID_REQUEST`）。
+  * 式の型は `TIMESTAMP` または `Nullable(TIMESTAMP)` でなければならない（それ以外の型は `TYPE_MISMATCH`）。
+  * 評価結果が `NULL` の行または列は、期限切れにならない。たとえば `shipped_at` が `NULL` の間は `shipped_at + INTERVAL '90 days'` が `NULL` になり、上書きされない。
+  * 1 つの通常テーブルに、行の TTL と複数の列の TTL を同時に宣言できる。
+* **列の TTL の置換値（`SET <式>`）：**
+  * 置換値には、その列の型に一致する定数式を書く。列参照、`NOW()`、`uuidv7()`、`uuidv4()`、サブクエリは書けない（`INVALID_REQUEST`）。型が合わない場合は `TYPE_MISMATCH` とする。
+  * `Nullable` でない列に `SET NULL` は書けない（`TYPE_MISMATCH`）。
+  * 暗黙のゼロ値や `DEFAULT` を流用せず、必ず `SET <式>` で明示する。`DATE` や `UUID` などの型で意図しない値に置き換わるのを防ぎ、`INSERT` 時に省略を許さない列にも列の TTL を宣言できるようにするためである（[明示的であり、驚かせない](../principles.ja.md#明示的であり驚かせない)、[誤用できない構造にする](../principles.ja.md#誤用できない構造にする)）。
+* **列の TTL を宣言できない列：**
+  * 主キーの列、`TENANT BY` の列、`AUTO_INCREMENT` の列、生成列（`AS (...) STORED`）、および `Nullable` でないリンクの列（`REF(<テーブル>)`）には宣言できない（`INVALID_REQUEST`）。`Nullable(REF(<テーブル>))` の列には `SET NULL` だけを書ける。
+  * `UNIQUE` 制約に含まれる列には `SET NULL` だけを書ける。`NULL` 以外の定数では 2 行目の期限切れで必ず重複するため、宣言の時点でエラー（`INVALID_REQUEST`）とする。
+  * その列だけを参照する `CHECK` 制約があり、置換値で必ず `FALSE` になる場合は、宣言の時点でエラー（`INVALID_REQUEST`）とする。
+
+### 実行と可視性の規則
+
+* **バックグラウンドでの反映：** 期限を過ぎた行の削除と列の上書きは、各 Data Shard（共有テーブルは Shard 0）のリーダーがバックグラウンドで塊に分けてトランザクションとして確定する。期限切れの直後に読み取り側で動的に隠すことはしない。索引・制約・スナップショットとの整合を単純に保つためであり、厳密に期限内の値だけを読むクエリは `WHERE` で絞り込む。
+* **期限の判定：** 期限を過ぎたかどうかは、リーダーの時刻で判定する（テストでは仮想時計が進んだ時刻を使う。[開発とテスト](operations.ja.md#開発とテスト)）。期限より前に削除または上書きすることはない（`JB-5`）。
+* **行の TTL と列の TTL が重なった場合：** 同じ行で行の TTL も期限切れになっている場合は、列の上書きではなく行ごと削除する。
+* **索引・生成列・制約の維持：**
+  * 行の TTL による削除は、通常の `DELETE` と同じく、その行の索引エントリ・ユニーク制約エントリ・リンクの逆向きキーを同じトランザクションで削除する。
+  * 列の TTL による上書きは、通常の `UPDATE` と同じく、その列を参照する生成列を再計算し、関連する索引・ユニーク制約・リンクの逆向きキーを同じトランザクションで更新する。
+  * すでに列の値が置換値と等しく、参照する生成列も一致している行は、再度上書きしない。
+  * 他のトランザクションと競合した塊は、サーバーが自動でやり直す。
+* **リンクや制約により処理できない行：**
+  * 行の TTL で削除しようとする行を、他のテーブルのリンクがまだ指している場合（`DEPENDENTS_EXIST`）、および列の TTL で上書きした後の行が複数列にまたがる `CHECK` 制約や生成列の `UNIQUE` 制約に違反する場合（`CHECK_VIOLATION`、`UNIQUE_VIOLATION`）は、制約を破らないためその行をスキップする。
+  * スキップした事実は、監視指標（`osmia_table_ttl_skipped_rows_total`）と `warn` ログ（テーブル名と理由だけを記録し、主キーや列の値は書かない）で運用者に伝える。原因が解消されれば、その後の走査で処理される。
+* **ディスク空き不足時と領域回収：** `DISK_FULL` の間も、行の TTL による削除は容量を空ける操作として継続する。列の TTL による上書きは `DISK_FULL` の間は待機する。削除または上書きされた古い値がディスク・WAL・バックアップから消える上限は、[消したデータが残る時間](operations.ja.md#消したデータが残る時間)に従う。
+* **スキーマ変更と観測：** 行の TTL と列の TTL は `ALTER TABLE` でオンラインに追加・変更・解除できる（[変更できるもの](schema-changes.ja.md#変更できるもの)）。宣言は [`system.tables`](system-views.ja.md#systemtables) と [`system.columns`](system-views.ja.md#systemcolumns) で、進み具合は [監視指標](operations.ja.md#監視指標) で確認できる。
+
 ## Append-Only テーブル
 
 Append-Only テーブルは、売上明細、課金イベント、監査ログ、配信履歴、Wide Events のような「過去に起きた確定事実」を型付きのまま追記専用で保存し、時間範囲の絞り込みと集計を高速に行うためのテーブルである。物理構造は [列指向ストレージ](columnar-storage.ja.md) に置く。
@@ -262,6 +316,7 @@ CREATE INDEX order_facts_by_order_id ON order_facts (order_id);
 * `TENANT BY <列>`、`DEFAULT <式>`、`CHECK (<条件>)`、`AS (<式>) STORED` は通常テーブルと同じ規則で宣言できる。
 * **`TTL <timestamp式>`** は省略できる（省略時は自動削除しない）。
   * 指定できる形は `<time_index列> + <正の INTERVAL 定数>` とし、期間の下限は [設定値の範囲](limits.ja.md#設定値の範囲) に従う（最小 `1 day`）。
+  * Append-Only テーブルは追記専用で行を更新しないため、列の TTL（`TTL ... SET ...`）は持たない（指定した場合は `INVALID_REQUEST`）。
   * 期限を過ぎた時間パーティション（UTC 暦日単位）は、バックグラウンドでファイル単位に自動削除する（[列指向ストレージ](columnar-storage.ja.md#ttl-削除と範囲の削除)）。パーティション単位の削除であるため、期限到達から最大 24 時間は行が残って読み取りからも見える。厳密に直近 N 日だけを読み取る場合は `WHERE` 条件で絞り込む。
 * `APPEND ONLY` の有無、`TENANT BY`、および `TIME INDEX` は作成後に変更できない（[主キーと `TENANT BY`](schema-changes.ja.md#主キーと-tenant-by)）。`TTL` は `ALTER TABLE ... SET TTL` / `DROP TTL` でオンライン変更できる。
 * Append-Only テーブルの 1 行の大きさの上限は **1 MiB** とする（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。添付ファイルのような大きな値は通常テーブルに保存し、その参照 ID を入れる。

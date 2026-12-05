@@ -38,7 +38,7 @@ Table（通常テーブル・Append-Only テーブル）と Stream は、デー�
 | **書き込み** | `INSERT` / `UPDATE` / `DELETE` | `INSERT` のみ（`UPDATE` / `DELETE` 不可） | `EMIT INTO <stream>`（存在しない Stream は `OBJECT_NOT_FOUND`）、`CANCEL` |
 | **読み出し** | `SELECT`（`WHERE` 句 / 索引） | `SELECT`（時間範囲・列指向 `GROUP BY` 集計） | 配信は Consumer。調査や、テーブルとの読み合わせには `SELECT ... FROM <stream>` |
 | **スキーマ方針** | 厳格な型付き列・制約 | 厳格な型付き列・`CHECK` 制約（列指向圧縮） | ペイロードは不透明なバイト列（スキーマ検証はアプリ責務） |
-| **寿命・回収** | 業務が続く限り | 中長期（`TTL` で時間パーティション単位の自動削除） | 処理完了または短い期間で回収 |
+| **寿命・回収** | 業務が続く限り（行と列の `TTL` でバックグラウンド自動削除・消去も可能） | 中長期（`TTL` で時間パーティション単位の自動削除） | 処理完了または短い期間で回収 |
 | **テナント隔離** | `TENANT BY <列>` で宣言する | `TENANT BY <列>` で宣言する | 各イベントが属性としてテナント ID を持つ |
 | **仕様** | [テーブル](tables.ja.md) | [Append-Only テーブル](tables.ja.md#append-only-テーブル)、[列指向ストレージ](columnar-storage.ja.md) | [Stream](streams.ja.md)、[Consumer](consumers.ja.md) |
 

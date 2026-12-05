@@ -160,7 +160,7 @@ osmia migrate diff drop_legacy_code --drop invoices.legacy_code
 | --- | --- |
 | 宣言にだけある、名前空間、テーブル、Stream、Consumer、Schedule、ロール、権限 | 作る文を書く |
 | 宣言にだけある列 | `ADD COLUMN` を書く。ジョブになる種類の列は、`IN BACKGROUND` を付ける |
-| 既定値の違い。`NULL` を許すようにする変更。`DECIMAL` の桁を広げる変更。`TIMESTAMP` のタイムゾーンの引数の変更。生成列を普通の列にする変更 | 変える文を書く |
+| 既定値の違い。`NULL` を許すようにする変更。`DECIMAL` の桁を広げる変更。`TIMESTAMP` のタイムゾーンの引数の変更。生成列を普通の列にする変更。テーブルと列の `TTL` の違い | 変える文を書く |
 | `NULL` を許さないようにする変更 | 変える文を書く。`IN BACKGROUND` を付ける |
 | 宣言にだけある、索引、ユニーク制約、`CHECK` 制約 | 作る文を書く。`IN BACKGROUND` を付ける |
 | Stream、Consumer、Schedule の、変更できる設定項目の違い | `ALTER ... SET` を書く。宣言から外した項目には、既定値を書く |

@@ -51,6 +51,7 @@
 
 テーブルごとに 1 行を返す。
 
+* 通常テーブルの行の `TTL` の式は、`ttl_expr`（`Nullable(STRING)`）で返す（設定がなければ `NULL`）。Append-Only テーブルの `TTL` 期間は `ttl_interval` で返す。
 
 ### `system.table_tenants`
 
@@ -60,6 +61,8 @@
 ### `system.columns`
 
 テーブルの列ごとに 1 行を返す。
+
+* 列の `TTL` を宣言している列では、期限の式を `ttl_expr`（`Nullable(STRING)`）、置換値の式を `ttl_set_expr`（`Nullable(STRING)`）で返す（設定がなければどちらも `NULL`）。
 
 
 ### `system.indexes`

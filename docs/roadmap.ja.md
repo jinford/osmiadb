@@ -298,7 +298,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | CR-1、CR-2、CR-3、CR-4、EV-10 | 23 |
 | OP-1 | 24（すぐ終わる変更）、25（DDL のジョブ） |
 | JB-3 | 25（DDL のジョブ）、26（DML のジョブ） |
-| JB-1、JB-2、JB-4 | 26 |
+| JB-1、JB-2、JB-4、JB-5 | 26 |
 | OP-3 | 30 |
 | SE-1 から SE-11 | 4 |
 | SH-1、SH-3、SH-4 | 11（単一ノード内の複数シャードと DDL 分離）、30（Multi-Raft 構成） |
@@ -350,7 +350,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 | | [23：Schedule と、Consumer の一時停止](#milestone-23schedule-とconsumer-の一時停止) | [Schedule](design/schedules.ja.md)、[Consumer](design/consumers.ja.md) |
 | 6：スキーマの変更とジョブ | [24：オンラインのスキーマ変更](#milestone-24オンラインのスキーマ変更) | [スキーマの変更](design/schema-changes.ja.md) |
 | | [25：ジョブと、バックグラウンドの DDL](#milestone-25ジョブとバックグラウンドの-ddl) | [ジョブ](design/jobs.ja.md) |
-| | [26：DML のジョブ](#milestone-26dml-のジョブ) | [ジョブ](design/jobs.ja.md) |
+| | [26：DML のジョブと通常テーブルの TTL](#milestone-26dml-のジョブと通常テーブルの-ttl) | [ジョブ](design/jobs.ja.md)、[テーブル](design/tables.ja.md) |
 | | [27：マイグレーション](#milestone-27マイグレーション) | [マイグレーション](design/migrations.ja.md) |
 | 7：アップグレードと SDK | [28：バージョンとアップグレード](#milestone-28バージョンとアップグレード) | [運用](design/operations.ja.md) |
 | | [29：公式 SDK](#milestone-29公式-sdk) | [公式 SDK の契約](design/sdk.ja.md) |
@@ -667,7 +667,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * リンクの `ALTER TABLE`（[変更できるもの](design/schema-changes.ja.md#変更できるもの)）。すぐ終わる変更は [Milestone 24](#milestone-24オンラインのスキーマ変更) で、既存の行を確かめるジョブは [Milestone 25](#milestone-25ジョブとバックグラウンドの-ddl) で作る。
 * パスとリンクの作成に要る権限（[リンクと権限](design/security.ja.md#リンクと権限)）。すべての文の権限と同じく、[Milestone 16](#milestone-16認証と権限) で作る。
 * `system.statement_stats` の `max_value_bytes` と `max_memory_bytes`（[`system.statement_stats`](design/system-views.ja.md#systemstatement_stats)）。文の統計と同じく、[Milestone 18](#milestone-18実行中のクエリと文の統計) で作る。
-* DML のジョブの、塊ごとのリンクの検査（[Milestone 26](#milestone-26dml-のジョブ)）。
+* DML のジョブの、塊ごとのリンクの検査、および通常テーブルの行と列の `TTL`（[Milestone 26](#milestone-26dml-のジョブと通常テーブルの-ttl)）。
 
 **完了の条件**
 
@@ -1003,19 +1003,22 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * 見えないジョブを名指しした場合のエラーが、ない場合のエラーと同じである。
 * 場面：ジョブの途中での、プロセスの強制終了。ジョブの間の、並行の書き込み。既存の行の違反による失敗。ジョブの強制終了（`KILL JOB`）と、ジョブの完了の競り合い。一時停止と再開。ジョブを動かすロールの権限の取り消し。
 
-### Milestone 26：DML のジョブ
+### Milestone 26：DML のジョブと通常テーブルの TTL
 
 **作るもの**
 
 * バックグラウンドの `UPDATE` と `DELETE`（[バックグラウンドの `UPDATE` と `DELETE`](design/jobs.ja.md#バックグラウンドの-update-と-delete)）。
 * バックグラウンドの `INSERT ... SELECT`（[バックグラウンドの `INSERT ... SELECT`](design/jobs.ja.md#バックグラウンドの-insert--select)）。
 * 復元した DB でのジョブの状態と、`PURGE TENANT` のジョブへの拡張（[状態と操作](design/jobs.ja.md#状態と操作)、[`TRUNCATE` と `PURGE`](design/tenants.ja.md#truncate-と-purge)）。
+* 通常テーブルの行の TTL と列の TTL（宣言、バックグラウンドの削除・上書き、`ALTER TABLE` での設定・変更・解除、参照されている列の規則、制約・リンク違反時のスキップと監視指標）（[通常テーブルの行の TTL と列の TTL](design/tables.ja.md#通常テーブルの行の-ttl-と列の-ttl)、[変更できるもの](design/schema-changes.ja.md#変更できるもの)）。
+* 定義ファイルの更新：`defs/systemviews.txtpb`（`system.tables` の `ttl_expr`、`system.columns` の `ttl_expr` と `ttl_set_expr`）、`defs/metrics.txtpb`（`osmia_table_ttl_*`）。
 
 **完了の条件**
 
-* 検証ハーネスに、DML のジョブを加える。JB-1、JB-2、JB-4 の照合を始める。JB-3 を、DML のジョブに広げる。
-* トランザクションの上限を超える量の行を、ジョブで処理できる。
-* 場面：塊の途中での、プロセスの強制終了。ジョブと並行の、行の追加、削除、書き換え。塊の制約の違反による失敗と、再開。一時停止と、塊の確定の競り合い。未完了のジョブがある時点への復元。テナント ID を指定したジョブと、指定しないジョブ。
+* 検証ハーネスに、DML のジョブと通常テーブルの行・列の TTL を加える。JB-1、JB-2、JB-4、JB-5 の照合を始める。JB-3 を、DML のジョブに広げる。
+* トランザクションの上限を超える量の行を、ジョブおよびバックグラウンド TTL で処理できる。
+* 仮想時計を進めて、通常テーブルの行の TTL による削除と列の TTL による上書き（生成列の再計算、索引・ユニーク制約・リンク逆向きキーの更新、すでに置換値と一致する行を再書き換えしないこと、`NULL` 期限が期限切れにならないこと）を確かめる。
+* 場面：塊の途中での、プロセスの強制終了。ジョブと並行の、行の追加、削除、書き換え。塊の制約の違反による失敗と、再開。一時停止と、塊の確定の競り合い。未完了のジョブがある時点への復元。テナント ID を指定したジョブと、指定しないジョブ。行の TTL がリンク（`DEPENDENTS_EXIST`）でスキップされ、リンク削除後に回収されること。列の TTL が複数列 `CHECK` または生成列 `UNIQUE` でスキップされ、指標と警告ログに出ること。`DISK_FULL` 中に行の TTL による削除が進み、列の TTL による上書きが待機すること。
 
 ### Milestone 27：マイグレーション
 
@@ -1158,4 +1161,3 @@ Meta Raft と各 Data Shard の Journal を Multi-Raft に差し替え、複数�
 
 * クライアント証明書による認証（mTLS）。
 * 依存先のレート制限に合わせて、Consumer ごとに配信の速さの上限を設ける。再投入に限らず、通常の配信にも必要になる（[再投入](design/consumers.ja.md#再投入)）。
-* 通常テーブルで期限を過ぎた行を、バックグラウンドで自動的に削除する（行単位の TTL）。Append-Only テーブルのパーティション単位 `TTL`（[Append-Only テーブル](design/tables.ja.md#append-only-テーブル)）と同じ構文で拡張する。
