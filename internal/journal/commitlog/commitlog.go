@@ -85,8 +85,10 @@ type CommitLog struct {
 	metrics     *metrics.Registry
 	lock        io.Closer
 
-	// Lock ordering: checkpointMu -> readMu -> mu.
+	// Lock ordering: checkpointMu -> removeMu -> readMu -> mu.
+	// removeMu must never be held across <-rotateDone.
 	checkpointMu sync.Mutex
+	removeMu     chan struct{}
 	readMu       sync.RWMutex
 	mu           sync.Mutex
 
@@ -189,6 +191,7 @@ func Open(fsys vfs.FS, dir string, opts Options) (*CommitLog, error) {
 		shardsByNum:           make(map[uint32]*shardState),
 		persistedShards:       make(map[uint32]bool),
 		persistedCheckpointed: make(map[uint32]logentry.LSN),
+		removeMu:              make(chan struct{}, 1),
 		rotateDone:            make(chan error, 1),
 		wake:                  make(chan struct{}, 1),
 		writerDone:            make(chan struct{}),
@@ -271,6 +274,9 @@ func syncDir(fsys vfs.FS, dir string) error {
 	}
 	return nil
 }
+
+func (c *CommitLog) lockRemove()   { c.removeMu <- struct{}{} }
+func (c *CommitLog) unlockRemove() { <-c.removeMu }
 
 func (c *CommitLog) segmentPath(seq uint64) string {
 	return filepath.Join(c.dir, segmentName(seq))
@@ -755,11 +761,13 @@ func (s *ShardLog) Checkpointed(lsn logentry.LSN) error {
 	}
 
 	for {
+		c.lockRemove()
 		c.readMu.Lock()
 		c.mu.Lock()
 		if len(c.segments) < 2 || !c.canReclaimLocked(c.segments[0]) {
 			c.mu.Unlock()
 			c.readMu.Unlock()
+			c.unlockRemove()
 			return nil
 		}
 		seg := c.segments[0]
@@ -768,14 +776,17 @@ func (s *ShardLog) Checkpointed(lsn logentry.LSN) error {
 		c.readMu.Unlock()
 
 		if err := c.fsys.Remove(seg.path); err != nil {
+			c.unlockRemove()
 			werr := writeFailed(fmt.Errorf("remove the CommitLog segment %s after checkpoint of shard %q at LSN %d: %w", seg.path, st.id, lsn, err))
 			c.fail(werr)
 			return werr
 		}
 		if err := syncDir(c.fsys, c.dir); err != nil {
+			c.unlockRemove()
 			c.fail(err)
 			return err
 		}
+		c.unlockRemove()
 	}
 }
 
@@ -1008,7 +1019,11 @@ func (c *CommitLog) startSegment() (*segment, error) {
 	}
 	oldFile := c.file
 	c.file = f
+	if err := oldFile.Close(); err != nil {
+		return nil, writeFailed(fmt.Errorf("close the CommitLog segment before %s: %w", seg.path, err))
+	}
 
+	c.lockRemove()
 	c.readMu.Lock()
 	c.mu.Lock()
 	c.segments = append(c.segments, seg)
@@ -1026,17 +1041,17 @@ func (c *CommitLog) startSegment() (*segment, error) {
 	c.mu.Unlock()
 	c.readMu.Unlock()
 
-	if err := oldFile.Close(); err != nil {
-		return nil, writeFailed(fmt.Errorf("close the CommitLog segment before %s: %w", seg.path, err))
-	}
 	if dropEmpty != nil {
 		if err := c.fsys.Remove(dropEmpty.path); err != nil {
+			c.unlockRemove()
 			return nil, writeFailed(fmt.Errorf("remove the empty CommitLog segment %s: %w", dropEmpty.path, err))
 		}
 		if err := syncDir(c.fsys, c.dir); err != nil {
+			c.unlockRemove()
 			return nil, err
 		}
 	}
+	c.unlockRemove()
 	return seg, nil
 }
 

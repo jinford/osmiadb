@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -764,4 +765,188 @@ func TestShardCloseDrainsAndRejectsFurtherCalls(t *testing.T) {
 	if got := s.CommittedLSN(); got != 1 {
 		t.Fatalf("CommittedLSN = %d, want 1", got)
 	}
+}
+
+type unlinkOrderFS struct {
+	vfs.FS
+	mu               sync.Mutex
+	openFiles        map[*unlinkOrderFile]string
+	removedWhileOpen []string
+	removedSeqs      []uint64
+	pauseSeq         uint64
+	paused           chan struct{}
+	release          chan struct{}
+}
+
+func (u *unlinkOrderFS) Create(name string) (vfs.File, error) {
+	f, err := u.FS.Create(name)
+	if err != nil {
+		return nil, err
+	}
+	uf := &unlinkOrderFile{File: f, u: u}
+	u.mu.Lock()
+	u.openFiles[uf] = name
+	u.mu.Unlock()
+	return uf, nil
+}
+
+func (u *unlinkOrderFS) OpenReadWrite(name string) (vfs.File, error) {
+	f, err := u.FS.OpenReadWrite(name)
+	if err != nil {
+		return nil, err
+	}
+	uf := &unlinkOrderFile{File: f, u: u}
+	u.mu.Lock()
+	u.openFiles[uf] = name
+	u.mu.Unlock()
+	return uf, nil
+}
+
+func (u *unlinkOrderFS) Rename(oldname, newname string) error {
+	if err := u.FS.Rename(oldname, newname); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	for uf, p := range u.openFiles {
+		if p == oldname {
+			u.openFiles[uf] = newname
+		}
+	}
+	u.mu.Unlock()
+	return nil
+}
+
+func (u *unlinkOrderFS) Remove(name string) error {
+	seq, isSeg := parseSegmentName(filepath.Base(name))
+	if isSeg {
+		u.mu.Lock()
+		shouldPause := u.pauseSeq == seq
+		if shouldPause {
+			u.pauseSeq = 0
+		}
+		for _, p := range u.openFiles {
+			if p == name {
+				u.removedWhileOpen = append(u.removedWhileOpen, name)
+				break
+			}
+		}
+		u.mu.Unlock()
+		if shouldPause {
+			close(u.paused)
+			<-u.release
+		}
+	}
+	if err := u.FS.Remove(name); err != nil {
+		return err
+	}
+	if isSeg {
+		u.mu.Lock()
+		u.removedSeqs = append(u.removedSeqs, seq)
+		u.mu.Unlock()
+	}
+	return nil
+}
+
+type unlinkOrderFile struct {
+	vfs.File
+	u *unlinkOrderFS
+}
+
+func (f *unlinkOrderFile) Close() error {
+	err := f.File.Close()
+	f.u.mu.Lock()
+	delete(f.u.openFiles, f)
+	f.u.mu.Unlock()
+	return err
+}
+
+func TestConcurrentSegmentUnlinksStayInOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := vfs.NewMem()
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		endPause := sync.OnceFunc(func() { close(release) })
+		defer endPause()
+
+		ufs := &unlinkOrderFS{
+			FS:        mem,
+			openFiles: make(map[*unlinkOrderFile]string),
+			paused:    paused,
+			release:   release,
+		}
+
+		c := mustOpen(t, ufs, Options{SegmentSize: 1 << 20})
+		s0 := mustShard(t, c, "shard_0")
+		s1 := mustShard(t, c, "shard_1")
+
+		// Both shards commit entry 1 into segment 2 (segment 1 was dropped as empty).
+		appendCommitted(t, s0, payload("s0", 1))
+		appendCommitted(t, s1, payload("s1", 1))
+
+		// Checkpoint s0: rotates to segment 3 (empty), leaving [seg2(frames), seg3(empty)].
+		if err := s0.Checkpointed(1); err != nil {
+			t.Fatalf("s0.Checkpointed(1): %v", err)
+		}
+
+		// Pause when segment 2 is about to be unlinked.
+		ufs.mu.Lock()
+		ufs.pauseSeq = 2
+		ufs.mu.Unlock()
+
+		cpErr := make(chan error, 1)
+		go func() { cpErr <- s1.Checkpointed(1) }()
+		<-paused
+
+		// While s1.Checkpointed(1) is paused before Remove(seg2), append to a new
+		// shard so startSegment() rotates and tries to drop empty seg3.
+		s2 := mustShard(t, c, "shard_2")
+		mustAppend(t, s2, payload("s2", 1))
+		synctest.Wait()
+
+		// While seg2 is still on disk, seg3 must NOT have been removed ahead of it.
+		names, err := mem.List(dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		var onDisk []uint64
+		for _, n := range names {
+			if seq, ok := parseSegmentName(n); ok {
+				onDisk = append(onDisk, seq)
+			}
+		}
+		for i := 1; i < len(onDisk); i++ {
+			if onDisk[i] != onDisk[i-1]+1 {
+				t.Errorf("sequence gap on disk while seg2 unlink paused: %v", onDisk)
+				break
+			}
+		}
+
+		endPause()
+		if err := <-cpErr; err != nil {
+			t.Fatalf("s1.Checkpointed(1): %v", err)
+		}
+		if err := s2.WaitCommitted(t.Context(), 1); err != nil {
+			t.Fatalf("s2.WaitCommitted(1): %v", err)
+		}
+		mustClose(t, c)
+
+		ufs.mu.Lock()
+		removed := slices.Clone(ufs.removedSeqs)
+		removedOpen := slices.Clone(ufs.removedWhileOpen)
+		ufs.mu.Unlock()
+		if len(removedOpen) > 0 {
+			t.Errorf("segments unlinked while writable handle still open: %v", removedOpen)
+		}
+		if !slices.IsSorted(removed) {
+			t.Errorf("segments unlinked out of sequence order: %v", removed)
+		}
+
+		// Verify clean recovery after restart.
+		c = mustOpen(t, mem, Options{SegmentSize: 1 << 20})
+		for _, id := range []string{"shard_0", "shard_1", "shard_2"} {
+			if got := mustShard(t, c, id).CommittedLSN(); got != 1 {
+				t.Errorf("reopened %s CommittedLSN = %d, want 1", id, got)
+			}
+		}
+	})
 }
