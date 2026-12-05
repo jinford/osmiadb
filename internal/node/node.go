@@ -161,6 +161,7 @@ type Node struct {
 	dueMu        sync.Mutex
 	due          time.Time
 	onCheckpoint func()
+	afterApply   atomic.Pointer[func(logentry.LSN)]
 }
 
 // Open opens the CommitLog, shared KV Pool, and all 10 shard State Machines
@@ -759,14 +760,18 @@ func (a shardApplier) Apply(lsn logentry.LSN, data []byte) error {
 			n.syncer.RecordDelta(lsn, e.Mutations)
 		}
 	}
+	pendingBefore := n.pending()
 	sh.applyMu.Lock()
 	err := sh.machine.Apply(lsn, data)
 	sh.applyMu.Unlock()
 	if err != nil {
 		return err
 	}
+	if fn := n.afterApply.Load(); fn != nil {
+		(*fn)(lsn)
+	}
 	n.setDue()
-	if n.pending() < n.amount {
+	if pendingBefore < n.amount || n.pending() < n.amount {
 		return nil
 	}
 	return n.checkpoint()
