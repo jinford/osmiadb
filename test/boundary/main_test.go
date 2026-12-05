@@ -17,6 +17,7 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/journal/journaltest"
 	"github.com/osmiadb/osmia/internal/journal/mem"
 	"github.com/osmiadb/osmia/internal/journal/wal"
@@ -58,6 +59,40 @@ var logLayers = []logLayer{{
 		})
 		return next
 	},
+}, {
+	name: "commitlog-mem",
+	open: func(t *testing.T) journal.Log {
+		c := commitlog.OpenMem()
+		s, err := c.Shard("shard_0")
+		if err != nil {
+			t.Fatalf("Shard: %v", err)
+		}
+		t.Cleanup(func() {
+			if err := c.Close(); err != nil && !errors.Is(err, journal.ErrClosed) {
+				t.Errorf("CommitLog.Close: %v", err)
+			}
+		})
+		return s
+	},
+}, {
+	name: "commitlog",
+	open: func(t *testing.T) journal.Log {
+		return openCommitLog(t, filepath.Join(t.TempDir(), "commitlog"))
+	},
+	restart: func(t *testing.T, l journal.Log) journal.Log {
+		v, ok := commitlogStates.Load(l)
+		if !ok {
+			t.Fatalf("restart of a log layer that openCommitLog did not open")
+		}
+		st := v.(commitlogState)
+		if err := l.Close(); err != nil && !errors.Is(err, journal.ErrClosed) {
+			t.Fatalf("ShardLog.Close before the restart: %v", err)
+		}
+		if err := st.cl.Close(); err != nil && !errors.Is(err, journal.ErrClosed) {
+			t.Fatalf("CommitLog.Close before the restart: %v", err)
+		}
+		return openCommitLog(t, st.dir)
+	},
 }}
 
 // walSegmentSize is the segment size of the WAL in the boundary tests. It is
@@ -66,6 +101,36 @@ const walSegmentSize = 128
 
 // walDirs holds the directory of each WAL that openWAL opened.
 var walDirs sync.Map
+
+type commitlogState struct {
+	dir string
+	cl  *commitlog.CommitLog
+}
+
+var commitlogStates sync.Map
+
+func openCommitLog(t *testing.T, dir string) journal.Log {
+	t.Helper()
+	cl, err := commitlog.Open(vfs.OS{}, dir, commitlog.Options{SegmentSize: walSegmentSize})
+	if err != nil {
+		t.Fatalf("open the CommitLog in %s: %v", dir, err)
+	}
+	s, err := cl.Shard("shard_0")
+	if err != nil {
+		_ = cl.Close()
+		t.Fatalf("open shard_0 on CommitLog in %s: %v", dir, err)
+	}
+	commitlogStates.Store(s, commitlogState{dir: dir, cl: cl})
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil && !errors.Is(err, journal.ErrClosed) {
+			t.Errorf("ShardLog.Close: %v", err)
+		}
+		if err := cl.Close(); err != nil && !errors.Is(err, journal.ErrClosed) {
+			t.Errorf("CommitLog.Close: %v", err)
+		}
+	})
+	return s
+}
 
 // openWAL opens the WAL in dir on the disk of the operating system.
 func openWAL(t *testing.T, dir string) journal.Log {

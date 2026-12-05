@@ -1,0 +1,952 @@
+package commitlog
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/metrics"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
+)
+
+func TestMultiShardGroupCommitAndMetrics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		counts := map[string]int{}
+		armed, blocked := false, false
+		release := make(chan struct{})
+		endSync := sync.OnceFunc(func() { close(release) })
+		defer endSync()
+
+		clk := clock.NewVirtual(clock.Real{})
+		reg, err := metrics.NewRegistry(func() uint64 { return 0 }, 0)
+		if err != nil {
+			t.Fatalf("NewRegistry: %v", err)
+		}
+
+		fsys := &hookFS{FS: vfs.NewMem(), hook: func(op, _ string) error {
+			mu.Lock()
+			if !armed {
+				mu.Unlock()
+				return nil
+			}
+			counts[op]++
+			block := op == opSync && !blocked
+			blocked = blocked || block
+			mu.Unlock()
+			if block {
+				<-release
+			}
+			return nil
+		}}
+
+		c := mustOpen(t, fsys, Options{Clock: clk, Metrics: reg})
+		s0 := mustShard(t, c, "meta")
+		s1 := mustShard(t, c, "shard_0")
+		s2 := mustShard(t, c, "shard_1")
+
+		// Pre-register all three shards in segment header so group commit
+		// batches across them without mid-batch shard-table rotations.
+		appendCommitted(t, s0, payload("meta", 1))
+		appendCommitted(t, s1, payload("shard_0", 1))
+		appendCommitted(t, s2, payload("shard_1", 1))
+
+		mu.Lock()
+		armed = true
+		mu.Unlock()
+
+		// First write triggers sync and blocks on release.
+		mustAppend(t, s0, payload("meta", 2))
+		synctest.Wait()
+
+		mu.Lock()
+		inSync := blocked
+		mu.Unlock()
+		if !inSync {
+			t.Fatal("CommitLog did not enter first sync")
+		}
+
+		// Queue entries across all three shards while the first sync is blocked.
+		mustAppend(t, s0, payload("meta", 3))
+		mustAppend(t, s1, payload("shard_0", 2))
+		mustAppend(t, s1, payload("shard_0", 3))
+		mustAppend(t, s2, payload("shard_1", 2))
+
+		// Verify none of the blocked-batch entries are committed yet.
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		waited := make(chan error, 1)
+		go func() { waited <- s1.WaitCommitted(ctx, 2) }()
+		synctest.Wait()
+		select {
+		case err := <-waited:
+			t.Fatalf("WaitCommitted(2) returned %v while sync blocked", err)
+		default:
+		}
+		if got := s1.CommittedLSN(); got != 1 {
+			t.Errorf("shard_0 CommittedLSN = %d while sync blocked, want 1", got)
+		}
+		cancel()
+		if err := <-waited; !errors.Is(err, context.Canceled) {
+			t.Errorf("WaitCommitted after cancel = %v, want Canceled", err)
+		}
+
+		if _, err := clk.Advance(15 * time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		endSync()
+
+		if err := s0.WaitCommitted(t.Context(), 3); err != nil {
+			t.Fatalf("s0.WaitCommitted(3): %v", err)
+		}
+		if err := s1.WaitCommitted(t.Context(), 3); err != nil {
+			t.Fatalf("s1.WaitCommitted(3): %v", err)
+		}
+		if err := s2.WaitCommitted(t.Context(), 2); err != nil {
+			t.Fatalf("s2.WaitCommitted(2): %v", err)
+		}
+
+		mu.Lock()
+		armed = false
+		writes, syncs := counts[opWrite], counts[opSync]
+		mu.Unlock()
+		if writes != 2 || syncs != 2 {
+			t.Errorf("writes=%d syncs=%d, want 2 of each (1 for meta#2, 1 batched for all 4 pending entries)", writes, syncs)
+		}
+
+		// Verify metrics recorded both fsyncs (3 pre-reg + 2 group fsyncs = 5).
+		rec := httptest.NewRecorder()
+		reg.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+		body := rec.Body.String()
+		if !strings.Contains(body, "osmia_commitlog_fsync_duration_seconds_count 5") {
+			t.Errorf("expected 5 fsync duration observations in:\n%s", body)
+		}
+		if !strings.Contains(body, "osmia_commitlog_group_size_count 5") || !strings.Contains(body, "osmia_commitlog_group_size_sum 8") {
+			t.Errorf("expected group_size count=5 sum=8 (1+1+1+1+4) in:\n%s", body)
+		}
+
+		checkCollected(t, collect(t, s0, 0), 0, payloads("meta", 1, 3))
+		checkCollected(t, collect(t, s1, 0), 0, payloads("shard_0", 1, 3))
+		checkCollected(t, collect(t, s2, 0), 0, payloads("shard_1", 1, 2))
+	})
+}
+
+func TestOpenMemMultiShardAndPendingBytes(t *testing.T) {
+	c := OpenMem()
+	defer mustClose(t, c)
+
+	if _, err := c.Shard(""); err == nil {
+		t.Fatal("Shard(\"\") succeeded, want error")
+	}
+	s0 := mustShard(t, c, "meta")
+	s1 := mustShard(t, c, "shard_0")
+	if got := c.PendingBytes(); got != 0 {
+		t.Fatalf("initial PendingBytes = %d, want 0", got)
+	}
+
+	appendCommitted(t, s0, []byte("aaaa"), []byte("bbbb"))
+	appendCommitted(t, s1, []byte("cccccc"))
+	if got := c.PendingBytes(); got != 14 {
+		t.Fatalf("PendingBytes = %d, want 14", got)
+	}
+	if err := s0.Checkpointed(1); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.PendingBytes(); got != 10 {
+		t.Fatalf("PendingBytes after s0 checkpoint(1) = %d, want 10", got)
+	}
+	if err := s0.Checkpointed(2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s1.Checkpointed(1); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.PendingBytes(); got != 0 {
+		t.Fatalf("PendingBytes after all checkpointed = %d, want 0", got)
+	}
+
+	if err := journaltest.RunTo(t.Context(), s0, &collector{applied: 1}, 2); !errors.Is(err, journal.ErrDataCorrupted) {
+		t.Fatalf("Run below checkpoint = %v, want ErrDataCorrupted", err)
+	}
+	checkCollected(t, collect(t, s0, 2), 2, nil)
+	checkCollected(t, collect(t, s1, 1), 1, nil)
+}
+
+func TestSegmentReclamationIdleShardAndPendingBytes(t *testing.T) {
+	fsys := vfs.NewMem()
+	opts := Options{SegmentSize: 1}
+	c := mustOpen(t, fsys, opts)
+	meta := mustShard(t, c, "meta")
+	s0 := mustShard(t, c, "shard_0")
+	idle := mustShard(t, c, "shard_idle")
+
+	// Write entries on all three shards so they appear in an early segment.
+	appendCommitted(t, meta, payload("meta", 1))
+	appendCommitted(t, s0, payload("shard_0", 1))
+	appendCommitted(t, idle, payload("shard_idle", 1), payload("shard_idle", 2))
+
+	// Checkpointing only idle does not drop segments that still hold meta/s0,
+	// nor does checkpointing meta alone.
+	if err := idle.Checkpointed(2); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.Checkpointed(1); err != nil {
+		t.Fatal(err)
+	}
+	if c.PendingBytes() <= 0 {
+		t.Fatalf("PendingBytes = %d, want > 0 while s0 is uncheckpointed", c.PendingBytes())
+	}
+
+	// Write more entries on s0 across several new segments.
+	appendCommitted(t, s0, payload("shard_0", 2), payload("shard_0", 3), payload("shard_0", 4))
+	if err := s0.Checkpointed(4); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.PendingBytes(); got != 0 {
+		t.Fatalf("PendingBytes after all shards checkpointed = %d, want 0", got)
+	}
+	if got := len(segments(t, fsys)); got != 1 {
+		t.Fatalf("expected 1 surviving segment after all shards checkpointed, got %v", segments(t, fsys))
+	}
+	mustClose(t, c)
+
+	// Reopen: idle shard's entries lived only in deleted segments, yet it must
+	// recover committed=2, checkpointed=2, next=3, and reject AppliedLSN < 2.
+	c = mustOpen(t, fsys, opts)
+	idle = mustShard(t, c, "shard_idle")
+	s0 = mustShard(t, c, "shard_0")
+	meta = mustShard(t, c, "meta")
+
+	if got := idle.CommittedLSN(); got != 2 {
+		t.Fatalf("idle CommittedLSN after restart = %d, want 2", got)
+	}
+	if got := s0.CommittedLSN(); got != 4 {
+		t.Fatalf("s0 CommittedLSN after restart = %d, want 4", got)
+	}
+	if got := meta.CommittedLSN(); got != 1 {
+		t.Fatalf("meta CommittedLSN after restart = %d, want 1", got)
+	}
+	if _, err := tryCollect(t, idle, 1); !errors.Is(err, journal.ErrDataCorrupted) {
+		t.Fatalf("idle Run from LSN 1 (< checkpointed 2) = %v, want ErrDataCorrupted", err)
+	}
+	checkCollected(t, collect(t, idle, 2), 2, nil)
+	if nextLSN := mustAppend(t, idle, payload("shard_idle", 3)); nextLSN != 3 {
+		t.Fatalf("idle Append after restart = LSN %d, want 3", nextLSN)
+	}
+	if err := idle.WaitCommitted(t.Context(), 3); err != nil {
+		t.Fatal(err)
+	}
+	checkCollected(t, collect(t, idle, 2), 2, payloads("shard_idle", 3, 3))
+}
+
+func TestStaggeredCheckpointsAcrossSharedSegment(t *testing.T) {
+	fsys := vfs.NewMem()
+	opts := Options{SegmentSize: 1 << 20}
+	c := mustOpen(t, fsys, opts)
+	s0 := mustShard(t, c, "shard_0")
+	s1 := mustShard(t, c, "shard_1")
+
+	// Pre-register both shards in segment 2, then write entries for both in segment 2.
+	appendCommitted(t, s0, payload("s0", 1))
+	appendCommitted(t, s1, payload("s1", 1))
+	appendCommitted(t, s0, payload("s0", 2))
+	appendCommitted(t, s1, payload("s1", 2))
+	if err := s0.Checkpointed(1); err != nil {
+		t.Fatal(err)
+	}
+	// Now both s0(2) and s1(2) sit in the newest segment. Checkpoint s0(2),
+	// which rotates without deleting the segment because s1(2) is not checkpointed.
+	if err := s0.Checkpointed(2); err != nil {
+		t.Fatal(err)
+	}
+	segsBefore := segments(t, fsys)
+	if len(segsBefore) < 2 {
+		t.Fatalf("expected >= 2 segments before s1 checkpoints, got %v", segsBefore)
+	}
+	// Now checkpoint s1(2) without writing any new frames first. CommitLog must
+	// rotate to persist s1's new checkpointed=2 before reclaiming the old segment.
+	if err := s1.Checkpointed(2); err != nil {
+		t.Fatal(err)
+	}
+	segsAfter := segments(t, fsys)
+	if len(segsAfter) != 1 {
+		t.Fatalf("expected 1 segment after both shards checkpointed, got %v", segsAfter)
+	}
+	mustClose(t, c)
+
+	c = mustOpen(t, fsys, opts)
+	s0 = mustShard(t, c, "shard_0")
+	s1 = mustShard(t, c, "shard_1")
+	if _, err := tryCollect(t, s1, 1); !errors.Is(err, journal.ErrDataCorrupted) {
+		t.Fatalf("s1 Run from 1 after staggered checkpoint = %v, want ErrDataCorrupted", err)
+	}
+	if _, err := tryCollect(t, s0, 1); !errors.Is(err, journal.ErrDataCorrupted) {
+		t.Fatalf("s0 Run from 1 after staggered checkpoint = %v, want ErrDataCorrupted", err)
+	}
+	checkCollected(t, collect(t, s1, 2), 2, nil)
+}
+
+func TestOpenCutsATornTail(t *testing.T) {
+	build := func(t *testing.T, last []byte) (*vfs.Mem, string, int64, int64) {
+		t.Helper()
+		fsys := vfs.NewMem()
+		c := mustOpen(t, fsys, Options{})
+		s := mustShard(t, c, "shard_0")
+		appendCommitted(t, s, payloads("s0", 1, 3)...)
+		segs := segments(t, fsys)
+		path := filepath.Join(dir, segs[len(segs)-1])
+		start := fileSize(t, fsys, path)
+		appendCommitted(t, s, last)
+		end := fileSize(t, fsys, path)
+		mustClose(t, c)
+		return fsys, path, start, end
+	}
+	check := func(t *testing.T, fsys vfs.FS, kept int) {
+		t.Helper()
+		c := mustOpen(t, fsys, Options{})
+		s := mustShard(t, c, "shard_0")
+		if got := s.CommittedLSN(); got != logentry.LSN(kept) {
+			t.Fatalf("CommittedLSN after Open = %d, want %d", got, kept)
+		}
+		checkCollected(t, collect(t, s, 0), 0, payloads("s0", 1, kept))
+		appendCommitted(t, s, []byte("after the cut"))
+		mustClose(t, c)
+		c = mustOpen(t, fsys, Options{})
+		s = mustShard(t, c, "shard_0")
+		checkCollected(t, collect(t, s, 0), 0, append(payloads("s0", 1, kept), []byte("after the cut")))
+		mustClose(t, c)
+	}
+	large := bytes.Repeat([]byte("x"), 3*sectorSize)
+
+	t.Run("the file ends in the frame", func(t *testing.T) {
+		_, path, start, end := build(t, payload("s0", 4))
+		for cut := start; cut < end; cut++ {
+			fsys, _, _, _ := build(t, payload("s0", 4))
+			truncate(t, fsys, path, cut)
+			check(t, fsys, 3)
+		}
+	})
+	t.Run("the frame reads as zeros", func(t *testing.T) {
+		fsys, path, start, end := build(t, payload("s0", 4))
+		writeAt(t, fsys, path, make([]byte, end-start), start)
+		check(t, fsys, 3)
+	})
+	t.Run("the header prefix written, rest zeros", func(t *testing.T) {
+		fsys, path, start, end := build(t, payload("s0", 4))
+		writeAt(t, fsys, path, make([]byte, end-start-10), start+10)
+		check(t, fsys, 3)
+	})
+	t.Run("end of frame from a sector reads as zeros", func(t *testing.T) {
+		fsys, path, start, end := build(t, large)
+		from := (start/sectorSize + 2) * sectorSize
+		writeAt(t, fsys, path, make([]byte, end-from), from)
+		check(t, fsys, 3)
+	})
+	t.Run("a sector in the frame reads as zeros", func(t *testing.T) {
+		fsys, path, start, _ := build(t, large)
+		writeAt(t, fsys, path, make([]byte, sectorSize), (start/sectorSize+1)*sectorSize)
+		check(t, fsys, 3)
+	})
+	t.Run("zeros follow the last frame", func(t *testing.T) {
+		fsys, path, _, end := build(t, payload("s0", 4))
+		writeAt(t, fsys, path, make([]byte, 100), end)
+		check(t, fsys, 4)
+	})
+}
+
+func TestOpenReportsCorruptedData(t *testing.T) {
+	build := func(t *testing.T, last []byte) (*vfs.Mem, string, []int64) {
+		t.Helper()
+		fsys := vfs.NewMem()
+		c := mustOpen(t, fsys, Options{})
+		s := mustShard(t, c, "shard_0")
+		appendCommitted(t, s, payload("s0", 1))
+		segs := segments(t, fsys)
+		path := filepath.Join(dir, segs[len(segs)-1])
+		offs := []int64{fileSize(t, fsys, path)}
+		for _, data := range append(payloads("s0", 2, 3), last) {
+			appendCommitted(t, s, data)
+			offs = append(offs, fileSize(t, fsys, path))
+		}
+		mustClose(t, c)
+		return fsys, path, offs
+	}
+	wantCorrupted := func(t *testing.T, fsys vfs.FS, what string) {
+		t.Helper()
+		c, err := Open(fsys, dir, Options{SegmentSize: 1})
+		if !errors.Is(err, journal.ErrDataCorrupted) {
+			if err == nil {
+				mustClose(t, c)
+			}
+			t.Fatalf("Open with %s = %v, want ErrDataCorrupted", what, err)
+		}
+	}
+
+	t.Run("changed byte in a non-last frame", func(t *testing.T) {
+		_, path, offs := build(t, payload("s0", 4))
+		for off := offs[0]; off < offs[1]; off++ {
+			fsys, _, _ := build(t, payload("s0", 4))
+			flip(t, fsys, path, off)
+			wantCorrupted(t, fsys, "changed byte in earlier frame")
+		}
+	})
+	t.Run("changed byte in the last frame", func(t *testing.T) {
+		long := bytes.Repeat([]byte("y"), 3*sectorSize)
+		for _, last := range [][]byte{payload("s0", 4), long} {
+			_, path, offs := build(t, last)
+			for off := offs[2]; off < offs[3]; off += max(1, (offs[3]-offs[2])/40) {
+				fsys, _, _ := build(t, last)
+				flip(t, fsys, path, off)
+				wantCorrupted(t, fsys, "changed byte in last frame")
+			}
+		}
+	})
+	t.Run("changed byte in segment header", func(t *testing.T) {
+		_, path, _ := build(t, payload("s0", 4))
+		for off := range int64(segmentHeaderSize) {
+			fsys, _, _ := build(t, payload("s0", 4))
+			flip(t, fsys, path, off)
+			wantCorrupted(t, fsys, "changed byte in segment header")
+		}
+	})
+
+	buildSegments := func(t *testing.T) (*vfs.Mem, []string) {
+		t.Helper()
+		fsys := vfs.NewMem()
+		c := mustOpen(t, fsys, Options{SegmentSize: 1})
+		s := mustShard(t, c, "shard_0")
+		appendCommitted(t, s, payloads("s0", 1, 5)...)
+		segs := segments(t, fsys)
+		mustClose(t, c)
+		return fsys, segs
+	}
+	t.Run("changed byte in earlier segment", func(t *testing.T) {
+		fsys, segs := buildSegments(t)
+		p := filepath.Join(dir, segs[0])
+		flip(t, fsys, p, fileSize(t, fsys, p)-1)
+		wantCorrupted(t, fsys, "changed byte in earlier segment")
+	})
+	t.Run("torn frame in earlier segment", func(t *testing.T) {
+		fsys, segs := buildSegments(t)
+		p := filepath.Join(dir, segs[0])
+		truncate(t, fsys, p, fileSize(t, fsys, p)-1)
+		wantCorrupted(t, fsys, "torn frame in earlier segment")
+	})
+	t.Run("missing middle segment", func(t *testing.T) {
+		fsys, segs := buildSegments(t)
+		if err := fsys.Remove(filepath.Join(dir, segs[1])); err != nil {
+			t.Fatal(err)
+		}
+		wantCorrupted(t, fsys, "missing middle segment")
+	})
+	t.Run("earlier segment frames missing vs next header", func(t *testing.T) {
+		fsys, segs := buildSegments(t)
+		p := filepath.Join(dir, segs[0])
+		seq, _ := parseSegmentName(segs[0])
+		data, err := vfs.ReadFile(fsys, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hdrEnd, _, err := decodeSegmentHeader(data, seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		truncate(t, fsys, p, hdrEnd)
+		wantCorrupted(t, fsys, "truncated frames in earlier segment")
+	})
+	t.Run("missing frames for shard idle in later segment", func(t *testing.T) {
+		fsys := vfs.NewMem()
+		c := mustOpen(t, fsys, Options{SegmentSize: 1})
+		s0 := mustShard(t, c, "shard_0")
+		s1 := mustShard(t, c, "shard_1")
+		appendCommitted(t, s0, payload("s0", 1))
+		appendCommitted(t, s1, payload("s1", 1))
+		segs := segments(t, fsys)
+		mustClose(t, c)
+		// segs[0] holds shard_0#1; segs[1] holds shard_1#1 and records shard_0 committed=1.
+		p := filepath.Join(dir, segs[0])
+		seq, _ := parseSegmentName(segs[0])
+		data, err := vfs.ReadFile(fsys, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hdrEnd, _, err := decodeSegmentHeader(data, seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		truncate(t, fsys, p, hdrEnd)
+		wantCorrupted(t, fsys, "missing frames for shard idle in later segment")
+	})
+	t.Run("bad shard LSN in last frame", func(t *testing.T) {
+		fsys, path, offs := build(t, payload("s0", 4))
+		change(t, fsys, path, func(f vfs.File) error {
+			frame := make([]byte, offs[3]-offs[2])
+			if _, err := f.ReadAt(frame, offs[2]); err != nil {
+				return err
+			}
+			// Payload starts at frameHeaderSize: [shard_num uint32][lsn uint64]
+			binary.LittleEndian.PutUint64(frame[frameHeaderSize+4:], 99)
+			sealFrame(frame, 1)
+			_, err := f.WriteAt(frame, offs[2])
+			return err
+		})
+		wantCorrupted(t, fsys, "wrong shard LSN")
+	})
+}
+
+func TestOpenFormatVersionLockAndDirErrors(t *testing.T) {
+	t.Run("format version mismatch", func(t *testing.T) {
+		fsys := vfs.NewMem()
+		c := mustOpen(t, fsys, Options{})
+		s := mustShard(t, c, "shard_0")
+		appendCommitted(t, s, payload("s0", 1))
+		segs := segments(t, fsys)
+		path := filepath.Join(dir, segs[len(segs)-1])
+		mustClose(t, c)
+
+		change(t, fsys, path, func(f vfs.File) error {
+			data := make([]byte, 128)
+			n, _ := f.ReadAt(data, 0)
+			data = data[:n]
+			extLen := binary.LittleEndian.Uint32(data[24:])
+			hdrLen := segmentHeaderSize + int(extLen)
+			binary.LittleEndian.PutUint64(data[8:], formatVersion+1)
+			binary.LittleEndian.PutUint32(data[28:], checksum(data[:28], data[segmentHeaderSize:hdrLen]))
+			_, err := f.WriteAt(data[:hdrLen], 0)
+			return err
+		})
+		_, err := Open(fsys, dir, Options{})
+		if err == nil || errors.Is(err, journal.ErrDataCorrupted) || errors.Is(err, journal.ErrWriteFailed) {
+			t.Fatalf("Open = %v, want non-corruption non-write error", err)
+		}
+		if !strings.Contains(err.Error(), "format version") {
+			t.Errorf("error %q missing format version", err)
+		}
+	})
+
+	t.Run("LOCK contention", func(t *testing.T) {
+		fsys := vfs.NewMem()
+		mustOpen(t, fsys, Options{})
+		if c2, err := Open(fsys, dir, Options{}); err == nil {
+			mustClose(t, c2)
+			t.Fatal("second Open succeeded while locked")
+		} else if errors.Is(err, journal.ErrDataCorrupted) || errors.Is(err, journal.ErrWriteFailed) {
+			t.Errorf("second Open = %v, want lock error", err)
+		}
+	})
+
+	t.Run("missing parent or file at dir", func(t *testing.T) {
+		fsys := vfs.NewMem()
+		if _, err := Open(fsys, "/no/commitlog", Options{}); err == nil {
+			t.Error("Open under missing parent succeeded")
+		}
+		if err := writeFile(fsys, dir, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(fsys, dir, Options{}); err == nil {
+			t.Error("Open on file path succeeded")
+		}
+	})
+}
+
+func TestWriteFailuresBreakAllShards(t *testing.T) {
+	cases := []struct {
+		name  string
+		opts  Options
+		op    string
+		match func(string) bool
+	}{
+		{"frame write", Options{}, opWrite, isSegment},
+		{"frame sync", Options{}, opSync, isSegment},
+		{"segment create", Options{SegmentSize: 1}, opCreate, isSegment},
+		{"segment rename", Options{SegmentSize: 1}, opRename, isSegment},
+		{"directory sync", Options{SegmentSize: 1}, opSyncDir, anyPath},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &faults{}
+			mem := vfs.NewMem()
+			c := mustOpen(t, &hookFS{FS: mem, hook: f.hook}, tc.opts)
+			s0 := mustShard(t, c, "shard_0")
+			s1 := mustShard(t, c, "shard_1")
+			appendCommitted(t, s0, payload("s0", 1))
+			appendCommitted(t, s1, payload("s1", 1))
+
+			f.arm(tc.op, tc.match)
+			lsn := mustAppend(t, s0, payload("s0", 2))
+			err := s0.WaitCommitted(t.Context(), lsn)
+			if !errors.Is(err, journal.ErrWriteFailed) || !errors.Is(err, errInjected) {
+				t.Fatalf("WaitCommitted after failure = %v, want ErrWriteFailed with errInjected", err)
+			}
+			// Both shards see the broken state and refuse further appends.
+			if _, err := s0.Append(t.Context(), payload("s0", 3)); !errors.Is(err, journal.ErrWriteFailed) {
+				t.Errorf("s0.Append after failure = %v, want ErrWriteFailed", err)
+			}
+			if _, err := s1.Append(t.Context(), payload("s1", 2)); !errors.Is(err, journal.ErrWriteFailed) {
+				t.Errorf("s1.Append after failure = %v, want ErrWriteFailed", err)
+			}
+			if got := s0.CommittedLSN(); got != 1 {
+				t.Errorf("s0.CommittedLSN after failure = %d, want 1", got)
+			}
+			sm := &collector{}
+			if err := journaltest.RunTo(t.Context(), s0, sm, 2); !errors.Is(err, journal.ErrWriteFailed) {
+				t.Errorf("s0.Run after failure = %v, want ErrWriteFailed", err)
+			}
+			checkCollected(t, sm.got, 0, payloads("s0", 1, 1))
+			if err := c.Close(); !errors.Is(err, journal.ErrWriteFailed) {
+				t.Errorf("c.Close after failure = %v, want ErrWriteFailed", err)
+			}
+
+			c = mustOpen(t, mem, tc.opts)
+			s0 = mustShard(t, c, "shard_0")
+			got := collect(t, s0, 0)
+			if len(got.entries) < 1 || len(got.entries) > 2 {
+				t.Fatalf("after failure s0 has %d entries, want 1 or 2", len(got.entries))
+			}
+			checkCollected(t, got, 0, payloads("s0", 1, len(got.entries)))
+		})
+	}
+}
+
+func TestReadFailuresAndRunCorruption(t *testing.T) {
+	build := func(t *testing.T) (*vfs.Mem, string) {
+		mem := vfs.NewMem()
+		c := mustOpen(t, mem, Options{})
+		s := mustShard(t, c, "shard_0")
+		appendCommitted(t, s, payloads("s0", 1, 3)...)
+		segs := segments(t, mem)
+		path := filepath.Join(dir, segs[len(segs)-1])
+		mustClose(t, c)
+		return mem, path
+	}
+	t.Run("Open read error", func(t *testing.T) {
+		mem, _ := build(t)
+		f := &faults{}
+		f.arm(opRead, isSegment)
+		if _, err := Open(&hookFS{FS: mem, hook: f.hook}, dir, Options{}); !errors.Is(err, journal.ErrDataCorrupted) || !errors.Is(err, errInjected) {
+			t.Fatalf("Open = %v, want ErrDataCorrupted with errInjected", err)
+		}
+	})
+	t.Run("Run read error", func(t *testing.T) {
+		mem, _ := build(t)
+		f := &faults{}
+		c := mustOpen(t, &hookFS{FS: mem, hook: f.hook}, Options{})
+		s := mustShard(t, c, "shard_0")
+		f.arm(opRead, isSegment)
+		if _, err := tryCollect(t, s, 0); !errors.Is(err, journal.ErrDataCorrupted) {
+			t.Fatalf("Run = %v, want ErrDataCorrupted", err)
+		}
+	})
+	t.Run("Run detects post-Open corruption", func(t *testing.T) {
+		mem, path := build(t)
+		c := mustOpen(t, mem, Options{})
+		s := mustShard(t, c, "shard_0")
+		flip(t, mem, path, fileSize(t, mem, path)-1)
+		if _, err := tryCollect(t, s, 0); !errors.Is(err, journal.ErrDataCorrupted) {
+			t.Fatalf("Run = %v, want ErrDataCorrupted", err)
+		}
+	})
+}
+
+func TestOpenCleansTmpFilesAndConcurrentAppends(t *testing.T) {
+	fsys := vfs.NewMem()
+	c := mustOpen(t, fsys, Options{SegmentSize: 128})
+	shards := []*ShardLog{
+		mustShard(t, c, "meta"),
+		mustShard(t, c, "shard_0"),
+		mustShard(t, c, "shard_1"),
+		mustShard(t, c, "shard_2"),
+	}
+
+	const perShard = 25
+	w := testworkers.Start(len(shards), func(idx int) error {
+		id := shards[idx].state.id
+		for i := 1; i <= perShard; i++ {
+			lsn, err := shards[idx].Append(t.Context(), payload(id, i))
+			if err != nil {
+				return err
+			}
+			if int(lsn) != i {
+				return errors.New("unexpected LSN order")
+			}
+		}
+		return shards[idx].WaitCommitted(t.Context(), perShard)
+	})
+	if err := w.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	mustClose(t, c)
+
+	if err := writeFile(fsys, filepath.Join(dir, segmentName(99)+tmpSuffix), []byte("leftover")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(fsys, filepath.Join(dir, "notes"), []byte("keep")); err != nil {
+		t.Fatal(err)
+	}
+
+	c = mustOpen(t, fsys, Options{SegmentSize: 128})
+	names, err := fsys.List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(names, segmentName(99)+tmpSuffix) {
+		t.Errorf("leftover .tmp segment was not removed: %v", names)
+	}
+	if !slices.Contains(names, "notes") {
+		t.Errorf("non-CommitLog file was removed: %v", names)
+	}
+	for _, id := range []string{"meta", "shard_0", "shard_1", "shard_2"} {
+		s := mustShard(t, c, id)
+		checkCollected(t, collect(t, s, 0), 0, payloads(id, 1, perShard))
+	}
+}
+
+func TestMaxGroupAndMaxEntryLimits(t *testing.T) {
+	fsys := vfs.NewMem()
+	c := mustOpen(t, fsys, Options{
+		maxEntry: 8,
+		maxGroup: entryHeaderSize + 4,
+	})
+	s := mustShard(t, c, "shard_0")
+	if _, err := s.Append(t.Context(), []byte("123456789")); err == nil {
+		t.Fatal("Append over maxEntry succeeded")
+	}
+	appendCommitted(t, s, []byte("abcd"))
+	segs := segments(t, fsys)
+	if len(segs) == 0 {
+		t.Fatal("no segments")
+	}
+	if got := frameCounts(t, fsys, filepath.Join(dir, segs[len(segs)-1])); !slices.Equal(got, []int{1}) {
+		t.Fatalf("frameCounts = %v, want [1]", got)
+	}
+}
+
+func TestShardCloseDrainsAndRejectsFurtherCalls(t *testing.T) {
+	fsys := vfs.NewMem()
+	c := mustOpen(t, fsys, Options{})
+	s := mustShard(t, c, "shard_0")
+	lsn := mustAppend(t, s, payload("s0", 1))
+	if err := s.Close(); err != nil {
+		t.Fatalf("ShardLog.Close: %v", err)
+	}
+	if _, err := s.Append(t.Context(), payload("s0", 2)); !errors.Is(err, journal.ErrClosed) {
+		t.Errorf("Append after Close = %v, want ErrClosed", err)
+	}
+	if err := s.WaitCommitted(t.Context(), lsn); !errors.Is(err, journal.ErrClosed) {
+		t.Errorf("WaitCommitted after Close = %v, want ErrClosed", err)
+	}
+	if err := s.Checkpointed(lsn); !errors.Is(err, journal.ErrClosed) {
+		t.Errorf("Checkpointed after Close = %v, want ErrClosed", err)
+	}
+	if err := s.Close(); !errors.Is(err, journal.ErrClosed) {
+		t.Errorf("second Close = %v, want ErrClosed", err)
+	}
+	mustClose(t, c)
+
+	// Reopen and confirm the entry queued before ShardLog.Close was drained.
+	c = mustOpen(t, fsys, Options{})
+	s = mustShard(t, c, "shard_0")
+	if got := s.CommittedLSN(); got != 1 {
+		t.Fatalf("CommittedLSN = %d, want 1", got)
+	}
+}
+
+type unlinkOrderFS struct {
+	vfs.FS
+	mu               sync.Mutex
+	openFiles        map[*unlinkOrderFile]string
+	removedWhileOpen []string
+	removedSeqs      []uint64
+	pauseSeq         uint64
+	paused           chan struct{}
+	release          chan struct{}
+}
+
+func (u *unlinkOrderFS) Create(name string) (vfs.File, error) {
+	f, err := u.FS.Create(name)
+	if err != nil {
+		return nil, err
+	}
+	uf := &unlinkOrderFile{File: f, u: u}
+	u.mu.Lock()
+	u.openFiles[uf] = name
+	u.mu.Unlock()
+	return uf, nil
+}
+
+func (u *unlinkOrderFS) OpenReadWrite(name string) (vfs.File, error) {
+	f, err := u.FS.OpenReadWrite(name)
+	if err != nil {
+		return nil, err
+	}
+	uf := &unlinkOrderFile{File: f, u: u}
+	u.mu.Lock()
+	u.openFiles[uf] = name
+	u.mu.Unlock()
+	return uf, nil
+}
+
+func (u *unlinkOrderFS) Rename(oldname, newname string) error {
+	if err := u.FS.Rename(oldname, newname); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	for uf, p := range u.openFiles {
+		if p == oldname {
+			u.openFiles[uf] = newname
+		}
+	}
+	u.mu.Unlock()
+	return nil
+}
+
+func (u *unlinkOrderFS) Remove(name string) error {
+	seq, isSeg := parseSegmentName(filepath.Base(name))
+	if isSeg {
+		u.mu.Lock()
+		shouldPause := u.pauseSeq == seq
+		if shouldPause {
+			u.pauseSeq = 0
+		}
+		for _, p := range u.openFiles {
+			if p == name {
+				u.removedWhileOpen = append(u.removedWhileOpen, name)
+				break
+			}
+		}
+		u.mu.Unlock()
+		if shouldPause {
+			close(u.paused)
+			<-u.release
+		}
+	}
+	if err := u.FS.Remove(name); err != nil {
+		return err
+	}
+	if isSeg {
+		u.mu.Lock()
+		u.removedSeqs = append(u.removedSeqs, seq)
+		u.mu.Unlock()
+	}
+	return nil
+}
+
+type unlinkOrderFile struct {
+	vfs.File
+	u *unlinkOrderFS
+}
+
+func (f *unlinkOrderFile) Close() error {
+	err := f.File.Close()
+	f.u.mu.Lock()
+	delete(f.u.openFiles, f)
+	f.u.mu.Unlock()
+	return err
+}
+
+func TestConcurrentSegmentUnlinksStayInOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := vfs.NewMem()
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		endPause := sync.OnceFunc(func() { close(release) })
+		defer endPause()
+
+		ufs := &unlinkOrderFS{
+			FS:        mem,
+			openFiles: make(map[*unlinkOrderFile]string),
+			paused:    paused,
+			release:   release,
+		}
+
+		c := mustOpen(t, ufs, Options{SegmentSize: 1 << 20})
+		s0 := mustShard(t, c, "shard_0")
+		s1 := mustShard(t, c, "shard_1")
+
+		// Both shards commit entry 1 into segment 2 (segment 1 was dropped as empty).
+		appendCommitted(t, s0, payload("s0", 1))
+		appendCommitted(t, s1, payload("s1", 1))
+
+		// Checkpoint s0: rotates to segment 3 (empty), leaving [seg2(frames), seg3(empty)].
+		if err := s0.Checkpointed(1); err != nil {
+			t.Fatalf("s0.Checkpointed(1): %v", err)
+		}
+
+		// Pause when segment 2 is about to be unlinked.
+		ufs.mu.Lock()
+		ufs.pauseSeq = 2
+		ufs.mu.Unlock()
+
+		cpErr := make(chan error, 1)
+		go func() { cpErr <- s1.Checkpointed(1) }()
+		<-paused
+
+		// While s1.Checkpointed(1) is paused before Remove(seg2), append to a new
+		// shard so startSegment() rotates and tries to drop empty seg3.
+		s2 := mustShard(t, c, "shard_2")
+		mustAppend(t, s2, payload("s2", 1))
+		synctest.Wait()
+
+		// While seg2 is still on disk, seg3 must NOT have been removed ahead of it.
+		names, err := mem.List(dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		var onDisk []uint64
+		for _, n := range names {
+			if seq, ok := parseSegmentName(n); ok {
+				onDisk = append(onDisk, seq)
+			}
+		}
+		for i := 1; i < len(onDisk); i++ {
+			if onDisk[i] != onDisk[i-1]+1 {
+				t.Errorf("sequence gap on disk while seg2 unlink paused: %v", onDisk)
+				break
+			}
+		}
+
+		endPause()
+		if err := <-cpErr; err != nil {
+			t.Fatalf("s1.Checkpointed(1): %v", err)
+		}
+		if err := s2.WaitCommitted(t.Context(), 1); err != nil {
+			t.Fatalf("s2.WaitCommitted(1): %v", err)
+		}
+		mustClose(t, c)
+
+		ufs.mu.Lock()
+		removed := slices.Clone(ufs.removedSeqs)
+		removedOpen := slices.Clone(ufs.removedWhileOpen)
+		ufs.mu.Unlock()
+		if len(removedOpen) > 0 {
+			t.Errorf("segments unlinked while writable handle still open: %v", removedOpen)
+		}
+		if !slices.IsSorted(removed) {
+			t.Errorf("segments unlinked out of sequence order: %v", removed)
+		}
+
+		// Verify clean recovery after restart.
+		c = mustOpen(t, mem, Options{SegmentSize: 1 << 20})
+		for _, id := range []string{"shard_0", "shard_1", "shard_2"} {
+			if got := mustShard(t, c, id).CommittedLSN(); got != 1 {
+				t.Errorf("reopened %s CommittedLSN = %d, want 1", id, got)
+			}
+		}
+	})
+}
