@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/environment/vfs"
@@ -563,5 +565,305 @@ func TestAMergeCutsItsFilesAtTheTarget(t *testing.T) {
 		if !rd.HasFilter() {
 			t.Error("a new file of level 5 has no filter")
 		}
+	}
+}
+
+// readCountFS wraps a vfs.FS and counts ReadAt calls on data files.
+type readCountFS struct {
+	vfs.FS
+	dataReads atomic.Int64
+}
+
+func (f *readCountFS) Open(name string) (vfs.File, error) {
+	file, err := f.FS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if strings.HasSuffix(name, ".data") {
+		return &readCountFile{File: file, count: &f.dataReads}, nil
+	}
+	return file, nil
+}
+
+type readCountFile struct {
+	vfs.File
+	count *atomic.Int64
+}
+
+func (f *readCountFile) ReadAt(p []byte, off int64) (int, error) {
+	f.count.Add(1)
+	return f.File.ReadAt(p, off)
+}
+
+func compareAllReads(t *testing.T, filtered, unfiltered *Engine, pointKeys [][]byte, ranges []base.Range) {
+	t.Helper()
+	for _, k := range pointKeys {
+		gv, gok, err := filtered.Get(k)
+		if err != nil {
+			t.Fatalf("filtered.Get(%q): %v", k, err)
+		}
+		wv, wok, err := unfiltered.Get(k)
+		if err != nil {
+			t.Fatalf("unfiltered.Get(%q): %v", k, err)
+		}
+		if gok != wok || !bytes.Equal(gv, wv) {
+			t.Fatalf("Get(%q): filtered=(%q,%t), unfiltered=(%q,%t)", k, gv, gok, wv, wok)
+		}
+	}
+	fsnap := mustView(t, filtered)
+	usnap := mustView(t, unfiltered)
+	fc, err := fsnap.Cursor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := fc.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	uc, err := usnap.Cursor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := uc.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	for _, r := range ranges {
+		wantFwd := walked(t, usnap.Scan, r)
+		wantRev := walked(t, usnap.ScanReverse, r)
+		if got := walked(t, fsnap.Scan, r); !slices.Equal(got, wantFwd) {
+			t.Fatalf("Scan(%v): filtered=%q, want=%q", r, got, wantFwd)
+		}
+		if got := walked(t, fsnap.ScanReverse, r); !slices.Equal(got, wantRev) {
+			t.Fatalf("ScanReverse(%v): filtered=%q, want=%q", r, got, wantRev)
+		}
+		if got := walked(t, fc.Scan, r); !slices.Equal(got, wantFwd) {
+			t.Fatalf("Cursor.Scan(%v): filtered=%q, want=%q", r, got, wantFwd)
+		}
+		if got := walked(t, fc.ScanReverse, r); !slices.Equal(got, wantRev) {
+			t.Fatalf("Cursor.ScanReverse(%v): filtered=%q, want=%q", r, got, wantRev)
+		}
+	}
+}
+
+// TestFuseAndSuRFMatchesNoFilterAcrossReads compares Get, Scan, ScanReverse,
+// and Cursor results between FuseAndSuRF files (level 0) and NoFilter files
+// (level 6) across SQL-like index/REF/pagination shapes, empty ranges, >64 B
+// shared-prefix 4 KiB keys, and tiny 0..100 key counts.
+func TestFuseAndSuRFMatchesNoFilterAcrossReads(t *testing.T) {
+	t.Run("structured ranges and long shared prefixes", func(t *testing.T) {
+		var its []base.Item
+		var pointKeys [][]byte
+		// Unique-index prefixes, secondary-index ranges, and REF back-link prefixes.
+		for i := range 40 {
+			uk := fmt.Sprintf("u/t01/email%04d", 2*i)
+			sk := fmt.Sprintf("idx/t01/age/%04d/pk%04d", 2*i, i)
+			rk := fmt.Sprintf("ref/t01/dst%04d/src%04d", 2*i, i)
+			its = append(its, val(uk, "u"), val(sk, "s"), val(rk, "r"))
+			pointKeys = append(pointKeys,
+				[]byte(uk), []byte(fmt.Sprintf("u/t01/email%04d", 2*i+1)),
+				[]byte(sk), []byte(rk),
+			)
+		}
+		// >64 B shared-prefix 4 KiB keys: two 64-byte prefixes sharing 63 bytes
+		// force the trie to depth 64, and multiple keys under each 64-byte
+		// prefix exercise deduplication and suffix clearing at depth 64.
+		p63 := strings.Repeat("p", 63)
+		p64 := p63 + "A"
+		p64b := p63 + "B"
+		for j := range 6 {
+			k1 := p64 + string(rune('a'+j)) + strings.Repeat("x", 4096-65)
+			k2 := p64b + string(rune('a'+j)) + strings.Repeat("x", 4096-65)
+			its = append(its, val(k1, fmt.Sprintf("longA-%d", j)), val(k2, fmt.Sprintf("longB-%d", j)))
+			pointKeys = append(pointKeys, []byte(k1), []byte(k2))
+		}
+		pointKeys = append(pointKeys,
+			[]byte(p64+"m"+strings.Repeat("x", 4096-65)),
+			[]byte{},
+			[]byte{0xff},
+		)
+		slices.SortFunc(its, func(a, b base.Item) int { return bytes.Compare(a.Key, b.Key) })
+
+		filtered := mustOpen(t, options(vfs.NewMem(), testFixed(), nil))
+		unfiltered := mustOpen(t, options(vfs.NewMem(), testFixed(), nil))
+		layout(t, filtered, levelSpecs{0: {{file(its...)}}})
+		layout(t, unfiltered, levelSpecs{6: {{file(its...)}}})
+
+		ranges := []base.Range{
+			all,
+			// Unique-index present & absent prefixes.
+			keyRange("u/t01/email0010", "u/t01/email0010\x00"),
+			keyRange("u/t01/email0011", "u/t01/email0011\x00"),
+			// Secondary-index ranges (present, absent gap, pagination cursor).
+			keyRange("idx/t01/age/0004/", "idx/t01/age/0012/"),
+			keyRange("idx/t01/age/0005/", "idx/t01/age/00050"),
+			{Lower: []byte("idx/t01/age/0020/"), Upper: base.NoUpper()},
+			{Lower: nil, Upper: base.UpperAt([]byte("idx/t01/age/0004/"))},
+			// REF back-link present & absent prefixes.
+			keyRange("ref/t01/dst0008/", "ref/t01/dst00080"),
+			keyRange("ref/t01/dst0009/", "ref/t01/dst00090"),
+			// Empty ranges.
+			keyRange("idx/t01/age/0004/", "idx/t01/age/0004/"),
+			keyRange("z", "a"),
+			keyRange("zzz", "zzzz"),
+			// >64 B shared-prefix 4 KiB key ranges.
+			keyRange(p64+"b", p64+"e"),
+			keyRange(p64+"a", p64+"a\xff"),
+			keyRange(p64+"z", p64+"zz"),
+			{Lower: []byte(p64), Upper: base.UpperAt([]byte(p64 + "z"))},
+		}
+		compareAllReads(t, filtered, unfiltered, pointKeys, ranges)
+	})
+
+	t.Run("tiny key counts 0..100", func(t *testing.T) {
+		for n := 0; n <= 100; n++ {
+			filtered := mustOpen(t, options(vfs.NewMem(), testFixed(), nil))
+			unfiltered := mustOpen(t, options(vfs.NewMem(), testFixed(), nil))
+			var pointKeys [][]byte
+			if n > 0 {
+				var its []base.Item
+				for i := range n {
+					k := fmt.Sprintf("k%04d", 2*i)
+					its = append(its, val(k, "v"))
+					pointKeys = append(pointKeys, []byte(k), []byte(fmt.Sprintf("k%04d", 2*i+1)))
+				}
+				layout(t, filtered, levelSpecs{0: {{file(its...)}}})
+				layout(t, unfiltered, levelSpecs{6: {{file(its...)}}})
+			} else {
+				pointKeys = [][]byte{[]byte("k0000")}
+			}
+			ranges := []base.Range{
+				all,
+				keyRange("k0000", "k0005"),
+				keyRange("k0001", "k0002"),
+				keyRange("k0050", "k0070"),
+				{Lower: []byte("k0010"), Upper: base.NoUpper()},
+				{Lower: nil, Upper: base.UpperAt([]byte("k0010"))},
+			}
+			compareAllReads(t, filtered, unfiltered, pointKeys, ranges)
+		}
+	})
+}
+
+// TestSuRFPrunesAbsentScansAndCursorsWithoutReadingBlocks verifies that SuRF
+// prunes absent bounded ranges in Scan, ScanReverse, Cursor.Scan, and
+// Cursor.ScanReverse without reading index/data blocks from disk, whereas a
+// NoFilter file reads blocks on every range.
+func TestSuRFPrunesAbsentScansAndCursorsWithoutReadingBlocks(t *testing.T) {
+	var its []base.Item
+	for i := range 200 {
+		its = append(its, val(fmt.Sprintf("idx/t01/k%06d/row", 2*i), "v"))
+	}
+	makeEngine := func(level int) (*Engine, *readCountFS) {
+		fsys := &readCountFS{FS: vfs.NewMem()}
+		f := testFixed()
+		f.BlockCacheSize = 0
+		e := mustOpen(t, options(fsys, f, nil))
+		var specs levelSpecs
+		specs[level] = [][]fileSpec{{file(its...)}}
+		layout(t, e, specs)
+		// Open the reader once (tail/root/filter/properties) before measuring
+		// block reads during scans.
+		for _, in := range filesOf(runOf(e.current(), level), func(base.FileName) bool { return true }) {
+			rd, err := e.reader(in.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (level == 0) != rd.HasFilter() {
+				t.Fatalf("level %d HasFilter = %t, want %t", level, rd.HasFilter(), level == 0)
+			}
+		}
+		return e, fsys
+	}
+
+	filtered, ffs := makeEngine(0)
+	unfiltered, ufs := makeEngine(6)
+
+	// Order absent ranges non-consecutively so Cursor cannot satisfy adjacent
+	// unfiltered seeks from the same pinned data block.
+	absent := make([]base.Range, 199)
+	for i := range absent {
+		idx := (i * 73) % 199
+		absent[i] = keyRange(fmt.Sprintf("idx/t01/k%06d/", 2*idx+1), fmt.Sprintf("idx/t01/k%06d0", 2*idx+1))
+	}
+
+	measure := func(e *Engine, fsys *readCountFS, mode string) int64 {
+		snap := mustView(t, e)
+		c, err := snap.Cursor()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := c.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		// For Cursor modes, run one matching scan first so runIter holds an
+		// open datafile.Iter on the slice before absent scans begin.
+		if mode == "cursor-fwd" {
+			if got := walked(t, c.Scan, keyRange("idx/t01/k000000/", "idx/t01/k0000000")); len(got) != 1 {
+				t.Fatalf("warm cursor-fwd = %q, want 1 item", got)
+			}
+		} else if mode == "cursor-rev" {
+			if got := walked(t, c.ScanReverse, keyRange("idx/t01/k000000/", "idx/t01/k0000000")); len(got) != 1 {
+				t.Fatalf("warm cursor-rev = %q, want 1 item", got)
+			}
+		}
+		before := fsys.dataReads.Load()
+		for _, r := range absent {
+			var got []string
+			switch mode {
+			case "scan":
+				got = walked(t, snap.Scan, r)
+			case "scan-rev":
+				got = walked(t, snap.ScanReverse, r)
+			case "cursor-fwd":
+				got = walked(t, c.Scan, r)
+			case "cursor-rev":
+				got = walked(t, c.ScanReverse, r)
+			}
+			if len(got) != 0 {
+				t.Fatalf("%s on absent range %v returned %q", mode, r, got)
+			}
+		}
+		return fsys.dataReads.Load() - before
+	}
+
+	for _, mode := range []string{"scan", "scan-rev", "cursor-fwd", "cursor-rev"} {
+		fReads := measure(filtered, ffs, mode)
+		uReads := measure(unfiltered, ufs, mode)
+		if uReads < 199 {
+			t.Fatalf("%s without filter read %d blocks for 199 absent ranges, want >= 199", mode, uReads)
+		}
+		if fReads > 10 {
+			t.Fatalf("%s with SuRF read %d blocks for 199 absent ranges (unfiltered read %d), want <= 10", mode, fReads, uReads)
+		}
+	}
+}
+
+// TestIdenticalOperationsProduceIdenticalDataFileNames verifies SE-9: two
+// engines executing the same writes and flushes produce identical .data file
+// names (SHA-256 of bytes including Binary Fuse + SuRF filter blocks).
+func TestIdenticalOperationsProduceIdenticalDataFileNames(t *testing.T) {
+	run := func() []string {
+		mem := vfs.NewMem()
+		e := mustOpen(t, options(mem, testFixed(), nil))
+		for batch := range 3 {
+			for i := range 25 {
+				k := fmt.Sprintf("b%d/k%03d", batch, i)
+				mustWrite(t, e, fmt.Sprintf("r-%d-%d", batch, i), set(k, fmt.Sprintf("v-%d-%d", batch, i)))
+			}
+			mustFlush(t, e)
+		}
+		names := dataFiles(t, mem)
+		slices.Sort(names)
+		return names
+	}
+	a, b := run(), run()
+	if len(a) == 0 || !slices.Equal(a, b) {
+		t.Fatalf("identical sequences produced different data files: %v vs %v", a, b)
 	}
 }

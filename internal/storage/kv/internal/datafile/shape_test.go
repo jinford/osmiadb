@@ -75,14 +75,14 @@ func assemble(t *testing.T, root node, p Properties) written {
 }
 
 // assembleParts returns a file with the index root, the body of the
-// properties props, and the body of a Bloom filter, or no filter when filter
-// is nil.
+// properties props, and the body of a FuseAndSuRF filter, or no filter when
+// filter is nil.
 func assembleParts(t *testing.T, root node, props, filter []byte) written {
 	a := &assembler{t: t}
 	h, height := a.write(root)
 	tail := Tail{Root: h, Height: height, Version: FormatVersion1}
 	if filter != nil {
-		tail.Filter, tail.FilterMethod = a.block(filter), Bloom
+		tail.Filter, tail.FilterMethod = a.block(filter), FuseAndSuRF
 	}
 	tail.Properties = a.block(props)
 	tail.Extension = block.Handle{Offset: uint64(len(a.out))}
@@ -225,7 +225,7 @@ func TestOpenRefusesBadPropertiesAndABadFilter(t *testing.T) {
 		want          string
 	}{
 		{"properties that are not properties", []byte("props"), nil, "properties of a data file"},
-		{"a filter that is not a Bloom filter", good, []byte("bloom"), "Bloom filter"},
+		{"a filter that is not a FuseAndSuRF filter", good, []byte("filter"), "filter of a data file"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := assembleParts(t, root, c.props, c.filter)
@@ -235,7 +235,9 @@ func TestOpenRefusesBadPropertiesAndABadFilter(t *testing.T) {
 			}
 		})
 	}
-	w := assembleParts(t, root, good, buildBloom([]uint64{keyHash([]byte("a"))}, 10))
+	var fb filterBuilder
+	fb.add([]byte("a"))
+	w := assembleParts(t, root, good, fb.build())
 	r, _, err := openBytes(t, w.bytes, w, noCache())
 	if err != nil {
 		t.Fatal(err)

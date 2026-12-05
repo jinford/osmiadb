@@ -36,7 +36,6 @@ func storedOptions() Options {
 	f := testFixed()
 	f.DataBlockSizeTarget = 110
 	f.LargeValueThreshold = 1
-	f.FilterBitsPerKey = 10
 	return Options{Version: FormatVersion1, Fixed: f, Group: firstByte, Generation: 5, Number: 2}
 }
 
@@ -70,10 +69,14 @@ func storedFile(t testing.TB) []byte {
 		"66000000 28000000",
 		"c4e94858 fa2c9038",
 		"616e616e61",
-		// the filter: 6 probes and 64 bits
+		// the filter: FuseAndSuRF (37-byte BinaryFuse8 + 23-byte SuRF + 0-byte ext)
 		"00",
-		"06000000 00000000",
-		"080d5c095114095c",
+		"25000000",
+		"afcd1d7b39a820e2 01000000 03 0000000000000600000000000000000000003d00002a007a",
+		"00 00000000 06000000",
+		"616270767072 05 15 00",
+		"0f 616f6c69",
+		"00000000",
 		// the properties
 		"00",
 		"0400000000000000 0100000000000000 0100000000000000 3b00000000000000 0500000000000000 02000000",
@@ -82,9 +85,9 @@ func storedFile(t testing.TB) []byte {
 		"01000000 61 0100000000000000",
 		// the tail
 		"8e00000000000000 47000000 6f121e46",
-		"d500000000000000 11000000 21814e3e",
-		"e600000000000000 55000000 7ddc6d9a",
-		"3b01000000000000 00000000 00000000",
+		"d500000000000000 45000000 b65ccb8a",
+		"1a01000000000000 55000000 7ddc6d9a",
+		"6f01000000000000 00000000 00000000",
 		"01000000 01000000 01000000",
 	)
 }
@@ -130,7 +133,7 @@ func storedTail() Tail {
 		Filter:     block.Handle{Offset: 110, Size: 20, Checksum: 2},
 		Properties: block.Handle{Offset: 130, Size: 30, Checksum: 3},
 		Extension:  block.Handle{Offset: 160},
-		Height:     2, FilterMethod: Bloom, Version: FormatVersion1,
+		Height:     2, FilterMethod: FuseAndSuRF, Version: FormatVersion1,
 	}
 }
 
@@ -146,7 +149,7 @@ func TestDecodeTailRefusesABadTail(t *testing.T) {
 		{"an empty root", func(t *Tail) { t.Root.Size = 0; t.Root.Offset = 110 }, "neither can be empty"},
 		{"empty properties", func(t *Tail) { t.Properties.Size = 0; t.Extension.Offset = 130 }, "neither can be empty"},
 		{"a filter with no method", func(t *Tail) { t.FilterMethod = NoFilter }, "no filter has a filter"},
-		{"an empty Bloom filter", func(t *Tail) { t.Filter.Size = 0; t.Filter.Offset = 130 }, "filter of 0 bytes"},
+		{"an empty filter", func(t *Tail) { t.Filter.Size = 0; t.Filter.Offset = 130 }, "filter of 0 bytes"},
 		{"another filter method", func(t *Tail) { t.FilterMethod = 2 }, "filter method 2"},
 		{"a gap after the root", func(t *Tail) { t.Root.Offset = 99 }, "the root of a data file"},
 		{"a gap after the filter", func(t *Tail) { t.Filter.Size = 19 }, "the filter of a data file"},
@@ -241,57 +244,62 @@ func TestDecodePropertiesRefusesBadProperties(t *testing.T) {
 	}
 }
 
-func TestDecodeBloomRefusesABadFilter(t *testing.T) {
-	good := buildBloom([]uint64{1, 2, 3}, 10)
+func buildTestFilter(keys ...string) []byte {
+	var fb filterBuilder
+	for _, k := range keys {
+		fb.add([]byte(k))
+	}
+	return fb.build()
+}
+
+func TestDecodeFilterRefusesABadFilter(t *testing.T) {
+	good := buildTestFilter("apple", "apricot", "avocado", "banana")
+	bfLen := binary.LittleEndian.Uint32(good[:4])
 	for _, c := range []struct {
 		name string
 		body []byte
 		want string
 	}{
-		{"no probe", append([]byte{0, 0, 0, 0}, good[4:]...), "0 probes"},
-		{"too many probes", append([]byte{31, 0, 0, 0}, good[4:]...), "31 probes"},
-		{"no bits", good[:filterHeader], "no bits"},
-		{"a short header", good[:filterHeader-1], ""},
-		{"a long extension", append(slices.Clone(good[:4]), 0xff, 0, 0, 0), ""},
+		{"short bfLen", good[:3], "filter of a data file"},
+		{"bfLen past end", func() []byte {
+			b := slices.Clone(good)
+			binary.LittleEndian.PutUint32(b[:4], uint32(len(good)+1))
+			return b
+		}(), "filter of a data file"},
+		{"empty Binary Fuse", func() []byte {
+			var b []byte
+			b = binary.LittleEndian.AppendUint32(b, 13)
+			b = append(b, make([]byte, 13)...)
+			b = append(b, good[4+bfLen:]...)
+			return b
+		}(), "Binary Fuse filter of a data file is empty"},
+		{"corrupt Binary Fuse", func() []byte {
+			b := slices.Clone(good)
+			b[4+12] = 99 // invalid segLog2
+			return b
+		}(), "Binary Fuse filter"},
+		{"truncated SuRF", good[:4+bfLen+4], "SuRF filter"},
+		{"missing extLen", good[:len(good)-1], "extension of the filter"},
+		{"extLen past end", func() []byte {
+			b := slices.Clone(good)
+			binary.LittleEndian.PutUint32(b[len(b)-4:], 10)
+			return b
+		}(), "extension of the filter"},
+		{"trailing bytes after ext", append(slices.Clone(good), 0), "parts end at"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if _, err := decodeBloom(c.body); !isCorrupted(err) || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("decodeBloom = %v, want corrupted data that says %q", err, c.want)
+			if _, err := decodeFilter(c.body); !isCorrupted(err) || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("decodeFilter = %v, want corrupted data that says %q", err, c.want)
 			}
 		})
 	}
-	f, err := decodeBloom(good)
+	f, err := decodeFilter(good)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range []uint64{1, 2, 3} {
-		if !f.mayContain(h) {
-			t.Fatalf("the filter does not hold the hash %d that it was built with", h)
-		}
-	}
-}
-
-// filterHeader is the size of the fixed part of the body of a Bloom filter.
-const filterHeader = 8
-
-func TestTheBloomFilterOfABuildHasTheSizeAndTheProbesOfItsBitsPerKey(t *testing.T) {
-	for _, c := range []struct {
-		keys       int
-		bitsPerKey int64
-		probes     uint32
-		bytes      int
-	}{
-		{1, 10, 6, 8},
-		{100, 10, 6, 125},
-		{100, 1, 1, 13},
-		{10, 100, 30, 125},
-	} {
-		f, err := decodeBloom(buildBloom(make([]uint64, c.keys), c.bitsPerKey))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if f.probes != c.probes || len(f.bits) != c.bytes {
-			t.Errorf("the filter of %d keys with %d bits for each has %d probes and %d bytes, want %d and %d", c.keys, c.bitsPerKey, f.probes, len(f.bits), c.probes, c.bytes)
+	for _, k := range []string{"apple", "apricot", "avocado", "banana"} {
+		if !f.mayContain([]byte(k)) {
+			t.Fatalf("the filter does not hold key %q that it was built with", k)
 		}
 	}
 }
@@ -329,18 +337,60 @@ func FuzzDecodeProperties(f *testing.F) {
 	})
 }
 
-func FuzzDecodeBloom(f *testing.F) {
-	f.Add(buildBloom([]uint64{1, 2, 3}, 10))
-	f.Add(append([]byte{1, 0, 0, 0, 2, 0, 0, 0, 9, 9}, 0xff))
+func FuzzDecodeFilter(f *testing.F) {
+	f.Add(buildTestFilter("a"))
+	f.Add(buildTestFilter(""))
+	f.Add(buildTestFilter("apple", "apricot", "avocado", "banana"))
+	withExt := buildTestFilter("a", "b")
+	binary.LittleEndian.PutUint32(withExt[len(withExt)-4:], 2)
+	withExt = append(withExt, 0xaa, 0xbb)
+	f.Add(withExt)
 	f.Fuzz(func(t *testing.T, b []byte) {
-		bl, err := decodeBloom(b)
-		fuzzcheck.Alloc(t, len(b), func() { _, _ = decodeBloom(b) })
+		flt, err := decodeFilter(b)
+		fuzzcheck.Alloc(t, len(b), func() { _, _ = decodeFilter(b) })
 		if err != nil {
 			if !isCorrupted(err) {
-				t.Fatalf("decodeBloom = %v, want corrupted data", err)
+				t.Fatalf("decodeFilter = %v, want corrupted data", err)
 			}
 			return
 		}
-		fuzzcheck.SameBytes(t, "Bloom filter", b, appendBloom(nil, bl))
+		fuzzcheck.SameBytes(t, "FuseAndSuRF filter", b, appendFilter(nil, flt))
+		_ = flt.mayContain([]byte("apple"))
+		_ = flt.mayOverlap(base.Range{Lower: []byte("a"), Upper: base.UpperAt([]byte("z"))})
+	})
+}
+
+func FuzzDecodeSuRF(f *testing.F) {
+	seedSuRF := func(keys ...string) []byte {
+		var sb surfBuilder
+		for _, k := range keys {
+			sb.add([]byte(k))
+		}
+		return appendSuRF(nil, sb.build())
+	}
+	f.Add(seedSuRF(""))
+	f.Add(seedSuRF("", "a", "ab", "b"))
+	f.Add(seedSuRF("apple", "apricot", "avocado", "banana"))
+	f.Add(seedSuRF(strings.Repeat("p", 64)+"a", strings.Repeat("p", 64)+"b", "z"))
+	// High-fanout seed that activates LOUDS-Dense at the root.
+	var denseSeed surfBuilder
+	for i := range 80 {
+		denseSeed.add([]byte{byte(i), 'a', '1'})
+		denseSeed.add([]byte{byte(i), 'b', '2'})
+	}
+	f.Add(appendSuRF(nil, denseSeed.build()))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		sf, n, err := decodeSuRF(b)
+		fuzzcheck.Alloc(t, len(b), func() { _, _, _ = decodeSuRF(b) })
+		if err != nil {
+			if !isCorrupted(err) {
+				t.Fatalf("decodeSuRF = %v, want corrupted data", err)
+			}
+			return
+		}
+		fuzzcheck.SameBytes(t, "SuRF filter", b[:n], appendSuRF(nil, sf))
+		_ = sf.mayOverlap(base.Range{Lower: nil, Upper: base.NoUpper()})
+		_ = sf.mayOverlap(base.Range{Lower: []byte("a"), Upper: base.UpperAt([]byte("z"))})
+		_ = sf.mayOverlap(base.Range{Lower: []byte{0xff}, Upper: base.NoUpper()})
 	})
 }

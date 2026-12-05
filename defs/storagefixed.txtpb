@@ -26,12 +26,6 @@ values {
   unit: UNIT_KIB
 }
 values {
-  name: "filter_bits_per_key"
-  description: "The size of a filter"
-  amount: 10
-  unit: UNIT_BITS_PER_KEY
-}
-values {
   name: "base_size"
   description: "The base size"
   amount: 64

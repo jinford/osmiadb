@@ -16,8 +16,6 @@ const (
 	DataFileSizeTarget int64 = 16 << 20
 	// DataBlockSizeTarget is the value data_block_size_target, 4 KiB. The target of the size of a data block.
 	DataBlockSizeTarget int64 = 4 << 10
-	// FilterBitsPerKey is the value filter_bits_per_key, 10 bits per key. The size of a filter.
-	FilterBitsPerKey int64 = 10
 	// BaseSize is the value base_size, 64 MiB. The base size.
 	BaseSize int64 = 64 << 20
 	// LevelMultiplier is the value level_multiplier, 8. The multiplier.
