@@ -107,6 +107,34 @@ func TestAWalkStaysInItsRange(t *testing.T) {
 			if err := checkWalk(r, items, c.rng, c.seek); err != nil {
 				t.Fatal(err)
 			}
+			if err := checkWalkReverse(r, items, c.rng, c.seek, c.seek != nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	// Empty key and single-key ranges with Last / SeekLT / Prev.
+	withEmpty := []base.Item{
+		{Key: []byte{}, Kind: base.KindValue, Value: []byte("0")},
+		{Key: []byte("a"), Kind: base.KindValue, Value: []byte("1")},
+		{Key: []byte("b"), Kind: base.KindValue, Value: []byte("2")},
+	}
+	re := mustOpen(t, write(t, withEmpty, testOptions()))
+	for _, c := range []struct {
+		name    string
+		rng     base.Range
+		seek    []byte
+		hasSeek bool
+	}{
+		{"empty key only", base.Range{Lower: nil, Upper: base.UpperAt([]byte{0})}, nil, false},
+		{"SeekLT empty key", base.Range{Lower: nil, Upper: base.NoUpper()}, []byte{}, true},
+		{"single key range", base.Range{Lower: []byte("a"), Upper: base.UpperAt(base.KeyAfter([]byte("a")))}, nil, false},
+		{"SeekLT above range upper", base.Range{Lower: []byte("a"), Upper: base.UpperAt([]byte("b"))}, []byte("z"), true},
+		{"SeekLT at range lower", base.Range{Lower: []byte("a"), Upper: base.NoUpper()}, []byte("a"), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := checkWalkReverse(re, withEmpty, c.rng, c.seek, c.hasSeek); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
@@ -119,16 +147,29 @@ func TestAnIteratorStopsAfterItsLastItemAndAfterClose(t *testing.T) {
 	for ok := it.First(); ok; ok = it.Next() {
 		n++
 	}
-	if n != len(items) || it.Next() || it.Err() != nil {
-		t.Fatalf("the walk has %d items, and then Next and Err are %t and %v, want %d, false and nil", n, it.Next(), it.Err(), len(items))
+	if n != len(items) || it.Next() || it.Prev() || it.Err() != nil {
+		t.Fatalf("the walk has %d items, and then Next, Prev, and Err are %t, %t, and %v, want %d, false, false, and nil", n, it.Next(), it.Prev(), it.Err(), len(items))
 	}
 	if !it.SeekGE(items[0].Key) || !sameItem(it.Item(), items[0]) {
 		t.Fatal("a seek after the end of a walk does not move back to the first item")
 	}
+	rev := 0
+	for ok := it.Last(); ok; ok = it.Prev() {
+		rev++
+	}
+	if rev != len(items) || it.Prev() || it.Next() || it.Err() != nil {
+		t.Fatalf("the reverse walk has %d items, and then Prev, Next, and Err are %t, %t, and %v, want %d, false, false, and nil", rev, it.Prev(), it.Next(), it.Err(), len(items))
+	}
+	if !it.SeekLT(items[len(items)-1].Key) || !sameItem(it.Item(), items[len(items)-2]) {
+		t.Fatal("SeekLT after the start of a reverse walk did not move to the second-to-last item")
+	}
+	if !it.Next() || !sameItem(it.Item(), items[len(items)-1]) {
+		t.Fatal("Next after SeekLT did not move to the last item")
+	}
 	if err := it.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if it.Next() || it.SeekGE(items[0].Key) || it.First() || it.Err() != nil {
+	if it.Next() || it.Prev() || it.SeekGE(items[0].Key) || it.SeekLT(items[len(items)-1].Key) || it.First() || it.Last() || it.Err() != nil {
 		t.Fatal("an iterator moves after Close, or reports an error")
 	}
 }

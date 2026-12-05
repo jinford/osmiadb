@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"errors"
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
@@ -43,13 +44,17 @@ func (c *Cursor) Scan(r base.Range, fn func(key, value []byte) error) error {
 	if err := c.s.usable(); err != nil {
 		return err
 	}
+	if r.IsEmpty() {
+		return nil
+	}
 	defer c.s.e.readEnds(c.s.e.readStarts())
 	c.w.fn = fn
 	defer func() { c.w.fn = nil }()
+	c.m.rev = false
 	c.m.h = c.m.h[:0]
 	for i, src := range c.m.srcs {
 		if run, ok := src.(*runIter); ok {
-			run.SetUpper(r.Upper)
+			run.SetBounds(r)
 		}
 		if !src.SeekGE(r.Lower) {
 			if err := src.Err(); err != nil {
@@ -67,6 +72,58 @@ func (c *Cursor) Scan(r base.Range, fn func(key, value []byte) error) error {
 		return nil
 	}
 	err := c.w.walk(&c.m, r.Upper)
+	for _, src := range c.m.srcs {
+		if serr := src.Err(); serr != nil {
+			c.err = serr
+		}
+	}
+	return err
+}
+
+// ScanReverse calls fn with each key of r that the snapshot reads, and its
+// value, in the reverse order of the keys, as Snapshot.ScanReverse does.
+func (c *Cursor) ScanReverse(r base.Range, fn func(key, value []byte) error) error {
+	if c.err != nil {
+		return c.err
+	}
+	if err := c.s.usable(); err != nil {
+		return err
+	}
+	if r.IsEmpty() {
+		return nil
+	}
+	defer c.s.e.readEnds(c.s.e.readStarts())
+	c.w.fn = fn
+	defer func() { c.w.fn = nil }()
+	c.m.rev = true
+	c.m.h = c.m.h[:0]
+	u, hasUpper := r.Upper.Key()
+	for i, src := range c.m.srcs {
+		if run, ok := src.(*runIter); ok {
+			run.SetBounds(r)
+		}
+		var ok bool
+		if hasUpper {
+			ok = src.SeekLT(u)
+		} else {
+			ok = src.Last()
+		}
+		if !ok {
+			if err := src.Err(); err != nil {
+				c.err = err
+				return err
+			}
+			continue
+		}
+		c.m.items[i] = src.Item()
+		if bytes.Compare(c.m.items[i].Key, r.Lower) >= 0 {
+			c.m.h = append(c.m.h, i)
+		}
+	}
+	if len(c.m.h) == 0 {
+		return nil
+	}
+	err := c.w.walkReverse(&c.m, r.Lower)
 	for _, src := range c.m.srcs {
 		if serr := src.Err(); serr != nil {
 			c.err = serr

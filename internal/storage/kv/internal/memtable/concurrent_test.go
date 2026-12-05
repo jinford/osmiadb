@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -108,6 +109,15 @@ func checkWhole(m *Memtable, n uint64) (uint64, error) {
 	}
 	if !maps.EqualFunc(got, want, sameItem) {
 		return 0, fmt.Errorf("a walk at %d saw %v, which is not the state %v of the version %d", n, got, want, v)
+	}
+	revItems, err := walkReverse(m.Walk(v, base.Range{Upper: base.NoUpper()}), base.Range{Upper: base.NoUpper()})
+	if err != nil {
+		return 0, err
+	}
+	wantRev := slices.Clone(items)
+	slices.Reverse(wantRev)
+	if !slices.EqualFunc(revItems, wantRev, sameItem) {
+		return 0, fmt.Errorf("a reverse walk at %d saw %v, want %v", v, revItems, wantRev)
 	}
 	for i := range wholeKeys {
 		it, l := m.Get(wholeKey(i), v)

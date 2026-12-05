@@ -97,6 +97,13 @@ func (c *countedCursor) Scan(lower, upper []byte, fn func(key, value []byte) err
 	return c.Cursor.Scan(lower, upper, fn)
 }
 
+func (c *countedCursor) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	c.v.s.mu.Lock()
+	c.v.s.scans++
+	c.v.s.mu.Unlock()
+	return c.Cursor.ScanReverse(lower, upper, fn)
+}
+
 func (c *countedCursor) Close() error {
 	c.v.s.mu.Lock()
 	c.v.s.closed++

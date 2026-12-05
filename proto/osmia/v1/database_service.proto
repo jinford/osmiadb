@@ -95,11 +95,15 @@ message QueryRequest {
   repeated Value params = 2;
   string tenant = 3;          // If omitted, the read does not specify a tenant ID.
   string tag = 4;             // Optional. A name that identifies the operation.
+  uint32 page_size = 5;       // Optional. The maximum number of rows in one page. 0 disables pagination.
+  string page_token = 6;      // Optional. An opaque token from a previous page response.
 }
 
 message QueryResponse {
   repeated Column columns = 1; // Only the first response frame has it.
   repeated Row rows = 2;
+  string next_page_token = 3;  // Set on the last response frame when more rows may follow.
+  string prev_page_token = 4;  // Set on the last response frame when a previous page can be requested.
 }
 
 message TransactionRequest {
@@ -166,6 +170,8 @@ message SqlStep {
   repeated Value params = 2;
   // If the count of the statement does not meet the condition, the whole transaction aborts.
   Assertion assert = 3;
+  uint32 page_size = 4;       // Optional. The maximum number of rows in one page. 0 disables pagination.
+  string page_token = 5;      // Optional. An opaque token from a previous page response.
 }
 
 // A condition on the count of a statement.
@@ -187,6 +193,8 @@ message ExecuteTxResponse {
 message StepResult {
   uint64 count = 1;              // The count of the statement.
   ResultSet rows = 2;            // The rows that the statement returned. Empty if there are none.
+  string next_page_token = 3;    // Set when more rows may follow.
+  string prev_page_token = 4;    // Set when a previous page can be requested.
 }
 
 message ResultSet {

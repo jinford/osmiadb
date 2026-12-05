@@ -67,6 +67,32 @@ func (r *Reader) Iter(rng base.Range) *Iter {
 // First moves to the first item in the range.
 func (it *Iter) First() bool { return it.SeekGE(it.rng.Lower) }
 
+// Last moves to the last item in the range.
+func (it *Iter) Last() bool {
+	if it.err != nil {
+		return false
+	}
+	it.at = false
+	if it.rng.IsEmpty() {
+		return false
+	}
+	if u, ok := it.rng.Upper.Key(); ok {
+		return it.SeekLT(u)
+	}
+	it.frames[0].pos = it.r.root.Len() - 1
+	for l := range it.frames {
+		if f := &it.frames[l]; f.child != f.pos && !it.load(l) {
+			return false
+		}
+		if l+1 < len(it.frames) {
+			it.frames[l+1].pos = it.frames[l+1].idx.Len() - 1
+		} else {
+			it.dpos = it.data.Len() - 1
+		}
+	}
+	return it.inRange()
+}
+
 // SeekGE moves to the first item in the range whose key is not before key.
 // It loads a block only when the search leads to a child other than the one
 // that the iterator holds, so a seek near the last one reads, decodes, and
@@ -111,11 +137,56 @@ func (it *Iter) SeekGE(key []byte) bool {
 	return it.inRange()
 }
 
+// SeekLT moves to the last item in the range whose key is before key.
+// It loads a block only when the search leads to a child other than the one
+// that the iterator holds, so a seek near the last one reads, decodes, and
+// checks no block again.
+func (it *Iter) SeekLT(key []byte) bool {
+	if it.err != nil {
+		return false
+	}
+	it.at = false
+	if u, ok := it.rng.Upper.Key(); ok && bytes.Compare(key, u) > 0 {
+		key = u
+	}
+	if bytes.Compare(key, it.rng.Lower) <= 0 {
+		return false
+	}
+	// Search finds the first child whose separator is not before key. When
+	// every separator is before key, the last child holds the largest key
+	// before key. When the selected child holds only keys not before key, the
+	// last key of the previous data block is before the separator before that
+	// child, and therefore before key.
+	it.frames[0].pos = min(it.r.root.Search(key), it.r.root.Len()-1)
+	for l := range it.frames {
+		if f := &it.frames[l]; f.child != f.pos && !it.load(l) {
+			return false
+		}
+		if l+1 < len(it.frames) {
+			idx := &it.frames[l+1].idx
+			it.frames[l+1].pos = min(idx.Search(key), idx.Len()-1)
+		} else {
+			it.dpos = it.data.Search(key) - 1
+		}
+	}
+	if it.dpos < 0 {
+		return it.prevBlock()
+	}
+	return it.inRange()
+}
+
 // SetUpper makes u the upper bound of the range. u is not after the upper
 // bound of the range that Iter gave. The iterator is at no item until the
 // next seek.
 func (it *Iter) SetUpper(u base.Upper) {
 	it.rng.Upper = u
+	it.at = false
+}
+
+// SetBounds makes rng the range of the iterator. The iterator is at no item
+// until the next seek.
+func (it *Iter) SetBounds(rng base.Range) {
+	it.rng = rng
 	it.at = false
 }
 
@@ -129,6 +200,18 @@ func (it *Iter) Next() bool {
 		return it.inRange()
 	}
 	return it.nextBlock()
+}
+
+// Prev moves to the previous item in the range.
+func (it *Iter) Prev() bool {
+	if !it.at {
+		return false
+	}
+	it.dpos--
+	if it.dpos >= 0 {
+		return it.inRange()
+	}
+	return it.prevBlock()
 }
 
 // nextBlock moves to the first item of the next data block. It climbs to the
@@ -156,11 +239,36 @@ func (it *Iter) nextBlock() bool {
 	return it.inRange()
 }
 
-// inRange reports whether the item at dpos is before the upper bound of the
-// range, and keeps the answer.
+// prevBlock moves to the last item of the previous data block. It climbs to
+// the lowest index block on the path that has a previous child, and goes down
+// the last children from there.
+func (it *Iter) prevBlock() bool {
+	it.at = false
+	l := len(it.frames) - 1
+	for l >= 0 && it.frames[l].pos == 0 {
+		l--
+	}
+	if l < 0 {
+		return false
+	}
+	it.frames[l].pos--
+	for ; l < len(it.frames); l++ {
+		if !it.load(l) {
+			return false
+		}
+		if l+1 < len(it.frames) {
+			it.frames[l+1].pos = it.frames[l+1].idx.Len() - 1
+		}
+	}
+	it.dpos = it.data.Len() - 1
+	return it.inRange()
+}
+
+// inRange reports whether the item at dpos is in the range, and keeps the
+// answer.
 func (it *Iter) inRange() bool {
 	it.kbuf = it.data.AppendKey(it.kbuf[:0], it.dpos)
-	it.at = it.rng.Upper.After(it.kbuf)
+	it.at = it.rng.Contains(it.kbuf)
 	return it.at
 }
 

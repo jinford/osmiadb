@@ -94,6 +94,21 @@ func walk(t testing.TB, it base.Iterator) []base.Item {
 	return out
 }
 
+// walkReverse returns the items of an iterator from Last.
+func walkReverse(t testing.TB, it base.Iterator) []base.Item {
+	t.Helper()
+	var out []base.Item
+	for ok := it.Last(); ok; ok = it.Prev() {
+		item := it.Item()
+		item.Key, item.Value = bytes.Clone(item.Key), bytes.Clone(item.Value)
+		out = append(out, item)
+	}
+	if err := it.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // sameItems reports whether a and b have the same items. A nil value and an
 // empty value are the same.
 func sameItems(a, b []base.Item) bool {
@@ -255,6 +270,53 @@ func TestASeekAndAWalkOfADataBlockAgreeWithASortedList(t *testing.T) {
 			}
 			if it.Next() || it.Err() != nil {
 				t.Fatalf("Next past the end moved, or failed: %v", it.Err())
+			}
+		}
+		revWant := slices.Clone(items)
+		slices.Reverse(revWant)
+		if got := walkReverse(t, d.Iter()); !sameItems(got, revWant) {
+			t.Fatalf("the reverse walk gave %v, want %v", got, revWant)
+		}
+		for range 50 {
+			key := probe(rng)
+			ge, _ := slices.BinarySearchFunc(items, key, func(it base.Item, k []byte) int { return bytes.Compare(it.Key, k) })
+			want := ge - 1
+			ok := it.SeekLT(key)
+			if ok != (want >= 0) {
+				t.Fatalf("SeekLT(%x) = %t, want %t", key, ok, want >= 0)
+			}
+			if ok && !sameItems([]base.Item{it.Item()}, items[want:want+1]) {
+				t.Fatalf("SeekLT(%x) is at %v, want %v", key, it.Item(), items[want])
+			}
+			for j := want - 1; j >= -1; j-- {
+				if it.Prev() != (j >= 0) {
+					t.Fatalf("Prev after SeekLT(%x) to %d", key, j)
+				}
+				if j >= 0 && !sameItems([]base.Item{it.Item()}, items[j:j+1]) {
+					t.Fatalf("Prev after SeekLT(%x) at %d gave %v, want %v", key, j, it.Item(), items[j])
+				}
+			}
+			if it.Prev() || it.Next() || it.Err() != nil {
+				t.Fatalf("Prev/Next past the start moved, or failed: %v", it.Err())
+			}
+		}
+		// Direction switch on a fresh iterator and from middle items.
+		fresh := d.Iter()
+		if fresh.Next() || fresh.Prev() {
+			t.Fatal("Next or Prev on an unpositioned iterator moved")
+		}
+		if fresh.SeekLT(nil) || fresh.SeekLT([]byte{}) {
+			t.Fatal("SeekLT of empty key found an item")
+		}
+		if !fresh.Last() || !sameItems([]base.Item{fresh.Item()}, items[len(items)-1:]) {
+			t.Fatal("Last did not land on the last item")
+		}
+		if len(items) > 1 {
+			if !fresh.Prev() || !sameItems([]base.Item{fresh.Item()}, items[len(items)-2:len(items)-1]) {
+				t.Fatal("Prev from Last did not land on the second-to-last item")
+			}
+			if !fresh.Next() || !sameItems([]base.Item{fresh.Item()}, items[len(items)-1:]) {
+				t.Fatal("Next after Prev did not return to the last item")
 			}
 		}
 	}

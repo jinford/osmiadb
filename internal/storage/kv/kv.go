@@ -47,6 +47,11 @@ type Reader interface {
 	// upper is after every key. fn must not keep key or value after it
 	// returns. Scan stops at the first error of fn, and returns it.
 	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	// ScanReverse calls fn with each key from lower up to upper and its value,
+	// in the reverse order of the keys. lower is in the range, and upper is
+	// not. A nil upper is after every key. fn must not keep key or value after
+	// it returns. ScanReverse stops at the first error of fn, and returns it.
+	ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error
 }
 
 // View reads a Store as it was when Store.View returned it: the keys, their
@@ -80,6 +85,7 @@ type View interface {
 // another package declares the same type without an import of this one.
 type Cursor = interface {
 	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error
 	Close() error
 }
 

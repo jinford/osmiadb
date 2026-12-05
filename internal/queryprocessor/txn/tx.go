@@ -83,6 +83,7 @@ type Snapshot interface {
 // declares the same type without an import of this package.
 type Cursor = interface {
 	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error
 	Close() error
 }
 

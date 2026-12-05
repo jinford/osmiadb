@@ -372,12 +372,26 @@ func (r *runner) read(o Op) error {
 		if !slices.Equal(got, wantPairs) {
 			return mismatch("%s reads %s, want %s", who, formatPairs(got), formatPairs(wantPairs))
 		}
+		wantRev := want.ScanReverse(o.Lower, o.Upper)
+		gotRev, err := scanReverse(reader, o.Lower, o.Upper)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(gotRev, wantRev) {
+			return mismatch("%s reverse-reads %s, want %s", who, formatPairs(gotRev), formatPairs(wantRev))
+		}
 		if cursor != nil {
 			if got, err = scan(cursor, o.Lower, o.Upper); err != nil {
 				return fmt.Errorf("the cursor: %w", err)
 			}
 			if !slices.Equal(got, wantPairs) {
 				return mismatch("the cursor of %s reads %s, want %s", who, formatPairs(got), formatPairs(wantPairs))
+			}
+			if gotRev, err = scanReverse(cursor, o.Lower, o.Upper); err != nil {
+				return fmt.Errorf("the cursor: %w", err)
+			}
+			if !slices.Equal(gotRev, wantRev) {
+				return mismatch("the cursor of %s reverse-reads %s, want %s", who, formatPairs(gotRev), formatPairs(wantRev))
 			}
 		}
 	}
@@ -395,6 +409,13 @@ func (r *runner) checkAll(when string) error {
 	}
 	if want := r.h.After(batches).Scan(nil, nil); !slices.Equal(got, want) {
 		return mismatch("%s holds %s, want %s", who, formatPairs(got), formatPairs(want))
+	}
+	gotRev, err := scanReverse(r.s, nil, nil)
+	if err != nil {
+		return fmt.Errorf("%s: %w", when, err)
+	}
+	if wantRev := r.h.After(batches).ScanReverse(nil, nil); !slices.Equal(gotRev, wantRev) {
+		return mismatch("%s reverse-holds %s, want %s", who, formatPairs(gotRev), formatPairs(wantRev))
 	}
 	return checkApplied(who, r.s.Applied, r.h.After(batches).Applied())
 }
@@ -421,6 +442,21 @@ func scan(reader interface {
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("scan: %w", err)
+	}
+	return got, nil
+}
+
+// scanReverse returns the pairs that reader reads from lower up to upper in
+// reverse key order.
+func scanReverse(reader interface {
+	ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error
+}, lower, upper []byte) ([]Pair, error) {
+	var got []Pair
+	if err := reader.ScanReverse(lower, upper, func(k, v []byte) error {
+		got = append(got, Pair{string(k), string(v)})
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("scan reverse: %w", err)
 	}
 	return got, nil
 }

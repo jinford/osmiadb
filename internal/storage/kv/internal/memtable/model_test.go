@@ -265,6 +265,15 @@ func checkReads(m *Memtable, h *history, n uint64, src source) error {
 		if err := checkSeeks(m.Walk(n, bounds), items, src); err != nil {
 			return fmt.Errorf("a walk at %d over %s: %w", n, rangeString(bounds), err)
 		}
+		revItems, err := walkReverse(m.Walk(n, bounds), bounds)
+		if err != nil {
+			return fmt.Errorf("a reverse walk at %d over %s: %w", n, rangeString(bounds), err)
+		}
+		wantRev := slices.Clone(items)
+		slices.Reverse(wantRev)
+		if !slices.EqualFunc(revItems, wantRev, sameItem) {
+			return fmt.Errorf("a reverse walk at %d over %s gave %v, want %v in %s", n, rangeString(bounds), revItems, wantRev, h.String())
+		}
 	}
 	return nil
 }
@@ -332,14 +341,14 @@ func walk(it *Iter, bounds base.Range) ([]base.Item, error) {
 	return items, nil
 }
 
-// checkSeeks checks that SeekGE and then Next give the items of a walk from
-// the first key not before the key of the seek.
+// checkSeeks checks that SeekGE+Next and SeekLT+Prev give the items of a walk
+// from/below the key of the seek, and that switching direction moves cleanly.
 func checkSeeks(it *Iter, items []base.Item, src source) error {
 	for range 3 {
 		key := []byte(probeKeys[src.IntN(len(probeKeys))])
-		i := sort.Search(len(items), func(i int) bool { return bytes.Compare(items[i].Key, key) >= 0 })
+		ge := sort.Search(len(items), func(i int) bool { return bytes.Compare(items[i].Key, key) >= 0 })
 		ok := it.SeekGE(key)
-		for ; i < len(items); i++ {
+		for i := ge; i < len(items); i++ {
 			if !ok || !sameItem(it.Item(), items[i]) {
 				return fmt.Errorf("SeekGE(%q) and Next gave %t, %v, want %v", key, ok, it.Item(), items[i])
 			}
@@ -348,11 +357,57 @@ func checkSeeks(it *Iter, items []base.Item, src source) error {
 		if ok {
 			return fmt.Errorf("SeekGE(%q) and Next gave %v after the last item", key, it.Item())
 		}
+		lt := ge - 1
+		ok = it.SeekLT(key)
+		if ok && lt+1 < len(items) {
+			if !it.Next() || !sameItem(it.Item(), items[lt+1]) {
+				return fmt.Errorf("Next after SeekLT(%q) gave %v, want %v", key, it.Item(), items[lt+1])
+			}
+			if !it.Prev() || !sameItem(it.Item(), items[lt]) {
+				return fmt.Errorf("Prev after Next after SeekLT(%q) gave %v, want %v", key, it.Item(), items[lt])
+			}
+		}
+		for i := lt; i >= 0; i-- {
+			if !ok || !sameItem(it.Item(), items[i]) {
+				return fmt.Errorf("SeekLT(%q) and Prev gave %t, %v, want %v", key, ok, it.Item(), items[i])
+			}
+			ok = it.Prev()
+		}
+		if ok {
+			return fmt.Errorf("SeekLT(%q) and Prev gave %v before the first item", key, it.Item())
+		}
 	}
 	return nil
 }
 
-// checkPieces checks that the pieces of d are in order, do not overlap, are
+// walkReverse returns the items of it from Last. It checks that the keys
+// shrink and are in bounds, and that the iterator stays before its start.
+func walkReverse(it *Iter, bounds base.Range) ([]base.Item, error) {
+	var items []base.Item
+	for ok := it.Last(); ok; ok = it.Prev() {
+		item := it.Item()
+		if !bounds.Contains(item.Key) {
+			return nil, fmt.Errorf("the item %q is out of the bounds", item.Key)
+		}
+		if l := len(items); l > 0 && bytes.Compare(items[l-1].Key, item.Key) <= 0 {
+			return nil, fmt.Errorf("the item %q comes before the item %q", item.Key, items[l-1].Key)
+		}
+		if item.Kind != base.KindValue && item.Kind != base.KindDelete {
+			return nil, fmt.Errorf("the item %q has the kind %s", item.Key, item.Kind)
+		}
+		items = append(items, item)
+	}
+	if it.Prev() || it.Next() {
+		return nil, fmt.Errorf("the iterator moved past its start to %q", it.Item().Key)
+	}
+	if err := it.Err(); err != nil {
+		return nil, fmt.Errorf("the reverse walk failed: %w", err)
+	}
+	if err := it.Close(); err != nil {
+		return nil, fmt.Errorf("the close of the iterator failed: %w", err)
+	}
+	return items, nil
+}
 // not empty, and that two pieces that touch have different numbers.
 func checkPieces(d *Deletions) error {
 	for i := range d.Len() {

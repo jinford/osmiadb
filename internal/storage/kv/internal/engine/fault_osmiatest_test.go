@@ -14,6 +14,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/environment/diskerr"
 	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
 	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
@@ -128,6 +129,7 @@ func checkBroken(t *testing.T, e *Engine, d *faultDisk, b *breaks, first error, 
 	_, calls["DurableApplied"] = e.DurableApplied()
 	_, _, calls["Get"] = e.Get([]byte("k001"))
 	calls["Scan"] = e.Scan(all, func([]byte, []byte) error { return nil })
+	calls["ScanReverse"] = e.ScanReverse(all, func([]byte, []byte) error { return nil })
 	calls["Close"] = e.Close()
 	for name, err := range calls {
 		if !errors.Is(err, first) {
@@ -387,5 +389,144 @@ func TestACursorThatReadsChangedBytesKeepsTheError(t *testing.T) {
 	}
 	if serr := snap.Close(); !errors.Is(serr, e.fs.Err()) {
 		t.Errorf("the Close of the snapshot after the break = %v, want the first error", serr)
+	}
+}
+
+// TestAReverseReadOfChangedBytesBreaksTheEngine checks that ScanReverse and
+// Cursor.ScanReverse return corrupted data with no wrong value and break the
+// engine once when a data file has bit-rot (SE-6, SE-10).
+func TestAReverseReadOfChangedBytesBreaksTheEngine(t *testing.T) {
+	for _, useCursor := range []bool{false, true} {
+		name := "snapshot"
+		if useCursor {
+			name = "cursor"
+		}
+		t.Run(name, func(t *testing.T) {
+			mem, want := readState(t)
+			corrupt(t, mem)
+			b := &breaks{}
+			e := mustOpen(t, options(mem, testFixed(), b))
+			snap, err := e.View()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var scanErr error
+			if useCursor {
+				c, err := snap.Cursor()
+				if err != nil {
+					t.Fatal(err)
+				}
+				scanErr = c.ScanReverse(all, func(k, v []byte) error {
+					if want[string(k)] != string(v) {
+						return fmt.Errorf("the reverse cursor gave the wrong value %q of %q", v, k)
+					}
+					return nil
+				})
+				if again := c.ScanReverse(cursorRange("k000", "k001"), func([]byte, []byte) error { return nil }); !errors.Is(again, diskerr.ErrDataCorrupted) {
+					t.Errorf("a reverse read after the failure = %v, want corrupted data", again)
+				}
+				if cerr := c.Close(); !errors.Is(cerr, diskerr.ErrDataCorrupted) {
+					t.Errorf("the Close after the failure = %v, want corrupted data", cerr)
+				}
+			} else {
+				scanErr = snap.ScanReverse(all, func(k, v []byte) error {
+					if want[string(k)] != string(v) {
+						return fmt.Errorf("the reverse walk gave the wrong value %q of %q", v, k)
+					}
+					return nil
+				})
+			}
+			if !errors.Is(scanErr, diskerr.ErrDataCorrupted) {
+				t.Fatalf("ScanReverse of changed files = %v, want corrupted data", scanErr)
+			}
+			if n := b.count(); n != 1 {
+				t.Fatalf("the owner heard of the break %d times, want once", n)
+			}
+			first := e.fs.Err()
+			if err := snap.Close(); !errors.Is(err, first) {
+				t.Fatalf("Close of the snapshot after the break = %v, want the first error", err)
+			}
+			if err := e.Close(); !errors.Is(err, first) || b.count() != 1 {
+				t.Fatalf("Close after the break = %v with %d breaks, want the first error and one break", err, b.count())
+			}
+		})
+	}
+}
+
+// TestCursorScanReverseDoesNotLoadSlicesOutsideBounds corrupts a slice outside
+// the scanned range and verifies Cursor.ScanReverse reads only the target
+// range without opening or loading blocks from slices below r.Lower or above
+// r.Upper.
+func TestCursorScanReverseDoesNotLoadSlicesOutsideBounds(t *testing.T) {
+	setup := func(t *testing.T) (*vfs.Mem, []base.Slice) {
+		t.Helper()
+		mem := vfs.NewMem()
+		e := mustOpen(t, options(mem, testFixed(), nil))
+		var ops []memtable.Op
+		for i := range 80 {
+			ops = append(ops, set(fmt.Sprintf("k%03d", i), fmt.Sprintf("value-%03d-padding", i)))
+		}
+		mustWrite(t, e, "batch", ops...)
+		mustFlush(t, e)
+		runs := e.state.Runs(0)
+		if len(runs) != 1 || len(runs[0].Slices()) < 3 {
+			t.Fatalf("expected 1 run with >= 3 slices, got %d runs", len(runs))
+		}
+		ss := append([]base.Slice(nil), runs[0].Slices()...)
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return mem, ss
+	}
+	for _, corruptBelow := range []bool{true, false} {
+		name := "fault adjacent slice above upper"
+		if corruptBelow {
+			name = "fault adjacent slice below lower"
+		}
+		t.Run(name, func(t *testing.T) {
+			diskCopy, ss := setup(t)
+			forbiddenFile, scanRange := ss[1].File, ss[0].Range
+			if corruptBelow {
+				forbiddenFile, scanRange = ss[len(ss)-2].File, ss[len(ss)-1].Range
+			}
+			forbiddenPath := path.Join(dir, forbiddenFile.String())
+			faultFS := vfs.NewFault(diskCopy, func(class vfs.Class, p string) error {
+				if p == forbiddenPath && class == vfs.ClassRead {
+					return syscall.EIO
+				}
+				return nil
+			})
+			e := mustOpen(t, options(faultFS, testFixed(), nil))
+			defer func() {
+				if err := e.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}()
+			snap := mustView(t, e)
+			defer func() {
+				if err := snap.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}()
+			c, err := snap.Cursor()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := c.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}()
+			count := 0
+			if err := c.ScanReverse(scanRange, func(_, _ []byte) error {
+				count++
+				return nil
+			}); err != nil {
+				t.Fatalf("Cursor.ScanReverse(%v) touched corrupted slice outside bounds: %v", scanRange, err)
+			}
+			if count == 0 {
+				t.Fatalf("Cursor.ScanReverse(%v) returned 0 keys, want keys from the healthy slice", scanRange)
+			}
+		})
 	}
 }

@@ -117,6 +117,10 @@ func (s *store) Scan(lower, upper []byte, fn func(key, value []byte) error) erro
 	return s.check(s.e.Scan(bounds(lower, upper), fn))
 }
 
+func (s *store) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	return s.check(s.e.ScanReverse(bounds(lower, upper), fn))
+}
+
 func (s *store) View() (kv.View, error) {
 	snap, err := s.e.View()
 	if err != nil {
@@ -206,6 +210,10 @@ func (v *view) Scan(lower, upper []byte, fn func(key, value []byte) error) error
 	return v.snap.Scan(bounds(lower, upper), fn)
 }
 
+func (v *view) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	return v.snap.ScanReverse(bounds(lower, upper), fn)
+}
+
 func (v *view) Applied() ([]byte, error) { return v.snap.Applied() }
 
 func (v *view) Cursor() (kv.Cursor, error) {
@@ -221,6 +229,10 @@ type cursor struct{ c *engine.Cursor }
 
 func (c cursor) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	return c.c.Scan(bounds(lower, upper), fn)
+}
+
+func (c cursor) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	return c.c.ScanReverse(bounds(lower, upper), fn)
 }
 
 func (c cursor) Close() error { return c.c.Close() }
