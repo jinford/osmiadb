@@ -47,7 +47,7 @@ The specification is what a user or an operator can depend on. It exists because
 | [Schema changes](design/schema-changes.ja.md) | DDL and transactions, online changes, converting column values, and drops |
 | [Jobs](design/jobs.ja.md) | Kinds of jobs, registration, background `UPDATE`, `DELETE`, and `INSERT ... SELECT`, states, and operations |
 | [Migrations](design/migrations.ja.md) | The schema declaration, migration files, rules for the difference, `osmia migrate`, and `osmia schema inspect` |
-| [API](design/api.ja.md) | The design of the gRPC API, the service definition, `tag`, Protobuf type representations, and errors |
+| [API](design/api.ja.md) | The design of the gRPC API, the service definition, pagination, `tag`, Protobuf type representations, and errors |
 | [Official SDK contract](design/sdk.ja.md) | Connection and authentication, automatic retries, transaction APIs, the consumer runtime, and test helpers |
 | [Authentication and authorization](design/security.ja.md) | Tokens and JWTs, privileges, built-in roles, system view visibility, and auditing |
 | [Operations](design/operations.ja.md) | Startup and configuration, endpoints, metrics, logging, disks, backups, how long deleted data stays, upgrades, and testing |

@@ -219,7 +219,7 @@ DROP { SCHEMA | TABLE | STREAM | CONSUMER } [IF EXISTS] <名前> [CASCADE];
 DDL によって削除されたオブジェクトや索引のデータは、Schema Lease の遷移が `ABSENT` に到達したカタログ版を各 Data Shard が適用するエントリで、ストレージの範囲の削除により回収する。消し方と、それより前のスナップショットからの読み取りは、[スナップショットと範囲の削除](architecture.ja.md#スナップショットと範囲の削除)にある。
 
 * 消す範囲と、消す時点は、次のとおりである。範囲は、[キーの種類](architecture.ja.md#キーの種類)にある。
-  * オブジェクトの削除で消えるキーの範囲（テーブルの行、索引のエントリ、ユニーク制約のエントリ、`AUTO_INCREMENT` の列のカウンタ、Stream の状態、Consumer の状態、および Append-Only テーブルの `.cpart`）。Meta Raft で削除が確定し、Schema Lease の満了を経て `ABSENT` になったカタログ版を各 Data Shard が適用するエントリで消す。
+  * オブジェクトの削除で消えるキーの範囲（テーブルの行、索引のエントリ、ユニーク制約のエントリ、`AUTO_INCREMENT` の列のカウンタ、Stream の状態、Consumer の状態、および Append-Only テーブルの `columnar_seq`・`columnar_tombstone` と `.cpart`）。Meta Raft で削除が確定し、Schema Lease の満了を経て `ABSENT` になったカタログ版を各 Data Shard が適用するエントリで消す。
   * 作り直しが入れ替えた古い索引と古いユニーク制約のエントリ（[キーの符号化の版](architecture.ja.md#キーの符号化の版)）、および失敗または強制終了した DDL ジョブが作っていた途中の索引・制約のエントリ（[ジョブの種類](jobs.ja.md#ジョブの種類)）。同様に、不要化が確定したカタログ版を各 Data Shard が適用するエントリで消す。
 * 各 Data Shard の範囲削除を「`ABSENT` 遷移の適用エントリ」で決定論的に実行することで、シャード内の全レプリカと復元後の状態が完全に一致し（OP-3）、2 相コミットなしで領域回収を完結できる。
 * `TRUNCATE TABLE` と `PURGE TENANT` は単一シャード内の DML であるため、そのコミットのエントリで即座に範囲を消す（[`TRUNCATE` と `PURGE`](tenants.ja.md#truncate-と-purge)）。消したデータが、ディスク、WAL、バックアップから消えるまでの上限は、[消したデータが残る時間](operations.ja.md#消したデータが残る時間)にある。

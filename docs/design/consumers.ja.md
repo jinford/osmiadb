@@ -152,7 +152,7 @@ TERM ? REASON 'invalid order';
 * DLQ は `dead_letter_max_age` と `dead_letter_max_size` の範囲で保持し、上限に達した場合は古いイベントから削除する。
   * **原則の例外（[既定値を有用かつ安全にする](../principles.ja.md#既定値を有用かつ安全にする)）：** DLQ が詰まって本来の配信やディスク容量を圧迫するのを防ぐため、既定でデータを失わない原則の例外とする。
 * DLQ の容量は、Stream の `max_size` と `max_size_per_tenant` に数えない。
-* DLQ は SQL の `dead_letters(<consumer>)` で読める。元のテナント ID を引き継ぐため、業務テーブルをサブクエリで読み合わせて、テナント別・エラー別に調査できる。
+* DLQ は SQL の `dead_letters(<consumer>)` で読める。元のテナント ID を引き継ぐため、業務テーブルをサブクエリで読み合わせて、テナント別・エラー別に調査できる。[ページング](api.ja.md#ページング)（1 つのテナントまたはテナントなしに絞った読み取りに限る）に使える `ORDER BY` は `dead_lettered_at` とし、同一時刻の順序は `event_id` で定める。
 
 ### DLQ のイベントの列
 
