@@ -94,14 +94,14 @@ func TestSQLInteractivePaginationNavigationOutsideAndInsideBegin(t *testing.T) {
 // readUntil reads from r until the returned string contains marker. When
 // waiting for a pager prompt, an unexpected SQL prompt fails immediately
 // instead of hanging.
-func readUntil(t *testing.T, r *bufio.Reader, marker string) string {
+func readUntil(t *testing.T, r *bufio.Reader, marker string, diag func(kill bool) string) string {
 	t.Helper()
 	isPagerMarker := strings.HasPrefix(marker, "-- ")
 	var b strings.Builder
 	for {
 		ch, err := r.ReadByte()
 		if err != nil {
-			t.Fatalf("read stderr waiting for %q (got %q): %v", marker, b.String(), err)
+			t.Fatalf("read stderr waiting for %q (got %q): %v\n%s", marker, b.String(), err, diag(false))
 		}
 		b.WriteByte(ch)
 		got := b.String()
@@ -109,23 +109,23 @@ func readUntil(t *testing.T, r *bufio.Reader, marker string) string {
 			return got
 		}
 		if isPagerMarker && (strings.Contains(got, "osmia> ") || strings.Contains(got, "osmia*> ")) {
-			t.Fatalf("received SQL prompt %q while waiting for pager prompt %q", got, marker)
+			t.Fatalf("received SQL prompt %q while waiting for pager prompt %q\n%s", got, marker, diag(true))
 		}
 	}
 }
 
 // readJSONOwners reads n JSON Lines records from r and returns their "owner" values.
-func readJSONOwners(t *testing.T, r *bufio.Reader, n int) []any {
+func readJSONOwners(t *testing.T, r *bufio.Reader, n int, diag func(kill bool) string) []any {
 	t.Helper()
 	out := make([]any, 0, n)
 	for i := range n {
 		line, err := r.ReadString('\n')
 		if err != nil {
-			t.Fatalf("read stdout JSON line %d/%d: %v", i+1, n, err)
+			t.Fatalf("read stdout JSON line %d/%d: %v\n%s", i+1, n, err, diag(false))
 		}
 		var rec map[string]any
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			t.Fatalf("invalid JSON line %q: %v", line, err)
+			t.Fatalf("invalid JSON line %q: %v\n%s", line, err, diag(true))
 		}
 		out = append(out, rec["owner"])
 	}
@@ -161,19 +161,44 @@ func TestSQLInteractivePaginationReleasesSnapshotWhileIdlePastLimit(t *testing.T
 	if err != nil {
 		t.Fatalf("StderrPipe: %v", err)
 	}
-	endWithTestBinary(cmd)
+	// Do not set Pdeathsig (endWithTestBinary) on an unlocked goroutine: if
+	// another goroutine later exits the OS thread that called Start, the kernel
+	// sends SIGKILL to osmia sql. t.Cleanup kills and waits for cmd instead.
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start osmia sql: %v", err)
 	}
-	t.Cleanup(func() {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		_ = cmd.Wait()
-	})
-
 	outR := bufio.NewReader(stdoutPipe)
 	errR := bufio.NewReader(stderrPipe)
+	waited := false
+	diag := func(kill bool) string {
+		var b strings.Builder
+		if !waited {
+			if kill && cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			rem, _ := io.ReadAll(errR)
+			werr := cmd.Wait()
+			waited = true
+			b.WriteString("osmia sql stderr: ")
+			b.Write(rem)
+			b.WriteString("\nosmia sql wait: ")
+			if werr != nil {
+				b.WriteString(werr.Error())
+			} else {
+				b.WriteString("exit 0")
+			}
+		}
+		return b.String()
+	}
+	t.Cleanup(func() {
+		if !waited {
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			_ = cmd.Wait()
+		}
+	})
+
 	typeInput := func(text string) {
 		t.Helper()
 		if _, err := io.WriteString(controlTTY, text); err != nil {
@@ -182,12 +207,12 @@ func TestSQLInteractivePaginationReleasesSnapshotWhileIdlePastLimit(t *testing.T
 	}
 
 	// 1. Outside BEGIN: fetch page 1 and pause at the pager prompt.
-	readUntil(t, errR, "osmia> ")
+	readUntil(t, errR, "osmia> ", diag)
 	typeInput("SELECT id, owner FROM accounts ORDER BY id;\n")
-	if got, want := readJSONOwners(t, outR, 2), []any{"a", "b"}; !slices.Equal(got, want) {
+	if got, want := readJSONOwners(t, outR, 2, diag), []any{"a", "b"}; !slices.Equal(got, want) {
 		t.Fatalf("outside BEGIN page 1 = %v, want %v", got, want)
 	}
-	readUntil(t, errR, "-- more ")
+	readUntil(t, errR, "-- more ", diag)
 
 	// While idle at the pager prompt, no server snapshot is held!
 	if age := gauge(t, s, "osmia_snapshot_oldest_age_seconds"); age != 0 {
@@ -199,50 +224,51 @@ func TestSQLInteractivePaginationReleasesSnapshotWhileIdlePastLimit(t *testing.T
 
 	// Page 2 and Page 3 succeed without SNAPSHOT_EXPIRED and see the fresh row.
 	typeInput("n\n")
-	if got, want := readJSONOwners(t, outR, 2), []any{"c", "d"}; !slices.Equal(got, want) {
+	if got, want := readJSONOwners(t, outR, 2, diag), []any{"c", "d"}; !slices.Equal(got, want) {
 		t.Fatalf("outside BEGIN page 2 = %v, want %v", got, want)
 	}
-	readUntil(t, errR, "-- more ")
+	readUntil(t, errR, "-- more ", diag)
 	if age := gauge(t, s, "osmia_snapshot_oldest_age_seconds"); age != 0 {
 		t.Fatalf("while idle at page 2 pager prompt, osmia_snapshot_oldest_age_seconds = %v, want 0", age)
 	}
 
 	advance(snapshotHoldMax + time.Minute)
 	typeInput("n\n")
-	if got, want := readJSONOwners(t, outR, 2), []any{"e", "fresh"}; !slices.Equal(got, want) {
+	if got, want := readJSONOwners(t, outR, 2, diag), []any{"e", "fresh"}; !slices.Equal(got, want) {
 		t.Fatalf("outside BEGIN page 3 = %v, want %v", got, want)
 	}
-	readUntil(t, errR, "-- end ")
+	readUntil(t, errR, "-- end ", diag)
 
 	// Navigate backward with 'p', then leave pager with 'q'.
 	typeInput("p\n")
-	if got, want := readJSONOwners(t, outR, 2), []any{"c", "d"}; !slices.Equal(got, want) {
+	if got, want := readJSONOwners(t, outR, 2, diag), []any{"c", "d"}; !slices.Equal(got, want) {
 		t.Fatalf("outside BEGIN backward to page 2 = %v, want %v", got, want)
 	}
-	readUntil(t, errR, "-- more ")
+	readUntil(t, errR, "-- more ", diag)
 	typeInput("q\n")
-	readUntil(t, errR, "osmia> ")
+	readUntil(t, errR, "osmia> ", diag)
 
 	// 2. Inside BEGIN: Transaction holds one snapshot across pages.
 	// Advancing clock past 5 minutes before pressing 'n' triggers SNAPSHOT_EXPIRED
 	// and cleanly aborts back to the osmia> prompt.
 	typeInput("BEGIN;\n")
-	readUntil(t, errR, "osmia*> ")
+	readUntil(t, errR, "osmia*> ", diag)
 	typeInput("SELECT id, owner FROM accounts ORDER BY id;\n")
-	if got, want := readJSONOwners(t, outR, 2), []any{"a", "b"}; !slices.Equal(got, want) {
+	if got, want := readJSONOwners(t, outR, 2, diag), []any{"a", "b"}; !slices.Equal(got, want) {
 		t.Fatalf("inside BEGIN page 1 = %v, want %v", got, want)
 	}
-	readUntil(t, errR, "-- more ")
+	readUntil(t, errR, "-- more ", diag)
 
 	advance(snapshotHoldMax + time.Minute)
 	typeInput("n\n")
-	gotErr := readUntil(t, errR, "osmia> ")
+	gotErr := readUntil(t, errR, "osmia> ", diag)
 	if !strings.Contains(gotErr, "SNAPSHOT_EXPIRED") {
 		t.Fatalf("expected SNAPSHOT_EXPIRED inside BEGIN after clock advance, got stderr:\n%s", gotErr)
 	}
 
 	// Exit interactive session cleanly with EOF.
 	typeInput(endOfInput)
+	waited = true
 	err = cmd.Wait()
 	if err != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
