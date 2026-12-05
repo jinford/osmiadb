@@ -700,3 +700,35 @@ func TestReadersOnManyGoroutines(t *testing.T) {
 		t.Fatal("no Get hits the cache")
 	}
 }
+
+func TestKeysOfDifferentStoresDoNotAlias(t *testing.T) {
+	c := New(8000)
+	name := fileNames[0]
+	k1 := Key{Store: 1, File: name, Offset: 1000, Kind: 1}
+	k2 := Key{Store: 2, File: name, Offset: 1000, Kind: 1}
+	want1 := []byte("store-1-block")
+	want2 := []byte("store-2-block")
+	reads := 0
+	h1, err := c.Get(k1, func() ([]byte, error) {
+		reads++
+		return slices.Clone(want1), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h1.Release()
+	h2, err := c.Get(k2, func() ([]byte, error) {
+		reads++
+		return slices.Clone(want2), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h2.Release()
+	if reads != 2 {
+		t.Fatalf("reads = %d, want 2: identical File/Offset/Kind with different Store must not alias", reads)
+	}
+	if !bytes.Equal(h1.Bytes(), want1) || !bytes.Equal(h2.Bytes(), want2) {
+		t.Fatalf("got %q and %q, want %q and %q", h1.Bytes(), h2.Bytes(), want1, want2)
+	}
+}

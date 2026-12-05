@@ -140,7 +140,7 @@ IN BACKGROUND;
 * 他のテーブルを読むサブクエリと `WITH`、パラメータ、`ON CONFLICT` を書ける。`WHERE` は省略できる。
 * 次のものは、書けない。
   * 入れる先のテーブルを読むこと。読む元と入れる先が同じテーブルである文を含む。入れた行を、後の塊が読むためである。
-  * 最上位の `GROUP BY`、`HAVING`、集計関数、`DISTINCT`、`ORDER BY`、`LIMIT`、`OFFSET`、`UNION`。結果が、塊の境目によって変わるためである。サブクエリの中には、書ける。
+  * 最上位の `GROUP BY`、`HAVING`、集計関数、`DISTINCT`、`ORDER BY`、`LIMIT`、`UNION`。結果が、塊の境目によって変わるためである。サブクエリの中には、書ける。
   * `VALUES`。分ける行が、ないためである。
   * `RETURNING`、`assert`、`last_insert_value()`。
 * 実行の前に確かめる方法は、`UPDATE` と `DELETE` のジョブと同じである（[書ける文](#書ける文)）。

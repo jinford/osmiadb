@@ -250,7 +250,7 @@ CREATE INDEX order_facts_by_order_id ON order_facts (order_id);
 
 * `CREATE APPEND ONLY TABLE` は、**`TIME INDEX (<列>)` をちょうど 1 つ必須**とする。
   * `TIME INDEX` に指定できる列は `TIMESTAMP`（`Nullable` でないもの）の 1 列に限る。生成列は指定できない。
-  * `TIME INDEX` は時間パーティションの分割軸、シャード内の物理ソート順（`(tenant_id, time_index)`）、および時間範囲プルーニングの基準となる。
+  * `TIME INDEX` は時間パーティションの分割軸、シャード内の物理ソート順、時間範囲プルーニング、および[ページング](api.ja.md#ページング)の基準となる。ページングで補う一意なキーは、内部連番 `_seq` である。キーの順に読める `ORDER BY` は、`TIME INDEX` の列だけのものである（[書き込み・スナップショット・併合](columnar-storage.ja.md#書き込みスナップショット併合)）。
 * `PRIMARY KEY`、`UNIQUE` 制約、`AUTO_INCREMENT` は持たない。指定した場合はエラー（`INVALID_REQUEST`）とする。
 * リンク（[リンク](#リンク)）の列は持たない。指定した場合はエラー（`INVALID_REQUEST`）とする。主キーを持たないので、リンクの対象にもならない。
   * 理由：Append-Only テーブルの行は、`TTL`、`TRUNCATE`、`PURGE TENANT` でしか消えない。行がリンクを持つと、1 つの事実が、親の削除を `TTL` の間ずっと止める。事実が指す行の ID は、履歴の列と同じく、キーの型の普通の列に持つ。

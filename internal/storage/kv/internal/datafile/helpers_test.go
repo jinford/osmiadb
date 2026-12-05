@@ -73,6 +73,11 @@ func write(t testing.TB, items []base.Item, opts Options) written {
 // the error of Open, and the disk.FS.
 func openBytes(t testing.TB, data []byte, w written, blocks *cache.Cache) (*Reader, *disk.FS, error) {
 	t.Helper()
+	return openBytesStore(t, 0, data, w, blocks)
+}
+
+func openBytesStore(t testing.TB, store uint32, data []byte, w written, blocks *cache.Cache) (*Reader, *disk.FS, error) {
+	t.Helper()
 	mem := vfs.NewMem()
 	f, err := mem.Create(tmpPath)
 	if err != nil {
@@ -94,7 +99,7 @@ func openBytes(t testing.TB, data []byte, w written, blocks *cache.Cache) (*Read
 			t.Error(err)
 		}
 	})
-	r, err := Open(d, file, w.res.Name, w.res.TailChecksum, blocks)
+	r, err := Open(d, file, store, w.res.Name, w.res.TailChecksum, blocks)
 	return r, d, err
 }
 

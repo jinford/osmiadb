@@ -51,7 +51,7 @@ func (e *Engine) reader(f manifest.DataFile) (*datafile.Reader, error) {
 	e.tables.mu.Unlock()
 	t.once.Do(func() {
 		file := &openFile{files: e.files, name: f.Name, size: int64(f.Size)}
-		t.r, t.err = datafile.Open(e.fs, file, f.Name, f.TailChecksum, e.blocks)
+		t.r, t.err = datafile.Open(e.fs, file, e.storeID, f.Name, f.TailChecksum, e.blocks)
 	})
 	return t.r, t.err
 }

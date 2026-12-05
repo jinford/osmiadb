@@ -3,11 +3,13 @@
 //
 // # Blocks
 //
-// Cache holds blocks. A Key names a block: the name of its file, the offset
-// of the block in the file, and a kind that the caller chooses. A name is the SHA-256 of all the bytes of
-// a file, and a file does not change after it is written. So the bytes of a
-// block at a Key never change, and a hit needs no check: the read function
-// checked the bytes when it read them.
+// Cache holds blocks. A Key names a block: the store that holds the file, the
+// name of its file, the offset of the block in the file, and a kind that the
+// caller chooses. A name is the SHA-256 of all the bytes of a file, and a file
+// does not change after it is written. Store separates files of identical
+// bytes in different stores, so a corrupted block in one store never poisons
+// reads in another. So the bytes of a block at a Key never change, and a hit
+// needs no check: the read function checked the bytes when it read them.
 //
 // Get returns the block of a Key. On a miss, it calls the read function of
 // the caller in the goroutine of the caller. Readers that miss the same Key
@@ -59,19 +61,22 @@
 //
 // # Open files
 //
-// Files keeps files open, through disk.FS. Open returns an open file, and
-// opens it once, however many readers ask for it at the same time. When more
-// files are open than the limit, Files closes the files that no reader uses,
-// the least recently used first. A file that a reader uses stays open, also
-// above the limit. A reader of an open file calls Release when it no longer
-// reads it. Many readers read one open file at the same time.
+// FilePool bounds the total number of open files across attached stores in one
+// LRU list, and Files keeps the open files of one attached store through its
+// disk.FS. Open returns an open file, and opens it once, however many readers
+// ask for it at the same time. When more files are open across the pool than
+// the limit, the pool closes the least recently used files that no reader uses,
+// closing each file through its owning store. A file that a reader uses stays
+// open, also above the limit. A reader of an open file calls Release when it
+// no longer reads it. Many readers read one open file at the same time.
 //
-// Evict closes the file of a name, so that a removed file does not keep its
-// space on the disk. When a reader uses the file, it closes on the last
-// Release.
+// Evict closes the file of a name in a store, so that a removed file does not
+// keep its space on the disk. When a reader uses the file, it closes on the
+// last Release. Files.Close closes and detaches only that store's files.
 //
 // # Metrics
 //
-// Cache.Bytes is the count of the bytes in the cache, and Files.Count is the
-// number of open files. The caller reports them.
+// Cache.Bytes is the count of the bytes in the cache, FilePool.Count is the
+// total number of open files across the pool, and Files.Count is the number of
+// open files of one store. The caller reports them.
 package cache

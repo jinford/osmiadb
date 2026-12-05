@@ -29,7 +29,7 @@ func openOn(t *testing.T, fsys *opFS, items []base.Item, opts Options, blocks *c
 			t.Error(err)
 		}
 	})
-	r, err := Open(d, f, res.Name, res.TailChecksum, blocks)
+	r, err := Open(d, f, 0, res.Name, res.TailChecksum, blocks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestAFailedReadIsCorruptedDataAndBreaksTheFS(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			r, err := Open(d, f, res.Name, res.TailChecksum, noCache())
+			r, err := Open(d, f, 0, res.Name, res.TailChecksum, noCache())
 			if err == nil {
 				err = checkWalk(r, items, base.Range{Upper: base.NoUpper()}, nil)
 			}
@@ -274,5 +274,37 @@ func TestTheCacheGivesABlockOnlyAsTheKindThatWasChecked(t *testing.T) {
 	if _, blk, err := r.readIndex(h, uint64(r.f.Size())); !isCorrupted(err) {
 		blk.Release()
 		t.Fatalf("the read of a data block in the cache as an index block = %v, want corrupted data", err)
+	}
+}
+
+func TestReadersOfDifferentStoresDoNotShareCachedBlocks(t *testing.T) {
+	items := []base.Item{
+		{Key: []byte("k1"), Kind: base.KindValue, Value: []byte("v1")},
+		{Key: []byte("k2"), Kind: base.KindValue, Value: []byte("v2")},
+	}
+	w := write(t, items, testOptions())
+	blocks := cache.New(1 << 20)
+	// Store 1 reads clean bytes into the shared block cache.
+	r1, _, err := openBytesStore(t, 1, w.bytes, w, blocks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkGet(r1, items, []byte("k1")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Store 2 has the exact same FileName and bytes, with one corrupted data block.
+	bad := slices.Clone(w.bytes)
+	blk := dataBlocks(t, r1)[0]
+	bad[blk.Offset+uint64(blk.Size)/2] ^= 1
+	r2, _, err := openBytesStore(t, 2, bad, w, blocks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r2.Get([]byte("k1")); !isCorrupted(err) {
+		t.Fatalf("store 2 read corrupted block = %v, want corrupted data", err)
+	}
+	if err := checkGet(r1, items, []byte("k1")); err != nil {
+		t.Fatalf("store 1 read after store 2 corruption failed: %v", err)
 	}
 }

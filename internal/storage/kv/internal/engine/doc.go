@@ -553,13 +553,16 @@
 // pinned memtables. The engine keeps the pinned memtables in the order of
 // their flushes.
 //
-// When that memory is above PinnedMemtableMemoryMax, the oldest pinned
-// memtable in memory moves to a file of the temporary area, and then the
-// next oldest, until the memory is not above the limit. Only the switch of a
-// flush adds to that memory, so the step that ran the flush makes the moves,
-// in the goroutine of its caller, right after the switch: Step, or Close
-// when it runs the flushes. A move is not a step: it does not change the
-// durable state.
+// When that memory across the Pool (or across the engine when opened without a
+// shared Pool) is above PinnedMemtableMemoryMax, the oldest pinned memtable in
+// memory across the pool moves to a file in its owning engine's temporary area,
+// and then the next oldest, until the memory is not above the limit. Only the
+// switch of a flush adds to that memory, so the step that ran the flush makes
+// the moves, in the goroutine of its caller, right after the switch: Step, or
+// Close when it runs the flushes. A move is not a step: it does not change the
+// durable state. Each engine attached to a Pool receives a unique store ID so
+// block-cache keys never alias across stores with identical data files, and
+// failures while spilling or closing a file stay isolated to the owning engine.
 //
 // The file is a data file of the format version 1 whose items are the moved
 // form of the memtable, as package memtable writes it: every write with its

@@ -154,7 +154,7 @@ KILL QUERY ?;
 * `reason` は、[エラー](api.ja.md#エラー)にある。
 * `max_time_trace_id` で、ログと突き合わせる（[エラーとログの突き合わせ](errors-and-logs.ja.md#エラーとログの突き合わせ)）。
 * `total_count` が足し合わせる件数は、[文の結果](sql.ja.md#文の結果)にある。
-* `max_value_bytes` と `max_memory_bytes` を比べる上限は、[大きさと時間の上限](limits.ja.md#大きさと時間の上限)にある。
+* `max_value_bytes`、`max_memory_bytes`、`max_scan_bytes`（ページングの 1 ページの最大走査バイト数）を比べる上限は、[大きさと時間の上限](limits.ja.md#大きさと時間の上限)にある。
 
 ```sql
 -- 直近 1 時間で、実行時間の合計が大きい文

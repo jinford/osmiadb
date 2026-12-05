@@ -3,7 +3,6 @@ package kv
 import (
 	"errors"
 	"fmt"
-	"math/bits"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,8 +39,14 @@ type Options struct {
 	// MemoryBudget is the memory that the owner of the Store gives it, in
 	// bytes. The cache of blocks takes a part of it. 0 means no budget, and
 	// the cache takes the size of the build for no memory limit. The Store
-	// does not read the memory limit of the Go runtime.
+	// does not read the memory limit of the Go runtime. Ignored for the four
+	// node-wide limits when Pool is non-nil.
 	MemoryBudget int64
+	// Pool, when non-nil, shares block_cache_size, open_files_max,
+	// background_speed, and pinned_memtable_memory_max across all stores on the
+	// Pool, while each store keeps its own LSM structural limits. When nil,
+	// Open allocates an internal single-store Pool owned by this EngineStore.
+	Pool *Pool
 
 	// fixed, when it is not nil, takes the place of the fixed values of
 	// the memory budget, for a test.
@@ -55,6 +60,8 @@ type Options struct {
 // package documentation describes it.
 type EngineStore struct {
 	e        *engine.Engine
+	pool     *Pool
+	ownsPool bool
 	dir      string
 	clock    clock.Clock
 	fixed    base.Fixed
@@ -144,7 +151,22 @@ func Open(fsys vfs.FS, dir string, o Options) (*EngineStore, error) {
 	if o.fixed != nil {
 		fixed = *o.fixed
 	}
+	pool := o.Pool
+	ownsPool := false
+	if pool != nil {
+		if pool.closed.Load() {
+			return nil, fmt.Errorf("open the key-value store in %s: the shared pool is closed", dir)
+		}
+		fixed.BlockCacheSize = pool.fixed.BlockCacheSize
+		fixed.OpenFilesMax = pool.fixed.OpenFilesMax
+		fixed.BackgroundSpeed = pool.fixed.BackgroundSpeed
+		fixed.PinnedMemtableMemoryMax = pool.fixed.PinnedMemtableMemoryMax
+	} else {
+		pool = newPool(fixed)
+		ownsPool = true
+	}
 	s := &EngineStore{
+		pool: pool, ownsPool: ownsPool,
 		dir: dir, clock: o.Clock, fixed: fixed, onBroken: o.OnBroken,
 		wake: make(chan struct{}, 1), released: make(chan struct{}, 1),
 		broken: make(chan struct{}), quit: make(chan struct{}), done: make(chan struct{}),
@@ -158,8 +180,12 @@ func Open(fsys vfs.FS, dir string, o Options) (*EngineStore, error) {
 		Wake:        func() { signal(s.wake) },
 		OnStall:     s.stall,
 		BeforeFlush: o.BeforeFlush,
+		Pool:        pool.ep,
 	})
 	if err != nil {
+		if ownsPool {
+			_ = pool.Close()
+		}
 		return nil, fmt.Errorf("open the key-value store in %s: %w", dir, err)
 	}
 	s.e = e
@@ -234,8 +260,9 @@ func (s *EngineStore) run() {
 	}
 }
 
-// next runs the next step and the wait after it, or waits when there is no
-// step to run. A failure ends next: the storage engine broke, or it closed.
+// next runs the next step and coordinates background pacing on the shared Pool,
+// or waits when there is no step to run. A failure ends next: the storage
+// engine broke, or it closed.
 func (s *EngineStore) next() {
 	p, err := s.e.Plan()
 	if err != nil {
@@ -246,7 +273,24 @@ func (s *EngineStore) next() {
 		s.idle(p.Rewrite)
 		return
 	}
+	paced := false
+	if !p.Urgent && s.pool.pacer.speed > 0 {
+		proceed, urgent := s.acquirePace()
+		if !proceed {
+			return
+		}
+		paced = !urgent
+	}
 	r, err := s.e.StepIfRoom()
+	var nonUrgentBytes uint64
+	if err == nil && r.Ran() && !stepWasUrgent(r) {
+		nonUrgentBytes = r.Read + r.Written
+	}
+	if paced {
+		s.pool.pacer.release(s.clock.Now(), nonUrgentBytes)
+	} else if nonUrgentBytes > 0 && s.pool.pacer.speed > 0 {
+		s.pool.pacer.charge(s.clock.Now(), nonUrgentBytes)
+	}
 	switch {
 	case err != nil:
 		s.waitEnd()
@@ -259,7 +303,43 @@ func (s *EngineStore) next() {
 		if r.Kind == engine.StepFlush && r.Full {
 			testport.Scene(sceneMemTableFlushed)
 		}
-		s.pace(r)
+		if stepWasUrgent(r) {
+			s.pace(r)
+		}
+	}
+}
+
+func stepWasUrgent(r engine.Result) bool {
+	return r.Kind == engine.StepFlush || r.Row == 2 || r.Row == 3
+}
+
+// pace waits after an urgent step r for the bytes that r read and wrote
+// divided by the background speed, on the clock of the Store, before a
+// non-urgent step runs. It ends early if another urgent step arrives or
+// there is no next step.
+func (s *EngineStore) pace(r engine.Result) {
+	end := s.clock.Now().Add(paceOf(r.Read+r.Written, s.fixed.BackgroundSpeed))
+	for {
+		p, err := s.e.Plan()
+		if err != nil || p.Urgent || p.Kind == engine.StepNone {
+			return
+		}
+		left := end.Sub(s.clock.Now())
+		if left <= 0 {
+			return
+		}
+		t := clock.NewTimer(s.clock, left)
+		select {
+		case <-t.C():
+		case <-s.wake:
+		case <-s.broken:
+			t.Stop()
+			return
+		case <-s.quit:
+			t.Stop()
+			return
+		}
+		t.Stop()
 	}
 }
 
@@ -309,52 +389,50 @@ func (s *EngineStore) noRoom() {
 	}
 }
 
-// pace waits after the step r for the bytes that r read and wrote divided
-// by the background speed, on the clock of the Store. It does not wait, or
-// stops the wait, when the next step is urgent: a frozen memtable waits for
-// its flush, or the row 2 or the row 3 of the order of the steps chose the
-// step. A Write that freezes a memtable, a Freeze, and a Flush wake it to
-// look at the next step again. It does not wait when there is no next step:
-// then the owner goroutine waits in idle.
-func (s *EngineStore) pace(r engine.Result) {
-	end := s.clock.Now().Add(paceOf(r.Read+r.Written, s.fixed.BackgroundSpeed))
+// acquirePace waits until the shared Pool pacer grants a background-step slot,
+// or returns immediately with urgent=true if the next step becomes urgent.
+// proceed is false when there is no step left, the store broke, or Close ran.
+func (s *EngineStore) acquirePace() (proceed, urgent bool) {
 	for {
 		p, err := s.e.Plan()
-		if err != nil || p.Urgent || p.Kind == engine.StepNone {
-			return
+		if err != nil {
+			s.waitEnd()
+			return false, false
 		}
-		left := end.Sub(s.clock.Now())
-		if left <= 0 {
-			return
+		if p.Kind == engine.StepNone {
+			return false, false
 		}
-		t := clock.NewTimer(s.clock, left)
+		if p.Urgent {
+			return true, true
+		}
+		claimed, wait, free := s.pool.pacer.tryAcquire(s.clock.Now())
+		if claimed {
+			return true, false
+		}
+		if free != nil {
+			select {
+			case <-free:
+			case <-s.wake:
+			case <-s.broken:
+				return false, false
+			case <-s.quit:
+				return false, false
+			}
+			continue
+		}
+		t := clock.NewTimer(s.clock, wait)
 		select {
 		case <-t.C():
 		case <-s.wake:
 		case <-s.broken:
 			t.Stop()
-			return
+			return false, false
 		case <-s.quit:
 			t.Stop()
-			return
+			return false, false
 		}
 		t.Stop()
 	}
-}
-
-// paceOf returns the time to wait after a step that read and wrote n bytes
-// at the speed in bytes for each second: n ÷ speed seconds, rounded down to
-// a nanosecond. A speed that is not positive waits for no time.
-func paceOf(n uint64, speed int64) time.Duration {
-	if speed <= 0 {
-		return 0
-	}
-	hi, lo := bits.Mul64(n, uint64(time.Second))
-	if hi >= uint64(speed) {
-		return time.Duration(1<<63 - 1)
-	}
-	q, _ := bits.Div64(hi, lo, uint64(speed))
-	return time.Duration(min(q, 1<<63-1))
 }
 
 // serve takes the steps that a test asks for, until Close or until the Store
@@ -554,6 +632,11 @@ func (s *EngineStore) Close() error {
 		<-s.done
 	}
 	err := s.e.Close()
+	if s.ownsPool {
+		if perr := s.pool.Close(); err == nil {
+			err = perr
+		}
+	}
 	if s.isBroken() {
 		s.report()
 		return *s.err.Load()

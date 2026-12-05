@@ -59,6 +59,10 @@ type Options struct {
 	// froze. When it fails, the engine breaks with its error, and the step
 	// switches no manifest. It must not call the engine. It can be nil.
 	BeforeFlush func() error
+	// Pool, when non-nil, shares block cache, open-file LRU, and pinned
+	// memtable memory limits across multiple engines. When nil, Open allocates
+	// an internal single-engine Pool from Fixed.
+	Pool *Pool
 }
 
 // Engine is the storage engine. Its methods are safe for concurrent use,
@@ -75,6 +79,10 @@ type Engine struct {
 	fs *disk.FS
 	// path is the directory of the engine.
 	path        string
+	storeID     uint32
+	pool        *Pool
+	sharedPool  bool
+	pinPool     *pinPool
 	dir         *manifest.Dir
 	files       *cache.Files
 	blocks      *cache.Cache
@@ -96,6 +104,9 @@ type Engine struct {
 	writeMu sync.Mutex
 	// stepMu lets one step run at a time, and makes Close wait for it.
 	stepMu sync.Mutex
+	// moveMu serializes pinned-memtable spills for this Engine and waits for
+	// any cross-store spill of this Engine to finish before Close cleans up.
+	moveMu sync.Mutex
 	// done is what the last step read and wrote. The step sets it with
 	// stepMu held.
 	done stepBytes
@@ -190,8 +201,17 @@ func Open(o Options) (*Engine, error) {
 	if err := e.checkNames(true); err != nil {
 		return nil, errors.Join(err, dir.Close())
 	}
-	e.files = cache.NewFiles(e.fs, o.Dir, int(o.Fixed.OpenFilesMax))
-	e.blocks = cache.New(o.Fixed.BlockCacheSize)
+	pool := o.Pool
+	sharedPool := pool != nil
+	if pool == nil {
+		pool = NewPool(o.Fixed)
+	}
+	e.pool = pool
+	e.sharedPool = sharedPool
+	e.storeID = pool.nextStoreID()
+	e.pinPool = pool.pins
+	e.files = pool.files.Attach(e.storeID, e.fs, o.Dir)
+	e.blocks = pool.blocks
 	e.tables = tables{m: map[base.FileName]*table{}, v: map[base.FileName]*valueTable{}}
 	dir.SetOnRemove(e.leaving)
 	e.state = dir.Current()
@@ -225,7 +245,7 @@ func (e *Engine) leaving(name base.FileName) error {
 
 func (e *Engine) newMem() *mem {
 	m := memtable.New(e.fixed)
-	return &mem{m: m, h: newHeldMem(m)}
+	return &mem{m: m, h: newHeldMem(e, m)}
 }
 
 // usable returns ErrClosed after Close, the first error after a break, and
@@ -601,6 +621,8 @@ func (e *Engine) Close() error {
 	moved := e.dropPins()
 	e.signal()
 	e.mu.Unlock()
+	e.moveMu.Lock()
+	defer e.moveMu.Unlock()
 	if rerr := e.removeMoved(moved); err == nil {
 		err = rerr
 	}

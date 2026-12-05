@@ -105,3 +105,48 @@ func scrapeLine(t *testing.T, r *Registry, name string) string {
 	}
 	return ""
 }
+
+// TestCommitLogMetricsMatchDefinition verifies that CommitLogSynced records
+// osmia_commitlog_fsync_duration_seconds and osmia_commitlog_group_size with
+// the type and description declared in defs/metrics.txtpb.
+func TestCommitLogMetricsMatchDefinition(t *testing.T) {
+	r, err := NewRegistry(func() uint64 { return 0 }, 0)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	r.CommitLogSynced(25*time.Millisecond, 3)
+	r.CommitLogSynced(-time.Millisecond, 1)
+
+	rec := httptest.NewRecorder()
+	r.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /metrics = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	items := []metrics.Item{
+		metrics.OsmiaCommitlogFsyncDurationSeconds,
+		metrics.OsmiaCommitlogGroupSize,
+	}
+	for _, it := range items {
+		wantHelp := "# HELP " + it.Name() + " " + it.Description()
+		wantType := "# TYPE " + it.Name() + " " + it.Type().String()
+		if !strings.Contains(body, wantHelp) {
+			t.Errorf("/metrics missing %q", wantHelp)
+		}
+		if !strings.Contains(body, wantType) {
+			t.Errorf("/metrics missing %q", wantType)
+		}
+		if !strings.Contains(body, it.Name()+"_count 2") {
+			t.Errorf("/metrics missing %s_count 2", it.Name())
+		}
+		if !strings.Contains(body, it.Name()+"_bucket{") {
+			t.Errorf("/metrics missing %s_bucket series", it.Name())
+		}
+	}
+	if !strings.Contains(body, "osmia_commitlog_group_size_sum 4") {
+		t.Errorf("/metrics missing osmia_commitlog_group_size_sum 4 in:\n%s", body)
+	}
+	if !strings.Contains(body, "osmia_commitlog_fsync_duration_seconds_sum 0.025") {
+		t.Errorf("/metrics missing osmia_commitlog_fsync_duration_seconds_sum 0.025 in:\n%s", body)
+	}
+}

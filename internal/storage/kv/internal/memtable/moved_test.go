@@ -163,7 +163,7 @@ func openFile(raw []byte, b *breaker) (*Moved, error) {
 func openFileWith(raw []byte, sum uint32, b *breaker) (*Moved, error) {
 	d := disk.New(vfs.NewMem(), nil)
 	name := base.FileNameOf(base.DataFile, raw)
-	rd, err := datafile.Open(d, bytesFile(raw), name, sum, cache.New(1<<12))
+	rd, err := datafile.Open(d, bytesFile(raw), 0, name, sum, cache.New(1<<12))
 	if err != nil {
 		return nil, err
 	}
