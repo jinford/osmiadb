@@ -17,8 +17,8 @@
 // The plan of a query takes the clauses in one order, in query. The step of
 // each clause is in the file of its area:
 //
-//   - query.go: the order of the steps, ORDER BY, LIMIT, OFFSET, and the
-//     items of the SELECT.
+//   - query.go: the order of the steps, ORDER BY, LIMIT, and the items of
+//     the SELECT.
 //   - from.go: the items of FROM, their joins, and WHERE. The file of each
 //     kind of source of an item registers the function that gives its node.
 //   - scan.go: the scan of a table, and the choice of its range.

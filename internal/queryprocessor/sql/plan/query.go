@@ -8,10 +8,10 @@ import (
 //
 // The steps of the clauses run in one of two orders. A query whose ORDER BY
 // reads the rows that the items of the SELECT read sorts those rows, takes
-// the rows of LIMIT and OFFSET, and evaluates the items last, in
-// sortedSource. A query whose ORDER BY reads the rows of its result
-// evaluates the items first, in part, then joins the parts of a UNION, and
-// sorts the rows of the result, in sortedResult.
+// the rows of LIMIT, and evaluates the items last, in sortedSource. A query
+// whose ORDER BY reads the rows of its result evaluates the items first, in
+// part, then joins the parts of a UNION, and sorts the rows of the result,
+// in sortedResult.
 func query(q *bind.Query) Node {
 	if q.OrderByResult {
 		return sortedResult(union(part(q), q), q)
@@ -28,8 +28,7 @@ func part(q *bind.Query) Node {
 
 // sortedResult returns the node of the rows of the result of q, from the
 // node rows of the rows of its result before ORDER BY: it sorts them by
-// ORDER BY, whose expressions read those rows, and takes the rows of LIMIT
-// and OFFSET.
+// ORDER BY, whose expressions read those rows, and takes the rows of LIMIT.
 func sortedResult(rows Node, q *bind.Query) Node {
 	n := rows
 	if len(q.Order) > 0 {
@@ -40,7 +39,7 @@ func sortedResult(rows Node, q *bind.Query) Node {
 
 // sortedSource returns the node of the rows of the result of q, from the
 // node rows of the rows that the items of the SELECT read: it sorts them by
-// ORDER BY, takes the rows of LIMIT and OFFSET, and evaluates the items.
+// ORDER BY, takes the rows of LIMIT, and evaluates the items.
 //
 // The items are evaluated last, for the rows of the result alone. An item
 // that is an item of ORDER BY too takes the value by which the sort placed
@@ -67,13 +66,13 @@ func sortedSource(rows Node, q *bind.Query) Node {
 	return &Project{Input: limited(n, q), Items: items}
 }
 
-// limited returns the node of the rows of n that LIMIT and OFFSET of q
-// take. It is n for a query with neither.
+// limited returns the node of the rows of n that LIMIT of q takes. It is n
+// for a query with no LIMIT.
 func limited(n Node, q *bind.Query) Node {
-	if q.Limit == nil && q.Offset == nil {
+	if q.Limit == nil {
 		return n
 	}
-	return &Limit{Input: n, Limit: q.Limit, Offset: q.Offset}
+	return &Limit{Input: n, Limit: q.Limit}
 }
 
 // inKeyOrder reports whether the rows of the node rows are in the order

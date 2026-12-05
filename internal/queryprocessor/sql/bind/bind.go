@@ -38,8 +38,7 @@
 //
 //   - query.go: the order of the steps, and the bound query.
 //   - from.go: the items of FROM and their joins.
-//   - select.go: the items of the SELECT, WHERE, ORDER BY, LIMIT, and
-//     OFFSET.
+//   - select.go: the items of the SELECT, WHERE, ORDER BY, and LIMIT.
 //   - group.go: GROUP BY and HAVING. distinct.go: DISTINCT.
 //   - with.go: WITH, and its queries in FROM. union.go: UNION.
 //   - unnest.go: the functions in FROM. sysview.go: the views of the

@@ -33,7 +33,7 @@ import (
 //     without names takes the names of the fields from it.
 //
 // The value that a statement writes to a column expects the type of the
-// column, LIMIT and OFFSET expect INT64, and CAST expects its type for
+// column, LIMIT expects INT64, and CAST expects its type for
 // ARRAY[...], STRUCT(...), and MAP[...]. NULL alone takes the type of its
 // place, also in CAST. An operand of a comparison expects the type of the
 // other operand, when that operand is not a literal that takes its type

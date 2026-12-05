@@ -40,12 +40,10 @@ type Sort struct {
 	Store bool
 }
 
-// Limit gives the rows of Input after the first rows that Offset counts,
-// and at most as many as Limit counts. Each is nil when the query does not
-// have it.
+// Limit gives at most as many rows of Input as Limit counts.
 type Limit struct {
-	Input         Node
-	Limit, Offset *bind.Expr
+	Input Node
+	Limit *bind.Expr
 }
 
 // Project gives, for each row of Input, the row of the values of Items for

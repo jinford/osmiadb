@@ -489,7 +489,7 @@ func TestAnArrayOfAQueryCountsInTheLimitsOfItsStatement(t *testing.T) {
 }
 
 // The items of a SELECT that ORDER BY and DISTINCT do not use are evaluated
-// for the rows after LIMIT and OFFSET alone: a subquery of an item that
+// for the rows after LIMIT alone: a subquery of an item that
 // fails for another row fails no statement. An item that DISTINCT uses is
 // evaluated for each row, and so is an item that ORDER BY sorts by.
 func TestTheItemsOfASelectRunForTheRowsAfterLimit(t *testing.T) {
@@ -504,7 +504,7 @@ func TestTheItemsOfASelectRunForTheRowsAfterLimit(t *testing.T) {
 			const lines = "(SELECT l.sku FROM invoice_lines AS l WHERE l.invoice = i.id)"
 			cl.checkBoth(t, "SELECT i.id, "+lines+" AS sku FROM invoices AS i ORDER BY i.id DESC LIMIT 2", nil, cols("id", "INT64", "sku", "Nullable(STRING)"),
 				[]*osmiav1.Row{values(int64Value(12), nullValue()), values(int64Value(11), stringValue("cap"))}, true)
-			cl.checkBoth(t, "SELECT i.id, "+lines+" AS sku FROM invoices AS i ORDER BY i.id LIMIT 1 OFFSET 1", nil, cols("id", "INT64", "sku", "Nullable(STRING)"),
+			cl.checkBoth(t, "SELECT i.id, "+lines+" AS sku FROM invoices AS i WHERE i.id > 10 ORDER BY i.id LIMIT 1", nil, cols("id", "INT64", "sku", "Nullable(STRING)"),
 				[]*osmiav1.Row{values(int64Value(11), stringValue("cap"))}, true)
 			cl.checkBoth(t, "SELECT i.id, i.customer.name AS name, "+lines+" AS sku FROM invoices AS i WHERE i.id > 10 LIMIT 5", nil, cols("id", "INT64", "name", "STRING", "sku", "Nullable(STRING)"),
 				[]*osmiav1.Row{values(int64Value(11), stringValue("bob"), stringValue("cap")), values(int64Value(12), stringValue("ann"), nullValue())}, false)

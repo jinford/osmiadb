@@ -92,7 +92,7 @@ func queryRequests() []txOp {
 			qReadMaxOf:      step("SELECT x.k, (SELECT max(y.n) FROM t1 AS y WHERE y.k >= x.k) AS m FROM t0 AS x"),
 		}},
 		qLimit: query("SELECT x.k, x.n FROM t0 AS x LIMIT ?", Int64Value(2)),
-		qOrder: query("SELECT x.k AS xk, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x ORDER BY xk DESC LIMIT ? OFFSET ?", ints(2, 1)...),
+		qOrder: query("SELECT x.k AS xk, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x ORDER BY xk DESC LIMIT ?", Int64Value(2)),
 		qReadWrite: batch(
 			step("SELECT x.k, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x WHERE EXISTS (SELECT 1 FROM t1 AS y WHERE y.k = x.k)"),
 			step("UPDATE t0 SET n = n + ?, w = ? WHERE k = ? AND EXISTS (SELECT 1 FROM t1 AS y WHERE y.k = t0.k AND y.n >= ?) RETURNING k, n, w", Int64Value(5), StringValue("m2"), Int64Value(2), Int64Value(100)),
@@ -276,7 +276,7 @@ func TestCheckSerialReportsALimitWithoutOrderByWithAnotherNumberOfRows(t *testin
 func TestCheckTransactionsReportsALimitWithOrderByWithAnotherRow(t *testing.T) {
 	ops, commits, _ := queryScript(t)
 	i := Int64Value
-	ops = withRows(ops, qOrder, 0, rowOf(i(3), NullValue()), rowOf(i(2), i(120)))
+	ops = withRows(ops, qOrder, 0, rowOf(i(2), i(120)), rowOf(i(1), i(100)))
 	checkReports(t, ops, commits, "TX-4", "the reads of operation 6 see no committed state")
 }
 

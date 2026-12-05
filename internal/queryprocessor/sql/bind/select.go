@@ -132,10 +132,10 @@ func (b *binder) orderBy(order []*syntax.OrderItem, sel selectPart) ([]SortKey, 
 	return keys, nil
 }
 
-// count checks the expression e of LIMIT or OFFSET, which clause names. It
-// reads no column, and its type is INT64. It returns nil when e is nil. The
-// statement checks its value when it runs.
-func (b *binder) count(e syntax.Expr, clause string) (*Expr, error) {
+// count checks the expression e of LIMIT. It reads no column, and its type
+// is INT64. It returns nil when e is nil. The statement checks its value
+// when it runs.
+func (b *binder) count(e syntax.Expr) (*Expr, error) {
 	if e == nil {
 		return nil, nil
 	}
@@ -144,7 +144,7 @@ func (b *binder) count(e syntax.Expr, clause string) (*Expr, error) {
 		return nil, err
 	}
 	if !isNull(x.typ) && x.typ.Kind() != types.Int64 {
-		return nil, mismatch(e.Pos(), fmt.Sprintf("%s takes INT64, and the expression has the type %s", clause, x.typ))
+		return nil, mismatch(e.Pos(), fmt.Sprintf("LIMIT takes INT64, and the expression has the type %s", x.typ))
 	}
 	return x, nil
 }

@@ -46,10 +46,10 @@ type Rows struct {
 	// follow as they are.
 	Dedup int
 	// Ordered is true when the rows of the query are in an order that its
-	// ORDER BY decides: they are the rows of the one statement of the form,
-	// in order, from the row Offset, and at most Limit of them.
-	Ordered       bool
-	Offset, Limit int
+	// ORDER BY decides: they are the first Limit rows of the one statement
+	// of the form, in order.
+	Ordered bool
+	Limit   int
 }
 
 // transformations are the transformations, in the order in which Cases
@@ -275,22 +275,18 @@ func (g *Gen) union() Case {
 	return c
 }
 
-// limit returns a query with ORDER BY, LIMIT, and OFFSET, whose order is
-// that of the keys of its tables, and its form without LIMIT and OFFSET,
-// whose rows the test cuts. The form evaluates the items of the rows that
-// LIMIT and OFFSET leave out.
+// limit returns a query with ORDER BY and LIMIT, whose order is that of the
+// keys of its tables, and its form without LIMIT, whose rows the test cuts.
+// The form evaluates the items of the rows that LIMIT leaves out.
 func (g *Gen) limit() Case {
 	q := g.top(shape{items: [2]int{1, 3}, tables: true})
 	s := q.parts[0]
 	s.orderBy = g.keyOrder(s)
 	full := q.String()
-	n, off := 1+g.r.IntN(4), g.r.IntN(3)
+	n := 1 + g.r.IntN(4)
 	if g.r.IntN(8) == 0 {
 		n = 0
 	}
 	s.limit = strconv.Itoa(n)
-	if off > 0 || g.r.IntN(2) == 0 {
-		s.offset = strconv.Itoa(off)
-	}
-	return Case{Query: q.String(), Forms: []Form{{Name: "without LIMIT and OFFSET", Statements: []string{full}, Rows: Rows{Ordered: true, Offset: off, Limit: n}, Wider: true}}}
+	return Case{Query: q.String(), Forms: []Form{{Name: "without LIMIT", Statements: []string{full}, Rows: Rows{Ordered: true, Limit: n}, Wider: true}}}
 }

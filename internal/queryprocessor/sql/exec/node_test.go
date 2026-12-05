@@ -376,26 +376,37 @@ func TestANodeStopsItsInputsWhenItsReceiverTakesNoMoreRow(t *testing.T) {
 		return s.(*bind.Select).Limit
 	}
 	for _, c := range []struct {
-		limit, offset int64
-		want          []string
-		passed        int
+		limit  int64
+		want   []string
+		passed int
 	}{
-		{2, -1, []string{"1/10", "2/10"}, 2},
-		{2, 1, []string{"2/10", "3/10"}, 3},
-		{0, -1, nil, 0},
-		{9, 3, []string{"4/10"}, 4},
-		{-1, 2, []string{"3/10", "4/10"}, 4},
+		{2, []string{"1/10", "2/10"}, 2},
+		{0, nil, 0},
+		{9, []string{"1/10", "2/10", "3/10", "4/10"}, 4},
+		{-1, []string{"1/10", "2/10", "3/10", "4/10"}, 4},
 	} {
 		in := fixed(1, 2, 3, 4)
 		n := &plan.Limit{Input: in}
 		if c.limit >= 0 {
 			n.Limit = count(c.limit)
 		}
-		if c.offset >= 0 {
-			n.Offset = count(c.offset)
-		}
 		if got := collect(t, newRunOf(t), n); !slices.Equal(got, c.want) || in.passed != c.passed {
-			t.Errorf("LIMIT %d OFFSET %d passes %q after %d rows of its input, want %q after %d", c.limit, c.offset, got, in.passed, c.want, c.passed)
+			t.Errorf("LIMIT %d passes %q after %d rows of its input, want %q after %d", c.limit, got, in.passed, c.want, c.passed)
+		}
+	}
+	for _, sql := range []string{"SELECT 1 AS one LIMIT -1", "SELECT 1 AS one LIMIT NULL"} {
+		parsed, perr := syntax.Parse(sql)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		s, err := bind.Bind(parsed, bind.Catalog{}, bind.Request{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := fixed(1, 2)
+		err = newRunOf(t).rows(&plan.Limit{Input: in, Limit: s.(*bind.Select).Limit}, &bind.Env{}, nil, func([]types.Value, int) (bool, error) { return true, nil })
+		if e, ok := errors.AsType[*dberr.Error](err); !ok || e.Reason() != reasons.InvalidValue || in.passed != 0 {
+			t.Errorf("%s = %v after %d rows, want INVALID_VALUE after 0 rows", sql, err, in.passed)
 		}
 	}
 	a, b := fixed(1, 2, 3), fixed(7, 8, 9)

@@ -47,7 +47,7 @@ func (tl *transformTally) skipped() int { return tl.wider + tl.narrower + tl.ord
 
 // A query and each form of it that a transformation gives have the same
 // rows. A generator makes the tables, their rows, and the queries: unnest
-// after a comma, subqueries of each form, WITH, UNION, ORDER BY with LIMIT and OFFSET, and
+// after a comma, subqueries of each form, WITH, UNION, ORDER BY with LIMIT, and
 // expressions of each type. The transformations are these:
 //
 //   - where: the rows of WHERE p, of WHERE NOT p, and of WHERE p IS NULL,
@@ -60,7 +60,7 @@ func (tl *transformTally) skipped() int { return tl.wider + tl.narrower + tl.ord
 //   - union: the rows of UNION are the rows of each SELECT, once each, and
 //     the rows of UNION ALL are the rows of each SELECT; the order of the
 //     SELECTs does not change them.
-//   - limit: the rows of LIMIT and OFFSET are a part of the rows of the
+//   - limit: the rows of LIMIT are a part of the rows of the
 //     query without them, in the order of a key that ORDER BY gives.
 //   - aggregate: count, sum, min, and max over the rows are sum, sum, min,
 //     and max of their values over the rows of WHERE p, of WHERE NOT p,
@@ -226,7 +226,6 @@ func checkFormRows(t *testing.T, what func() string, want []*osmiav1.Row, rs que
 		}
 	}
 	if rs.Ordered {
-		gotKeys = gotKeys[min(rs.Offset, len(gotKeys)):]
 		gotKeys = gotKeys[:min(rs.Limit, len(gotKeys))]
 	} else {
 		slices.Sort(wantKeys)

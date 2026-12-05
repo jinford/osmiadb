@@ -1,8 +1,6 @@
 package bind
 
 import (
-	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
@@ -31,9 +29,9 @@ type Query struct {
 	// the values of Items, in their order.
 	Order         []SortKey
 	OrderByResult bool
-	// Limit and Offset are the expressions of LIMIT and OFFSET, each nil
-	// when the query does not have it. Each has the type INT64.
-	Limit, Offset *Expr
+	// Limit is the expression of LIMIT, or nil when the query has no LIMIT.
+	// It has the type INT64.
+	Limit *Expr
 }
 
 // selectPart is a SELECT part of a query after the bind of its clauses, with
@@ -69,16 +67,13 @@ func (b *binder) bindSelect(q *syntax.Query) (Statement, error) {
 }
 
 // bindQuery binds the query q: [WITH ...] SELECT ... [UNION ...] [ORDER BY
-// <expression> [ASC | DESC], ...] [LIMIT <n>] [OFFSET <n>]. sc is the scope
-// of the query level of q, with no relation: its parent is the scope of the
-// level that encloses q.
+// <expression> [ASC | DESC], ...] [LIMIT <n>]. sc is the scope of the query
+// level of q, with no relation: its parent is the scope of the level that
+// encloses q.
 //
 // The clauses bind in this order, each in the step of its area: WITH, the
-// first SELECT part, UNION, ORDER BY, LIMIT, and OFFSET.
+// first SELECT part, UNION, ORDER BY, and LIMIT.
 func (b *binder) bindQuery(q *syntax.Query, sc *scope) (*Query, error) {
-	if q.Offset != nil && len(q.OrderBy) == 0 {
-		return nil, dberr.New(reasons.InvalidRequest, "OFFSET needs ORDER BY: without an order, the rows that OFFSET skips are not defined")
-	}
 	for _, s := range q.Selects {
 		if s.From != nil {
 			sc.level.items = max(sc.level.items, s.From.Items())
@@ -98,10 +93,7 @@ func (b *binder) bindQuery(q *syntax.Query, sc *scope) (*Query, error) {
 	if out.Order, err = b.orderBy(q.OrderBy, sel); err != nil {
 		return nil, err
 	}
-	if out.Limit, err = b.count(q.Limit, "LIMIT"); err != nil {
-		return nil, err
-	}
-	if out.Offset, err = b.count(q.Offset, "OFFSET"); err != nil {
+	if out.Limit, err = b.count(q.Limit); err != nil {
 		return nil, err
 	}
 	return out, nil

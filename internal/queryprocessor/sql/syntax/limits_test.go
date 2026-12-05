@@ -122,8 +122,8 @@ var joins = map[string]func(n int) string{
 		return "SELECT 1" + items + " GROUP BY " + nest(n-2, "a") + " HAVING ((TRUE))"
 	},
 	"ORDER BY": func(n int) string { return "SELECT 1" + items + " ORDER BY " + nest(n-2, "a") },
-	"LIMIT and OFFSET": func(n int) string {
-		return "SELECT 1" + items + " ORDER BY a LIMIT (1) OFFSET " + nest(n-2, "1")
+	"LIMIT": func(n int) string {
+		return "SELECT 1" + items + " ORDER BY a LIMIT " + nest(n-2, "1")
 	},
 	"the argument of unnest": func(n int) string {
 		return "SELECT 1 FROM t, unnest(" + nest(n-3, "a") + ") AS u"

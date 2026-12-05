@@ -213,9 +213,6 @@ func dumpTo(b *strings.Builder, n any) {
 		if n.Limit != nil {
 			items = append(items, "(limit "+dump(n.Limit)+")")
 		}
-		if n.Offset != nil {
-			items = append(items, "(offset "+dump(n.Offset)+")")
-		}
 		list("query", items...)
 	case *Select:
 		items := []any{}

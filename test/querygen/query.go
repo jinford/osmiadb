@@ -53,7 +53,6 @@ type selectCore struct {
 	groupBy []string
 	orderBy []string
 	limit   string
-	offset  string
 	// sc is the scope of the WHERE and the items.
 	sc *scope
 }
@@ -89,9 +88,6 @@ func (s *selectCore) String() string {
 	}
 	if s.limit != "" {
 		b.WriteString(" LIMIT " + s.limit)
-	}
-	if s.offset != "" {
-		b.WriteString(" OFFSET " + s.offset)
 	}
 	return b.String()
 }
@@ -185,8 +181,8 @@ type shape struct {
 	// one is true when the SELECT returns at most one row: it reads tables
 	// only, and has LIMIT 1 after an order by their keys.
 	one bool
-	// limit is true when the SELECT can have LIMIT and OFFSET after an
-	// order by the keys of its tables.
+	// limit is true when the SELECT can have LIMIT after an order by the
+	// keys of its tables.
 	limit bool
 }
 
@@ -242,9 +238,6 @@ func (g *Gen) core(outer *scope, sh shape) *selectCore {
 	case sh.limit && g.r.IntN(3) == 0 && s.tablesOnly():
 		s.orderBy = g.keyOrder(s)
 		s.limit = strconv.Itoa(g.r.IntN(4))
-		if g.r.IntN(2) == 0 {
-			s.offset = strconv.Itoa(g.r.IntN(3))
-		}
 	}
 	return s
 }
