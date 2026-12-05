@@ -60,7 +60,7 @@ jobs:
     env:
       # One part runs the tests of the harness whose names match the pattern,
       # and the other skips them, as the race jobs of ci.yml do.
-      HARNESS_A: ^Test[A-R]
+      HARNESS_A: ^Test([A-R]|St|T)
       # The one conformance test that connects before the line of
       # server_started.
       EARLY_CONNECTION: TestEndpointsCountLogLinesThatCannotBeWritten
@@ -94,10 +94,12 @@ jobs:
               stress 13m 25m -race -count=5 -tags osmiatest $packages ;;
             recovery)
               stress 12m 25m -race -count=5 -tags osmiatest ./test/recovery ;;
+            # With -cpu 1,4 -race, a pass runs TestShortRun twice, so these
+            # parts have later deadlines than the non-race parts.
             harness-a)
-              stress 12m 25m -race -count=1 -tags osmiatest -run "$HARNESS_A" ./test/harness ;;
+              stress 12m 30m -race -count=1 -tags osmiatest -run "$HARNESS_A" ./test/harness ;;
             harness-b)
-              stress 12m 25m -race -count=1 -tags osmiatest -skip "$HARNESS_A" ./test/harness ;;
+              stress 12m 35m -race -count=1 -tags osmiatest -skip "$HARNESS_A" ./test/harness ;;
             conformance-release)
               stress 12m 25m -count=2 ./test/conformance ;;
             conformance-osmiatest)

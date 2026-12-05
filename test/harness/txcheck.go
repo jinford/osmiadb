@@ -456,10 +456,10 @@ func (c *txChecker) assignMultiCommitOps() {
 					if c.multiShard && c.shardOf[dlsn] != c.shardOf[lsn] {
 						continue
 					}
-					if dop.Ended >= 0 && dop.Ended < op.Invoked && dlsn > before {
+					if dop.Outcome == OK && dop.Ended >= 0 && dop.Ended < op.Invoked && dlsn > before {
 						before = dlsn
 					}
-					if op.Ended >= 0 && dop.Invoked > op.Ended && (after == 0 || dlsn < after) {
+					if op.Outcome == OK && op.Ended >= 0 && dop.Invoked > op.Ended && (after == 0 || dlsn < after) {
 						after = dlsn
 					}
 				}
@@ -527,7 +527,7 @@ func (c *txChecker) solveMultiCommitOps(at []logentry.LSN, candidates [][]int, r
 			}
 			ordered := true
 			for prev := range k {
-				if c.ops[i].Ended >= 0 && c.ops[i].Ended < c.ops[cur[prev]].Invoked {
+				if c.ops[i].Outcome == OK && c.ops[i].Ended >= 0 && c.ops[i].Ended < c.ops[cur[prev]].Invoked {
 					ordered = false
 					break
 				}

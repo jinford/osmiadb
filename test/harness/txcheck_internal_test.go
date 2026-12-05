@@ -766,6 +766,143 @@ func TestCheckTransactionsMultiCommitPrefersCommittedOKOverUncommittedUnknown(t 
 	checkReports(t, badOps, commits, "TX-3", "returned other rows")
 }
 
+func TestCheckTransactionsMultiCommitUnknownPurgeUnknownReplay(t *testing.T) {
+	apKeyOp := txOp{
+		method: MethodExecuteTx,
+		tenant: "a",
+		steps: []Step{
+			{SQL: "INSERT INTO " + apTable + " (n, w) VALUES (?, ?), (?, ?) RETURNING id, n, d", Params: []Value{Int64Value(100), StringValue("a1"), Int64Value(100), StringValue("a2")}},
+			markerStepIn("a", 3),
+		},
+		key:        "key-ap",
+		ttlSeconds: longTTLSeconds,
+	}
+	reqs := []txOp{
+		{method: MethodExecuteTx, steps: []Step{{SQL: createMarkerTable}, {SQL: createTenantMarkerTable}, {SQL: createRuleTables[3]}}, key: ddlMarkerKey(1)},
+		{method: MethodExecuteTx, tenant: "a", steps: []Step{{SQL: "INSERT INTO " + apTable + " (n, w) VALUES (?, ?), (?, ?)", Params: []Value{Int64Value(100), StringValue("s1"), Int64Value(100), StringValue("s2")}}, markerStepIn("a", 2)}},
+		apKeyOp,
+		{method: MethodExecuteTx, tenant: "a", steps: []Step{{SQL: "PURGE TENANT ?", Params: []Value{StringValue("a")}}, markerStepIn("a", 4)}, key: "key-p4"},
+		apKeyOp,
+		apKeyOp,
+	}
+	baseOps, commits, _ := runScript(t, reqs, []Outcome{OK, OK, OK, OK, OK, OK})
+
+	if baseOps[2].Response == nil || baseOps[4].Response == nil || baseOps[5].Response == nil {
+		t.Fatal("expected non-nil responses for apKeyOp sends")
+	}
+	if !baseOps[5].Response.Replayed {
+		t.Fatal("expected op 5 to be a replayed response")
+	}
+	preRows := baseOps[2].Response.Results[0].Rows
+	postRows := baseOps[4].Response.Results[0].Rows
+	replayRows := baseOps[5].Response.Results[0].Rows
+	if rowText(preRows[0]) == rowText(postRows[0]) {
+		t.Fatalf("expected pre-purge and post-purge RETURNING rows to differ, both got %s", rowText(preRows[0]))
+	}
+	if rowText(postRows[0]) != rowText(replayRows[0]) {
+		t.Fatalf("expected replayed RETURNING rows %s to match post-purge rows %s", rowText(replayRows[0]), rowText(postRows[0]))
+	}
+
+	// Rewrite both the pre-purge and post-purge committing sends as Unknown,
+	// leaving only the post-purge replayed OK response.
+	ops := slices.Clone(baseOps)
+	for _, idx := range []int{2, 4} {
+		unk := ops[idx]
+		unk.Outcome = Unknown
+		unk.Response = nil
+		ops[idx] = unk
+	}
+
+	vs, err := CheckTransactions(ops, commits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) > 0 {
+		t.Fatalf("CheckTransactions reported %v on Unknown -> Purge -> Unknown -> Replayed, want none", vs)
+	}
+
+	// Verify TX-3 is still caught when a non-replayed post-purge OK resend
+	// lies by returning the pre-purge RETURNING rows.
+	badOps := slices.Clone(baseOps)
+	preUnk := badOps[2]
+	preUnk.Outcome = Unknown
+	preUnk.Response = nil
+	badOps[2] = preUnk
+	postBad := badOps[4]
+	badResp := *postBad.Response
+	badResults := slices.Clone(badResp.Results)
+	badResults[0] = baseOps[2].Response.Results[0]
+	badResp.Results = badResults
+	postBad.Response = &badResp
+	badOps[4] = postBad
+	checkReports(t, badOps, commits, "TX-3", "statement with RETURNING", "returned other rows")
+}
+
+func TestCheckTransactionsMultiCommitIgnoresUnknownEndForOrdering(t *testing.T) {
+	apKeyOp := txOp{
+		method: MethodExecuteTx,
+		tenant: "a",
+		steps: []Step{
+			{SQL: "INSERT INTO " + apTable + " (n, w) VALUES (?, ?), (?, ?) RETURNING id, n, d", Params: []Value{Int64Value(100), StringValue("a1"), Int64Value(100), StringValue("a2")}},
+			markerStepIn("a", 3),
+		},
+		key:        "key-ap",
+		ttlSeconds: longTTLSeconds,
+	}
+	reqs := []txOp{
+		{method: MethodExecuteTx, steps: []Step{{SQL: createMarkerTable}, {SQL: createTenantMarkerTable}, {SQL: createRuleTables[3]}}, key: ddlMarkerKey(1)},
+		{method: MethodExecuteTx, tenant: "a", steps: []Step{{SQL: "INSERT INTO " + apTable + " (n, w) VALUES (?, ?), (?, ?)", Params: []Value{Int64Value(100), StringValue("s1"), Int64Value(100), StringValue("s2")}}, markerStepIn("a", 2)}},
+		apKeyOp,
+		{method: MethodExecuteTx, tenant: "a", steps: []Step{markerStepIn("a", 4)}, key: "key-side"},
+		{method: MethodExecuteTx, tenant: "a", steps: []Step{{SQL: "PURGE TENANT ?", Params: []Value{StringValue("a")}}, markerStepIn("a", 5)}, key: "key-p5"},
+		apKeyOp,
+	}
+	baseOps, commits, _ := runScript(t, reqs, []Outcome{OK, OK, OK, OK, OK, OK})
+
+	// Model op 3 (key-side) as an Unknown request whose client stopped waiting
+	// before op 2 started, even though its server commit happened after op 2.
+	// Also overlap op 4 (purge) with op 2 so only op 2's outcome distinguishes
+	// the pre-purge commit from the post-purge commit.
+	ops := slices.Clone(baseOps)
+	ops[0].Invoked, ops[0].Ended = 0, 1
+	ops[1].Invoked, ops[1].Ended = 2, 3
+
+	side := ops[3]
+	side.Outcome = Unknown
+	side.Response = nil
+	side.Invoked, side.Ended = 4, 5
+	ops[3] = side
+
+	ops[2].Invoked, ops[2].Ended = 6, 8
+	ops[4].Invoked, ops[4].Ended = 7, 9
+
+	post := ops[5]
+	post.Outcome = Unknown
+	post.Response = nil
+	post.Invoked, post.Ended = 10, 11
+	ops[5] = post
+
+	vs, err := CheckTransactions(ops, commits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) > 0 {
+		t.Fatalf("CheckTransactions reported %v when Unknown operation ended before later-committed op, want none", vs)
+	}
+
+	// Verify TX-3 is still caught when the pre-purge OK op lies by returning
+	// the post-purge RETURNING rows.
+	badOps := slices.Clone(ops)
+	preBad := badOps[2]
+	badResp := *preBad.Response
+	badResults := slices.Clone(badResp.Results)
+	badResults[0] = baseOps[5].Response.Results[0]
+	badResp.Results = badResults
+	preBad.Response = &badResp
+	badOps[2] = preBad
+	checkReports(t, badOps, commits, "TX-3", "statement with RETURNING", "returned other rows")
+}
+
 func TestMatchCrossTenantInFindsWideWindowPivotMatch(t *testing.T) {
 	sm := shardmap.Default()
 	// Pick 4 distinct tenants mapping to 4 distinct Data Shards.
