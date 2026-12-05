@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 
 	clidefs "github.com/osmiadb/osmia/internal/gen/defs/cli"
@@ -26,40 +28,132 @@ const (
 // terminal, it runs the statements of the text, and stops at the first
 // statement that fails. Otherwise it reads statements from the terminal.
 func runSQL(ctx context.Context, args []string, sys IO) clidefs.ExitCode {
-	var command, file string
-	var hasCommand, hasFile bool
+	var command, file, pageSizeRaw, pageToken string
+	var hasCommand, hasFile, hasPageSize, hasPageToken bool
 	own := []commandFlag{
 		{name: "-c", value: &command, set: &hasCommand},
 		{name: "-f", value: &file, set: &hasFile},
+		{name: "--page-size", value: &pageSizeRaw, set: &hasPageSize},
+		{name: "--page-token", value: &pageToken, set: &hasPageToken},
 	}
 	opts, err := parseRemote(clidefs.CommandSql, args, own, sys.LookupEnv, sys.StdoutTerminal)
+	if errors.Is(err, errHelp) {
+		if werr := writeSQLHelp(sys.Stdout); werr != nil {
+			return fail(sys, sqlName, werr)
+		}
+		return clidefs.ExitCode0
+	}
 	if err == nil && hasCommand && hasFile {
 		err = usagef("-c and -f cannot be given together")
+	}
+	var pageSize uint32
+	if err == nil && hasPageSize {
+		pageSize, err = parsePageSize(pageSizeRaw)
+	}
+	if err == nil && hasPageToken && !hasPageSize {
+		err = usagef("--page-token requires --page-size")
+	}
+	interactive := !hasCommand && !hasFile && sys.StdinTerminal
+	if err == nil && hasPageToken && interactive {
+		err = usagef("--page-token cannot be used in interactive mode")
 	}
 	if err != nil {
 		return fail(sys, sqlName, err)
 	}
-	db, closeIdle := newDatabaseClient(opts.addr)
-	defer closeIdle()
-	s := &session{db: db, opts: opts, out: newResultWriter(opts.format, sys.Stdout)}
 
+	if interactive {
+		db, closeIdle := newDatabaseClient(opts.addr)
+		defer closeIdle()
+		in := bufio.NewReader(sys.Stdin)
+		s := &session{
+			db:       db,
+			opts:     opts,
+			pageSize: pageSize,
+			pager:    newPager(in, sys.Stderr),
+			out:      newResultWriter(opts.format, sys.Stdout),
+		}
+		return runInteractive(ctx, s, in, sys)
+	}
+
+	var text string
 	switch {
 	case hasCommand:
-		return runScript(ctx, s, command, sys)
+		text = command
 	case hasFile:
-		data, err := sys.ReadFile(file)
-		if err != nil {
-			return fail(sys, sqlName, fmt.Errorf("read the file of -f: %w", err))
+		data, rerr := sys.ReadFile(file)
+		if rerr != nil {
+			return fail(sys, sqlName, fmt.Errorf("read the file of -f: %w", rerr))
 		}
-		return runScript(ctx, s, string(data), sys)
-	case !sys.StdinTerminal:
-		data, err := readAll(sys.Stdin)
-		if err != nil {
-			return fail(sys, sqlName, fmt.Errorf("read the standard input: %w", err))
+		text = string(data)
+	default:
+		data, rerr := readAll(sys.Stdin)
+		if rerr != nil {
+			return fail(sys, sqlName, fmt.Errorf("read the standard input: %w", rerr))
 		}
-		return runScript(ctx, s, data, sys)
+		text = data
 	}
-	return runInteractive(ctx, s, sys)
+
+	statements := splitStatements(text)
+	if hasPageToken && len(statements) != 1 {
+		return fail(sys, sqlName, usagef("--page-token requires exactly 1 statement, got %d", len(statements)))
+	}
+
+	db, closeIdle := newDatabaseClient(opts.addr)
+	defer closeIdle()
+	s := &session{
+		db:           db,
+		opts:         opts,
+		pageSize:     pageSize,
+		pageToken:    pageToken,
+		hasPageToken: hasPageToken,
+		out:          newResultWriter(opts.format, sys.Stdout),
+	}
+	return runStatements(ctx, s, statements, sys)
+}
+
+func parsePageSize(v string) (uint32, error) {
+	n, err := strconv.ParseUint(v, 10, 32)
+	if err != nil || n == 0 {
+		return 0, usagef("the flag --page-size needs an integer from 1 to %d", math.MaxUint32)
+	}
+	return uint32(n), nil
+}
+
+func splitStatements(text string) []string {
+	statements, rest := syntax.SplitScript(text)
+	if !syntax.Blank(rest) {
+		statements = append(statements, rest)
+	}
+	return statements
+}
+
+func writeSQLHelp(w io.Writer) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Usage: %s [flags]\n\n%s\n\nFlags:\n", sqlName, clidefs.CommandSql.Description())
+	b.WriteString("  -c <sql>              Run the given SQL statements and exit\n")
+	b.WriteString("  -f <file>             Run SQL statements from the given file and exit\n")
+	b.WriteString("  --page-size <n>       Paginate SELECT and EXPLAIN SELECT with at most n rows per page\n")
+	b.WriteString("  --page-token <token>  Start a single non-interactive statement at the given page token (requires --page-size)\n")
+	b.WriteString("  --help, -h            Show this help message\n")
+	b.WriteString("\nCommon options:\n")
+	for _, o := range clidefs.CommandSql.Options() {
+		fmt.Fprintf(&b, "  %-21s %s", o.Name(), o.Description())
+		var meta []string
+		if env := o.Env(); env != "" {
+			meta = append(meta, "env: "+env)
+		}
+		if def, ok := o.Default(); ok {
+			meta = append(meta, "default: "+def)
+		} else if defText := o.DefaultText(); defText != "" {
+			meta = append(meta, "default: "+defText)
+		}
+		if len(meta) > 0 {
+			fmt.Fprintf(&b, " (%s)", strings.Join(meta, ", "))
+		}
+		b.WriteByte('\n')
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 func readAll(r io.Reader) (string, error) {
@@ -68,15 +162,10 @@ func readAll(r io.Reader) (string, error) {
 	return b.String(), err
 }
 
-// runScript runs the statements of text in order. At the first statement
-// that fails, it rolls back the open transaction and fails. A transaction
-// that is still open at the end of the text is rolled back, and the run
-// fails.
-func runScript(ctx context.Context, s *session, text string, sys IO) clidefs.ExitCode {
-	statements, rest := syntax.SplitScript(text)
-	if !syntax.Blank(rest) {
-		statements = append(statements, rest)
-	}
+// runStatements runs statements in order. At the first statement that fails,
+// it rolls back the open transaction and fails. A transaction that is still
+// open at the end of the statements is rolled back, and the run fails.
+func runStatements(ctx context.Context, s *session, statements []string, sys IO) clidefs.ExitCode {
 	for i, sql := range statements {
 		if err := s.run(ctx, sql); err != nil {
 			err = fmt.Errorf("statement %d: %w", i+1, err)
@@ -104,8 +193,7 @@ func rolledBack(s *session) error {
 // runInteractive reads statements from the terminal, and runs each one when
 // its ';' arrives. A failed statement does not end the run. At the end of the
 // input, it rolls back the open transaction.
-func runInteractive(ctx context.Context, s *session, sys IO) clidefs.ExitCode {
-	in := bufio.NewReader(sys.Stdin)
+func runInteractive(ctx context.Context, s *session, in *bufio.Reader, sys IO) clidefs.ExitCode {
 	var pending string
 	for {
 		prompt := promptReady
@@ -140,6 +228,61 @@ func runInteractive(ctx context.Context, s *session, sys IO) clidefs.ExitCode {
 				return endInteractive(s, sys, fmt.Errorf("read the standard input: %w", rerr))
 			}
 			return endInteractive(s, sys, nil)
+		}
+	}
+}
+
+func pagerPrompt(hasNext, hasPrev bool) string {
+	switch {
+	case hasNext && hasPrev:
+		return "-- more [Enter/n: next, p: prev, q: quit] -- "
+	case hasNext:
+		return "-- more [Enter/n: next, q: quit] -- "
+	default:
+		return "-- end [p: prev, q: quit] -- "
+	}
+}
+
+// newPager returns a pagerFunc that prompts on stderr and reads navigation
+// commands from in, sharing the interactive reader so buffered input is kept.
+func newPager(in *bufio.Reader, stderr io.Writer) pagerFunc {
+	return func(hasNext, hasPrev bool) (pagerAction, error) {
+		for {
+			if _, err := fmt.Fprint(stderr, pagerPrompt(hasNext, hasPrev)); err != nil {
+				return pagerQuit, err
+			}
+			line, rerr := in.ReadString('\n')
+			if rerr != nil && !errors.Is(rerr, io.EOF) {
+				return pagerQuit, fmt.Errorf("read the standard input: %w", rerr)
+			}
+			if errors.Is(rerr, io.EOF) && line == "" {
+				return pagerQuit, nil
+			}
+			switch strings.ToLower(strings.TrimSpace(line)) {
+			case "", "n":
+				if hasNext {
+					return pagerNext, nil
+				}
+				if _, err := fmt.Fprintln(stderr, "no next page"); err != nil {
+					return pagerQuit, err
+				}
+			case "p":
+				if hasPrev {
+					return pagerPrev, nil
+				}
+				if _, err := fmt.Fprintln(stderr, "no previous page"); err != nil {
+					return pagerQuit, err
+				}
+			case "q":
+				return pagerQuit, nil
+			default:
+				if _, err := fmt.Fprintln(stderr, "enter n for next, p for previous, or q to quit"); err != nil {
+					return pagerQuit, err
+				}
+			}
+			if errors.Is(rerr, io.EOF) {
+				return pagerQuit, nil
+			}
 		}
 	}
 }

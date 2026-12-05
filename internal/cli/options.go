@@ -48,6 +48,9 @@ type commandFlag struct {
 	set   *bool
 }
 
+// errHelp is returned by parseRemote when the arguments ask for help.
+var errHelp = errors.New("help")
+
 // parseRemote reads the arguments of a remote command: its own flags, and
 // the common options of the command, from the flags and then from the
 // environment. It takes no argument that is not a flag. stdoutTerminal
@@ -57,6 +60,9 @@ func parseRemote(cmd clidefs.Command, args []string, own []commandFlag, lookupEn
 	given := map[string]string{}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--help" || arg == "-h" {
+			return remoteOptions{}, errHelp
+		}
 		name, value, hasValue := strings.Cut(arg, "=")
 		if f := findFlag(own, name); f != nil {
 			if *f.set {
