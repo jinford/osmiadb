@@ -803,11 +803,12 @@ func TestSuRFPrunesAbsentScansAndCursorsWithoutReadingBlocks(t *testing.T) {
 		}()
 		// For Cursor modes, run one matching scan first so runIter holds an
 		// open datafile.Iter on the slice before absent scans begin.
-		if mode == "cursor-fwd" {
+		switch mode {
+		case "cursor-fwd":
 			if got := walked(t, c.Scan, keyRange("idx/t01/k000000/", "idx/t01/k0000000")); len(got) != 1 {
 				t.Fatalf("warm cursor-fwd = %q, want 1 item", got)
 			}
-		} else if mode == "cursor-rev" {
+		case "cursor-rev":
 			if got := walked(t, c.ScanReverse, keyRange("idx/t01/k000000/", "idx/t01/k0000000")); len(got) != 1 {
 				t.Fatalf("warm cursor-rev = %q, want 1 item", got)
 			}
