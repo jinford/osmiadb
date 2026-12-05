@@ -40,6 +40,10 @@ func (s *databaseService) Transaction(ctx context.Context, stream osmiav1connect
 	if err != nil {
 		return err
 	}
+	ctx, err = withMinCatalogVersion(ctx)
+	if err != nil {
+		return err
+	}
 	var end queryprocessor.End
 	err = l.Transaction(ctx, b, func(tx *queryprocessor.Interactive) (_ queryprocessor.End, err error) {
 		begun := &osmiav1.TransactionResponse{Result: &osmiav1.TransactionResponse_Begun{Begun: &osmiav1.BeginTxResult{}}}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
@@ -81,6 +82,19 @@ const (
 // effect, before run. Otherwise the commit writes the record.
 func (p *Processor) Transaction(ctx context.Context, b Begin, run func(*Interactive) (End, error)) error {
 	if err := p.begin(kindInteractive); err != nil {
+		return err
+	}
+	targetShard := shardmap.GlobalID
+	if id, ok := b.Tenant.Get(); ok {
+		sh, err := p.router.ShardForTenant(id)
+		if err != nil {
+			p.end(kindInteractive)
+			return err
+		}
+		targetShard = sh.ID()
+	}
+	if err := p.catchUpCatalog(ctx, targetShard); err != nil {
+		p.end(kindInteractive)
 		return err
 	}
 	var key *keyOfInteractive

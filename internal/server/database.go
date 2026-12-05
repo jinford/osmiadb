@@ -68,6 +68,10 @@ func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxR
 	if err != nil {
 		return nil, err
 	}
+	ctx, err = withMinCatalogVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
 	fit := func(results []exec.Result) error {
 		res = &osmiav1.ExecuteTxResponse{Results: make([]*osmiav1.StepResult, len(results))}
 		for i, r := range results {
@@ -75,8 +79,12 @@ func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxR
 		}
 		return fitResponse(res)
 	}
-	if _, err := l.ExecuteTx(ctx, tn, steps, fit, key); err != nil {
+	_, meta, err := l.ExecuteTxMeta(ctx, tn, steps, fit, key)
+	if err != nil {
 		return nil, s.failed(ctx, err)
+	}
+	if meta.DDL {
+		setCatalogVersionHeader(ctx, uint64(meta.CatalogVersion))
 	}
 	return res, nil
 }
