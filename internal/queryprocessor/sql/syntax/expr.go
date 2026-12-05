@@ -343,6 +343,7 @@ func (p *parser) primary() Expr {
 			return p.structLit()
 		}
 		if k, ok := typedLiterals[upperASCII(t.text)]; ok && next.kind == tString {
+			p.markFold(t.pos)
 			p.advance()
 			p.advance()
 			return &TypedLiteral{At: t.pos, Type: k, Text: next.text}
@@ -374,7 +375,11 @@ func (p *parser) columnRef() Expr {
 
 // call parses a call of a function.
 func (p *parser) call() Expr {
-	c := &Call{Name: p.ident("the name of a function")}
+	name := p.ident("the name of a function")
+	if !name.Quoted {
+		p.markFold(name.At)
+	}
+	c := &Call{Name: name}
 	p.expect(tLParen)
 	p.enter()
 	defer p.leave()
@@ -394,6 +399,7 @@ func (p *parser) call() Expr {
 // exists parses EXISTS (subquery).
 func (p *parser) exists() Expr {
 	at := p.advance().pos
+	p.markFold(at)
 	p.expect(tLParen)
 	p.enter()
 	q := p.query()
@@ -466,7 +472,9 @@ func (p *parser) arrayLit() Expr {
 // structLit parses STRUCT(<expression> [AS <name>], ...). The fields have
 // names with AS, all of them or none.
 func (p *parser) structLit() Expr {
-	s := &StructLit{At: p.advance().pos}
+	at := p.advance().pos
+	p.markFold(at)
+	s := &StructLit{At: at}
 	p.expect(tLParen)
 	p.enter()
 	if p.peek().kind == tRParen {
@@ -519,6 +527,9 @@ func (p *parser) typ() *Type {
 	kind, ok := typeNames[upperASCII(t.text)]
 	if !ok {
 		fail(t.pos, "expected a type, found a name that is not a type")
+	}
+	if t.kind == tIdent {
+		p.markFold(t.pos)
 	}
 	p.advance()
 	typ := &Type{At: t.pos, Kind: kind}

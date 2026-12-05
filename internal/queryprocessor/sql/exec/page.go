@@ -1,0 +1,587 @@
+package exec
+
+import (
+	"crypto/sha256"
+	"errors"
+
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+// ExecutePage runs the plan p with optional pagination parameters page.
+// When page.Size == 0, behavior matches Execute.
+func ExecutePage(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, lead Leader, page PageRequest) (Result, error) {
+	if page.Size == 0 {
+		return Execute(tx, acct, p, params, lead)
+	}
+	r, env := newRun(tx, acct, p, params, lead)
+	res, err := r.executePage(p, env, page)
+	if cerr := r.closeCursors(); cerr != nil {
+		return Result{}, errors.Join(err, cerr)
+	}
+	return res, err
+}
+
+func (r *run) executePage(p plan.Plan, env *bind.Env, page PageRequest) (Result, error) {
+	switch p := p.(type) {
+	case *plan.Select:
+		res := collected{acct: r.acct, rows: [][]types.Value{}}
+		n, tokens, err := r.selectPage(p, env, page, &res)
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{
+			Count:         n,
+			Columns:       res.columns,
+			Rows:          res.rows,
+			NextPageToken: tokens.Next,
+			PrevPageToken: tokens.Prev,
+		}, nil
+	case *plan.Explain:
+		if err := validateExplainPageToken(p, page); err != nil {
+			return Result{}, err
+		}
+		return explain(r.tx, r.acct, p)
+	}
+	return r.execute(p, env)
+}
+
+// StreamPage runs the plan p of a query with optional pagination parameters
+// page, passing columns and rows to out and returning the page tokens.
+func StreamPage(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, lead Leader, page PageRequest, out Rows) (PageTokens, error) {
+	if page.Size == 0 {
+		return PageTokens{}, Stream(tx, acct, p, params, lead, out)
+	}
+	if s, ok := p.(*plan.Select); ok {
+		r, env := newRun(tx, acct, p, params, lead)
+		_, tokens, err := r.selectPage(s, env, page, out)
+		return tokens, errors.Join(err, r.closeCursors())
+	}
+	res, err := ExecutePage(tx, acct, p, params, lead, page)
+	if err != nil {
+		return PageTokens{}, err
+	}
+	if err := out.Columns(res.Columns); err != nil {
+		return PageTokens{}, err
+	}
+	for _, row := range res.Rows {
+		if err := out.Row(row); err != nil {
+			return PageTokens{}, err
+		}
+	}
+	return PageTokens{Next: res.NextPageToken, Prev: res.PrevPageToken}, nil
+}
+
+func validateExplainPageToken(p *plan.Explain, page PageRequest) error {
+	if page.Token == "" {
+		return nil
+	}
+	sel, ok := p.Of.(*plan.Select)
+	if !ok || sel.Page == nil {
+		return invalidPageToken()
+	}
+	_, err := decodePageToken(page.Token, page.Fingerprint, sel.Page.Order)
+	return err
+}
+
+func (r *run) selectPage(p *plan.Select, env *bind.Env, page PageRequest, out Rows) (uint64, PageTokens, error) {
+	pp := p.Page
+	var (
+		tok    decodedPageToken
+		hasTok bool
+	)
+	if page.Token != "" {
+		var err error
+		tok, err = decodePageToken(page.Token, page.Fingerprint, pp.Order)
+		if err != nil {
+			return 0, PageTokens{}, err
+		}
+		hasTok = true
+	}
+	if err := out.Columns(p.Columns); err != nil {
+		return 0, PageTokens{}, err
+	}
+	if pp.KeyOrder != plan.NoKeyOrder {
+		var scope *account.Statement
+		defer func() {
+			if scope != nil {
+				scope.Release()
+			}
+		}()
+		var rbuf rangeBuffer
+		rng, ok, err := values(pp.Scan.Range, nil, env, func() *account.Statement {
+			if scope == nil {
+				scope = r.acct.Scope()
+			}
+			return scope
+		}, &rbuf)
+		if err != nil {
+			return 0, PageTokens{}, err
+		}
+		if !ok {
+			return 0, emptyPageTokens(hasTok, tok, page.Fingerprint), nil
+		}
+		var boundary *access.PageBoundary
+		canKeyOrder := true
+		if hasTok {
+			boundary, canKeyOrder = buildPageBoundary(pp, rng, tok)
+		}
+		if canKeyOrder {
+			return r.runKeyOrderPage(pp, rng, boundary, hasTok, tok, page, env, out)
+		}
+	}
+	return r.runHeapPage(pp, hasTok, tok, page, env, out)
+}
+
+func emptyPageTokens(hasTok bool, tok decodedPageToken, fp [sha256.Size]byte) PageTokens {
+	if !hasTok {
+		return PageTokens{}
+	}
+	if tok.isPrev {
+		return PageTokens{Next: encodePageToken(false, true, fp, tok.values)}
+	}
+	return PageTokens{Prev: encodePageToken(true, true, fp, tok.values)}
+}
+
+// buildPageBoundary combines single-equality WHERE prefix column values from
+// rng with the logical boundary values from tok. ok is false if a WHERE
+// equality expression failed to evaluate at runtime and left a key column
+// unbound.
+func buildPageBoundary(pp *plan.PagePlan, rng access.Range, tok decodedPageToken) (*access.PageBoundary, bool) {
+	def := pp.Scan.Table.Def
+	b := &access.PageBoundary{
+		ColValues: make([]types.Value, len(def.Columns)),
+		HasCol:    make([]bool, len(def.Columns)),
+		Inclusive: tok.inclusive,
+	}
+	keyColPos := scanKeyColumnPositions(def, rng.Key)
+	for j, c := range rng.Columns {
+		if j >= len(keyColPos) {
+			break
+		}
+		pos := keyColPos[j]
+		if !pp.OneCol[pos] {
+			continue
+		}
+		for _, vs := range c.Equal {
+			if len(vs) == 1 {
+				b.ColValues[pos] = vs[0]
+				b.HasCol[pos] = true
+				break
+			}
+		}
+	}
+	for i, k := range pp.Order {
+		if k.Value.Slot >= 0 {
+			b.ColValues[k.Value.Slot] = tok.values[i]
+			b.HasCol[k.Value.Slot] = true
+		}
+	}
+	for pos, isOne := range pp.OneCol {
+		if isOne && !b.HasCol[pos] {
+			return nil, false
+		}
+	}
+	return b, true
+}
+
+func scanKeyColumnPositions(def *catalog.Table, k access.Key) []int {
+	var ids []catalog.ColumnID
+	switch k.Kind {
+	case access.PrimaryKey:
+		ids = def.PrimaryKey.Columns
+	case access.UniqueKey:
+		for _, u := range def.Uniques {
+			if uint32(u.ID) == k.ID {
+				ids = u.Columns
+				break
+			}
+		}
+	case access.IndexKey:
+		for _, ix := range def.Indexes {
+			if uint32(ix.ID) == k.ID {
+				ids = make([]catalog.ColumnID, len(ix.Columns))
+				for i, c := range ix.Columns {
+					ids[i] = c.ID
+				}
+				break
+			}
+		}
+	case access.RefKey:
+		for _, rk := range def.RefKeys {
+			if uint32(rk.ID) == k.ID {
+				ids = []catalog.ColumnID{rk.Column}
+				break
+			}
+		}
+	}
+	out := make([]int, len(ids))
+	for i, id := range ids {
+		pos, _ := def.ColumnIndex(id)
+		out[i] = pos
+	}
+	return out
+}
+
+func (r *run) runKeyOrderPage(pp *plan.PagePlan, rng access.Range, boundary *access.PageBoundary, hasTok bool, tok decodedPageToken, page PageRequest, env *bind.Env, out Rows) (uint64, PageTokens, error) {
+	isPrev := hasTok && tok.isPrev
+	kvReverse := (pp.KeyOrder == plan.ReverseKeyOrder) != isPrev
+	opts := access.PageScanOptions{
+		Reverse:   kvReverse,
+		Boundary:  boundary,
+		ScanLimit: page.ScanLimit,
+	}
+
+	if !isPrev {
+		var (
+			count          uint64
+			firstOrderVals []types.Value
+			lastOrderVals  []types.Value
+		)
+		scanRes, err := access.ScanPage(r.tx, r.acct, pp.Scan.Table.Table, rng, pp.Scan, opts, func(row access.Row, _ int) (access.PageAction, error) {
+			ok, err := holds(pp.Where, row.Values, env)
+			if err != nil {
+				return access.PageStop, err
+			}
+			if !ok {
+				return access.PageContinue, nil
+			}
+			orderVals, err := evalOrderValues(pp.Order, row.Values, env)
+			if err != nil {
+				return access.PageStop, err
+			}
+			proj, err := projectPageRow(pp, row.Values, orderVals, env)
+			if err != nil {
+				return access.PageStop, err
+			}
+			if err := out.Row(proj); err != nil {
+				return access.PageStop, err
+			}
+			if count == 0 {
+				firstOrderVals = orderVals
+			}
+			lastOrderVals = orderVals
+			count++
+			if count == uint64(page.Size) {
+				return access.PageLookahead, nil
+			}
+			return access.PageContinue, nil
+		})
+		if err != nil {
+			return 0, PageTokens{}, err
+		}
+		var tokens PageTokens
+		if scanRes.HasMore {
+			if scanRes.CutOff {
+				cutVals, err := evalOrderValues(pp.Order, scanRes.LastScannedRow, env)
+				if err != nil {
+					return 0, PageTokens{}, err
+				}
+				tokens.Next = encodePageToken(false, false, page.Fingerprint, cutVals)
+			} else {
+				tokens.Next = encodePageToken(false, false, page.Fingerprint, lastOrderVals)
+			}
+		}
+		if hasTok {
+			if count > 0 {
+				tokens.Prev = encodePageToken(true, false, page.Fingerprint, firstOrderVals)
+			} else {
+				tokens.Prev = encodePageToken(true, true, page.Fingerprint, tok.values)
+			}
+		}
+		return count, tokens, nil
+	}
+
+	// Reverse (prev_page_token) key-order scan: buffer projected rows in
+	// statement_memory (counted by access.ValuesSize), reverse into ORDER BY
+	// order, then release each row from revScope before emitting to out so
+	// ExecuteTx/Transaction collected does not double-count.
+	revScope := r.acct.Scope()
+	defer revScope.Release()
+	var (
+		revRows        [][]types.Value
+		revSizes       []int
+		firstOrderVals []types.Value // nearest to boundary -> last row in ORDER BY order
+		lastOrderVals  []types.Value // furthest from boundary -> first row in ORDER BY order
+	)
+	scanRes, err := access.ScanPage(r.tx, r.acct, pp.Scan.Table.Table, rng, pp.Scan, opts, func(row access.Row, _ int) (access.PageAction, error) {
+		ok, err := holds(pp.Where, row.Values, env)
+		if err != nil {
+			return access.PageStop, err
+		}
+		if !ok {
+			return access.PageContinue, nil
+		}
+		orderVals, err := evalOrderValues(pp.Order, row.Values, env)
+		if err != nil {
+			return access.PageStop, err
+		}
+		proj, err := projectPageRow(pp, row.Values, orderVals, env)
+		if err != nil {
+			return access.PageStop, err
+		}
+		sz := access.ValuesSize(proj)
+		if err := revScope.Hold(sz); err != nil {
+			return access.PageStop, err
+		}
+		revRows = append(revRows, proj)
+		revSizes = append(revSizes, sz)
+		if len(revRows) == 1 {
+			firstOrderVals = orderVals
+		}
+		lastOrderVals = orderVals
+		if uint64(len(revRows)) == uint64(page.Size) {
+			return access.PageLookahead, nil
+		}
+		return access.PageContinue, nil
+	})
+	if err != nil {
+		return 0, PageTokens{}, err
+	}
+	for i := len(revRows) - 1; i >= 0; i-- {
+		revScope.ReleaseBytes(revSizes[i])
+		if err := out.Row(revRows[i]); err != nil {
+			return 0, PageTokens{}, err
+		}
+	}
+	var tokens PageTokens
+	if scanRes.HasMore {
+		if scanRes.CutOff {
+			cutVals, err := evalOrderValues(pp.Order, scanRes.LastScannedRow, env)
+			if err != nil {
+				return 0, PageTokens{}, err
+			}
+			tokens.Prev = encodePageToken(true, false, page.Fingerprint, cutVals)
+		} else {
+			tokens.Prev = encodePageToken(true, false, page.Fingerprint, lastOrderVals)
+		}
+	}
+	if len(revRows) > 0 {
+		tokens.Next = encodePageToken(false, false, page.Fingerprint, firstOrderVals)
+	} else {
+		tokens.Next = encodePageToken(false, true, page.Fingerprint, tok.values)
+	}
+	return uint64(len(revRows)), tokens, nil
+}
+
+// runHeapPage executes non-key-ordered pagination using a bounded heap of at
+// most page_size + 1 rows, freeing evicted rows via ReleaseBytes so
+// statement_memory remains O(page_size).
+func (r *run) runHeapPage(pp *plan.PagePlan, hasTok bool, tok decodedPageToken, page PageRequest, env *bind.Env, out Rows) (uint64, PageTokens, error) {
+	isPrev := hasTok && tok.isPrev
+	maxHeap := uint64(page.Size) + 1
+	initCap := int(min(maxHeap, 1024))
+
+	heapScope := r.acct.Scope()
+	defer heapScope.Release()
+
+	h := make([]held, 0, initCap)
+	better := func(a, b held) bool {
+		c := compareTuple(a.keys, b.keys, pp.Order)
+		if isPrev {
+			return c > 0
+		}
+		return c < 0
+	}
+
+	err := r.scanWhere(pp.Scan, pp.Where, env, func(row access.Row, size int) (bool, error) {
+		keys, err := evalOrderValues(pp.Order, row.Values, env)
+		if err != nil {
+			return false, err
+		}
+		if hasTok {
+			c := compareTuple(keys, tok.values, pp.Order)
+			if !isPrev {
+				if (tok.inclusive && c < 0) || (!tok.inclusive && c <= 0) {
+					return true, nil
+				}
+			} else {
+				if (tok.inclusive && c > 0) || (!tok.inclusive && c >= 0) {
+					return true, nil
+				}
+			}
+		}
+		cand := held{row: row.Values, keys: keys, size: size}
+		if uint64(len(h)) < maxHeap {
+			if err := heapScope.Hold(size); err != nil {
+				return false, err
+			}
+			h = append(h, cand)
+			pageHeapSiftUp(h, len(h)-1, better)
+			return true, nil
+		}
+		if !better(cand, h[0]) {
+			return true, nil
+		}
+		evicted := h[0].size
+		heapScope.ReleaseBytes(evicted)
+		if err := heapScope.Hold(size); err != nil {
+			_ = heapScope.Hold(evicted)
+			return false, err
+		}
+		h[0] = cand
+		pageHeapSiftDown(h, 0, better)
+		return true, nil
+	})
+	if err != nil {
+		return 0, PageTokens{}, err
+	}
+
+	hasMore := uint64(len(h)) > uint64(page.Size)
+	if hasMore {
+		heapScope.ReleaseBytes(h[0].size)
+		last := len(h) - 1
+		h[0] = h[last]
+		h[last] = held{}
+		h = h[:last]
+	}
+
+	if len(h) > 1 {
+		tmp := make([]held, len(h))
+		if err := r.sortStable(h, tmp, func(a, b held) int {
+			return compareTuple(a.keys, b.keys, pp.Order)
+		}); err != nil {
+			return 0, PageTokens{}, err
+		}
+	}
+
+	var firstKeys, lastKeys []types.Value
+	if len(h) > 0 {
+		firstKeys = h[0].keys
+		lastKeys = h[len(h)-1].keys
+	}
+
+	if !isPrev {
+		for _, item := range h {
+			proj, err := projectPageRow(pp, item.row, item.keys, env)
+			if err != nil {
+				return 0, PageTokens{}, err
+			}
+			if err := out.Row(proj); err != nil {
+				return 0, PageTokens{}, err
+			}
+		}
+		var tokens PageTokens
+		if hasMore {
+			tokens.Next = encodePageToken(false, false, page.Fingerprint, lastKeys)
+		}
+		if hasTok {
+			if len(h) > 0 {
+				tokens.Prev = encodePageToken(true, false, page.Fingerprint, firstKeys)
+			} else {
+				tokens.Prev = encodePageToken(true, true, page.Fingerprint, tok.values)
+			}
+		}
+		return uint64(len(h)), tokens, nil
+	}
+
+	// Reverse (prev_page_token): hold projected rows in statement_memory while
+	// materializing the page, releasing per row before out.Row to avoid
+	// double-counting with collected.
+	revScope := r.acct.Scope()
+	defer revScope.Release()
+	projRows := make([][]types.Value, len(h))
+	projSizes := make([]int, len(h))
+	for i, item := range h {
+		proj, err := projectPageRow(pp, item.row, item.keys, env)
+		if err != nil {
+			return 0, PageTokens{}, err
+		}
+		sz := access.ValuesSize(proj)
+		if err := revScope.Hold(sz); err != nil {
+			return 0, PageTokens{}, err
+		}
+		projRows[i] = proj
+		projSizes[i] = sz
+	}
+	heapScope.Release()
+	for i := range projRows {
+		revScope.ReleaseBytes(projSizes[i])
+		if err := out.Row(projRows[i]); err != nil {
+			return 0, PageTokens{}, err
+		}
+	}
+	var tokens PageTokens
+	if hasMore {
+		tokens.Prev = encodePageToken(true, false, page.Fingerprint, firstKeys)
+	}
+	if len(h) > 0 {
+		tokens.Next = encodePageToken(false, false, page.Fingerprint, lastKeys)
+	} else {
+		tokens.Next = encodePageToken(false, true, page.Fingerprint, tok.values)
+	}
+	return uint64(len(h)), tokens, nil
+}
+
+func evalOrderValues(order []bind.SortKey, row []types.Value, env *bind.Env) ([]types.Value, error) {
+	vals := make([]types.Value, len(order))
+	for i, k := range order {
+		v, err := k.Value.Eval(row, env)
+		if err != nil {
+			return nil, err
+		}
+		vals[i] = v
+	}
+	return vals, nil
+}
+
+func projectPageRow(pp *plan.PagePlan, row, orderVals []types.Value, env *bind.Env) ([]types.Value, error) {
+	values := make([]types.Value, len(pp.Items))
+	for j, x := range pp.Items {
+		if k := pp.StoredItem[j]; k >= 0 && orderVals != nil {
+			values[j] = orderVals[k]
+			continue
+		}
+		v, err := x.Eval(row, env)
+		if err != nil {
+			return nil, err
+		}
+		values[j] = v
+	}
+	return values, nil
+}
+
+func compareTuple(a, b []types.Value, order []bind.SortKey) int {
+	for i, k := range order {
+		if c := compareSorted(a[i], b[i], k.Desc, k.NullsFirst); c != 0 {
+			return c
+		}
+	}
+	return 0
+}
+
+// pageHeapSiftUp maintains the worst element at h[0] (i.e. parent is worse
+// than or equal to children under better).
+func pageHeapSiftUp(h []held, i int, better func(a, b held) bool) {
+	for i > 0 {
+		p := (i - 1) / 2
+		if !better(h[p], h[i]) {
+			break
+		}
+		h[p], h[i] = h[i], h[p]
+		i = p
+	}
+}
+
+func pageHeapSiftDown(h []held, i int, better func(a, b held) bool) {
+	n := len(h)
+	for {
+		left := 2*i + 1
+		if left >= n {
+			break
+		}
+		worst := left
+		if right := left + 1; right < n && better(h[worst], h[right]) {
+			worst = right
+		}
+		if !better(h[i], h[worst]) {
+			break
+		}
+		h[i], h[worst] = h[worst], h[i]
+		i = worst
+	}
+}

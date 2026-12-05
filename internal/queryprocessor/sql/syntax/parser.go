@@ -222,6 +222,16 @@ type parser struct {
 	last int
 	// queries counts the queries that the parser read, subqueries included.
 	queries int
+	// folded, when non-nil, records the byte offsets of unquoted identifier
+	// tokens that the grammar interprets case-insensitively (contextual
+	// keywords, built-in type names, and built-in function names).
+	folded map[int]struct{}
+}
+
+func (p *parser) markFold(pos int) {
+	if p.folded != nil {
+		p.folded[pos] = struct{}{}
+	}
 }
 
 // peek returns the next token without consuming it.
@@ -285,8 +295,12 @@ func isWord(t token, w string) bool {
 // acceptKeyword consumes the keyword w and returns true, or returns false
 // and consumes nothing.
 func (p *parser) acceptKeyword(w string) bool {
-	if !isWord(p.peek(), w) {
+	t := p.peek()
+	if !isWord(t, w) {
 		return false
+	}
+	if t.kind == tIdent {
+		p.markFold(t.pos)
 	}
 	p.advance()
 	return true
@@ -295,8 +309,12 @@ func (p *parser) acceptKeyword(w string) bool {
 // expectKeyword consumes the keyword w and returns its offset, or stops the
 // parse.
 func (p *parser) expectKeyword(w string) int {
-	if !isWord(p.peek(), w) {
+	t := p.peek()
+	if !isWord(t, w) {
 		p.unexpected(w)
+	}
+	if t.kind == tIdent {
+		p.markFold(t.pos)
 	}
 	return p.advance().pos
 }

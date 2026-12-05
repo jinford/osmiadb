@@ -75,48 +75,119 @@ func limited(n Node, q *bind.Query) Node {
 	return &Limit{Input: n, Limit: q.Limit}
 }
 
-// inKeyOrder reports whether the rows of the node rows are in the order
-// order. They are when rows is the node of a FROM whose first item is a
-// scan of a table, and the items of order read the columns of that table
-// in the order in which the scan gives its rows, with the direction of the
-// key, and NULL where the key has it: after every value in ascending order,
-// and before every value in descending order. A join keeps the order of
-// the rows of its first item.
-//
-// A column that a condition of the ranges of the scan fixes to one value
-// orders no row: the statement checks its conditions on each row that it
-// reads, so each row of the query has that value. So an item of order that
-// reads such a column holds for any order of the rows, and the order of the
-// scan goes on with its next column.
+// KeyOrder describes how a Scan's native KV key order relates to ORDER BY.
+type KeyOrder uint8
+
+const (
+	NoKeyOrder KeyOrder = iota
+	ForwardKeyOrder
+	ReverseKeyOrder
+)
+
+// PagePlan holds the plan of a paginated SELECT: its scan, optional residual
+// WHERE filter, completed ORDER BY keys, select-list items, and key-order
+// classification.
+type PagePlan struct {
+	Scan       *Scan
+	Where      *bind.Expr
+	Order      []bind.SortKey
+	Items      []*bind.Expr
+	StoredItem []int
+	KeyOrder   KeyOrder
+	OneCol     []bool
+}
+
+// paginatedSelect builds the plan of a paginated SELECT statement.
+func paginatedSelect(s *bind.Select) *Select {
+	rows := from(&s.Query)
+	var where *bind.Expr
+	scanNode := rows
+	if f, ok := rows.(*Filter); ok {
+		where = f.Cond
+		scanNode = f.Input
+	}
+	scan := scanNode.(*Scan)
+	ko := keyOrderMatch(s.Order, rows, true)
+	_, one, _ := scan.keyOrder()
+	stored := make([]int, len(s.Items))
+	for j, x := range s.Items {
+		stored[j] = -1
+		for k, key := range s.Order {
+			if key.Value == x {
+				stored[j] = k
+				break
+			}
+		}
+	}
+	return &Select{
+		Subplans: nested(s.Nested),
+		Columns:  s.Columns,
+		Root:     &Project{Input: rows, Items: s.Items},
+		Page: &PagePlan{
+			Scan:       scan,
+			Where:      where,
+			Order:      s.Order,
+			Items:      s.Items,
+			StoredItem: stored,
+			KeyOrder:   ko,
+			OneCol:     one,
+		},
+	}
+}
+
+// inKeyOrder reports whether the rows of the node rows are in the forward order
+// of order.
 func inKeyOrder(order []bind.SortKey, rows Node) bool {
+	return keyOrderMatch(order, rows, false) == ForwardKeyOrder
+}
+
+// keyOrderMatch classifies whether the scan under rows produces rows in
+// ForwardKeyOrder, ReverseKeyOrder, or NoKeyOrder relative to order.
+// Multi-valued Array indexes remain NoKeyOrder for paginated reads.
+func keyOrderMatch(order []bind.SortKey, rows Node, paginated bool) KeyOrder {
 	if f, ok := rows.(*Filter); ok {
 		rows = f.Input
 	}
-	if j, ok := rows.(*Join); ok {
-		rows = j.Items[0].Input
+	if !paginated {
+		if j, ok := rows.(*Join); ok {
+			rows = j.Items[0].Input
+		}
 	}
 	s, ok := rows.(*Scan)
 	if !ok {
-		return false
+		return NoKeyOrder
 	}
-	cols, one := s.keyOrder()
-	next := 0
-	for _, k := range order {
-		pos := k.Value.Slot
-		if pos >= 0 && pos < len(one) && one[pos] {
-			continue
-		}
-		for next < len(cols) && one[cols[next].pos] {
+	cols, one, hasArray := s.keyOrder()
+	if paginated && hasArray {
+		return NoKeyOrder
+	}
+	matches := func(reverse bool) bool {
+		next := 0
+		for _, k := range order {
+			pos := k.Value.Slot
+			if pos >= 0 && pos < len(one) && one[pos] {
+				continue
+			}
+			for next < len(cols) && one[cols[next].pos] {
+				next++
+			}
+			if next == len(cols) {
+				return false
+			}
+			c := cols[next]
+			wantDesc := c.desc != reverse
+			if pos != c.pos || k.Desc != wantDesc || (k.NullsFirst != wantDesc && s.Table.Def.Columns[pos].Type.Nullable()) {
+				return false
+			}
 			next++
 		}
-		if next == len(cols) {
-			return false
-		}
-		c := cols[next]
-		if pos != c.pos || k.Desc != c.desc || k.NullsFirst != c.desc && s.Table.Def.Columns[pos].Type.Nullable() {
-			return false
-		}
-		next++
+		return true
 	}
-	return true
+	if matches(false) {
+		return ForwardKeyOrder
+	}
+	if matches(true) {
+		return ReverseKeyOrder
+	}
+	return NoKeyOrder
 }

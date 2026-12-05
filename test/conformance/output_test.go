@@ -46,6 +46,7 @@ const (
 	markerOrderingKey    = "mkOrderingKeyZ1s6Bw7"
 	markerEventName      = "mkEventNameA4h2Cv9"
 	markerRequestBody    = "mkRequestBodyB7j8Er3"
+	markerPageToken      = "mkPageTokenC3m5Yp8"
 )
 
 // markerInteger is the marker value of an integer: a value of an INT64
@@ -61,10 +62,13 @@ var outputMarkers = func() []string {
 	for _, m := range []string{
 		markerAdminToken, markerAuthorization, markerSQLLiteral, markerParameter,
 		markerIdempotencyKey, markerReceipt, markerPayload, markerHeaderValue,
-		markerOrderingKey, markerEventName, markerRequestBody,
+		markerOrderingKey, markerEventName, markerRequestBody, markerPageToken,
 		strconv.FormatInt(markerInteger, 10),
 	} {
 		out = append(out, m, base64.StdEncoding.EncodeToString([]byte(m)))
+		if u := base64.RawURLEncoding.EncodeToString([]byte(m)); u != base64.StdEncoding.EncodeToString([]byte(m)) {
+			out = append(out, u)
+		}
 	}
 	return out
 }()

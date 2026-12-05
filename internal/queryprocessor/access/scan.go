@@ -145,6 +145,10 @@ func (k rowKeys) between(vs []types.Value, lower, upper []Bound) (keyspace.Span,
 // value bounds the column at the closest value that a key can hold inside
 // the range, so that the ranges hold the rows of r and no other row.
 func (r Range) ranges(t Table, acct *account.Statement, fn func(keyspace.Span) error) error {
+	return r.rangesOrder(t, acct, false, fn)
+}
+
+func (r Range) rangesOrder(t Table, acct *account.Statement, reverse bool, fn func(keyspace.Span) error) error {
 	if t.EveryTenant() {
 		if r.Key.Kind != PrimaryKey {
 			return fmt.Errorf("a read of the rows of every tenant of the table %d reads by the key %+v, and such a read reads by the primary key", t.Def.ID, r.Key)
@@ -202,6 +206,11 @@ func (r Range) ranges(t Table, acct *account.Statement, fn func(keyspace.Span) e
 	// the range that comes next.
 	at := make([]int, len(lists))
 	vs := make([]types.Value, len(lists))
+	if reverse {
+		for i, list := range lists {
+			at[i] = len(list) - 1
+		}
+	}
 	for {
 		for i, list := range lists {
 			vs[i] = list[at[i]]
@@ -223,15 +232,28 @@ func (r Range) ranges(t Table, acct *account.Statement, fn func(keyspace.Span) e
 				return err
 			}
 		}
-		i := len(at) - 1
-		for ; i >= 0; i-- {
-			if at[i]++; at[i] < len(lists[i]) {
-				break
+		if reverse {
+			i := len(at) - 1
+			for ; i >= 0; i-- {
+				if at[i]--; at[i] >= 0 {
+					break
+				}
+				at[i] = len(lists[i]) - 1
 			}
-			at[i] = 0
-		}
-		if i < 0 {
-			return nil
+			if i < 0 {
+				return nil
+			}
+		} else {
+			i := len(at) - 1
+			for ; i >= 0; i-- {
+				if at[i]++; at[i] < len(lists[i]) {
+					break
+				}
+				at[i] = 0
+			}
+			if i < 0 {
+				return nil
+			}
 		}
 	}
 }
@@ -455,6 +477,49 @@ func scanKeys(tx Txn, acct *account.Statement, t Table, r Range, src txn.Source,
 			return nil
 		}
 		err := tx.Scan(src, s.Start, s.End, func(key, value []byte) error {
+			var err error
+			if more, err = fn(key, value); err == nil && !more {
+				return errRecorded
+			}
+			return err
+		})
+		if errors.Is(err, errRecorded) {
+			return nil
+		}
+		return err
+	})
+}
+
+// ScanReverse reads the rows of t in the ranges of r through tx in reverse key
+// order, across primary keys, unique constraints, indexes, and REF keys.
+func ScanReverse(tx ReverseTxn, acct *account.Statement, t Table, r Range, src txn.Source, fn func(row Row, size int) (bool, error)) error {
+	if r.Key.Kind != PrimaryKey {
+		return scanEntriesReverse(tx, acct, t, r, src, fn)
+	}
+	return scanKeysReverse(tx, acct, t, r, src, func(key, value []byte) (bool, error) {
+		values, err := t.DecodeRow(key, value)
+		if err != nil {
+			return false, err
+		}
+		return fn(Row{Values: values, key: bytes.Clone(key)}, len(key)+len(value))
+	})
+}
+
+func scanKeysReverse(tx ReverseTxn, acct *account.Statement, t Table, r Range, src txn.Source, fn func(key, value []byte) (bool, error)) error {
+	more, n := true, 0
+	return r.rangesOrder(t, acct, true, func(s keyspace.Span) error {
+		if n++; n > 1 {
+			if err := acct.Pass(len(s.Start) + len(s.End)); err != nil {
+				return err
+			}
+		}
+		if !more {
+			if err := tx.ScanReverse(src, s.Start, s.End, func([]byte, []byte) error { return errRecorded }); !errors.Is(err, errRecorded) {
+				return err
+			}
+			return nil
+		}
+		err := tx.ScanReverse(src, s.Start, s.End, func(key, value []byte) error {
 			var err error
 			if more, err = fn(key, value); err == nil && !more {
 				return errRecorded

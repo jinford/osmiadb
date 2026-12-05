@@ -324,6 +324,19 @@ func (s *Statement) Release() {
 	s.memory = 0
 }
 
+// ReleaseBytes frees n bytes that s previously held, reducing the working
+// memory of the statement and of s when s is a scope.
+func (s *Statement) ReleaseBytes(n int) {
+	whole := s
+	if s.whole != nil {
+		whole = s.whole
+	}
+	whole.memory -= int64(n)
+	if s.whole != nil {
+		s.memory -= int64(n)
+	}
+}
+
 // Hold counts a row of size bytes, which s holds until it ends, or is
 // released. The size of a row is the bytes of its key and of its value as
 // the table stores them, which the scan of the rows gives. A row of a table

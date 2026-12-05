@@ -52,6 +52,8 @@ type Select struct {
 	// Root gives the rows of the result, each with one value for each
 	// column.
 	Root Node
+	// Page is non-nil when the SELECT is planned for pagination (page_size > 0).
+	Page *PagePlan
 }
 
 // Subplans holds the plans of the subqueries of a statement, and its paths.
@@ -176,6 +178,9 @@ func (*Nothing) planned()       {}
 func Build(s bind.Statement) Plan {
 	switch s := s.(type) {
 	case *bind.Select:
+		if s.Paginated {
+			return paginatedSelect(s)
+		}
 		return &Select{Subplans: nested(s.Nested), Columns: s.Columns, Root: query(&s.Query)}
 	case *bind.Explain:
 		return &Explain{Of: Build(s.Statement)}

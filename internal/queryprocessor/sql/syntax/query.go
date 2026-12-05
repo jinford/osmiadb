@@ -173,7 +173,9 @@ func (p *parser) from() *From {
 // with an optional AS.
 func (p *parser) tableRef() TableRef {
 	if p.peek().kind == tIdent && p.peekAt(1).kind == tLParen {
-		f := &TableFunc{Name: p.ident("the name of a function")}
+		name := p.ident("the name of a function")
+		p.markFold(name.At)
+		f := &TableFunc{Name: name}
 		p.advance()
 		p.enter()
 		if p.peek().kind != tRParen {

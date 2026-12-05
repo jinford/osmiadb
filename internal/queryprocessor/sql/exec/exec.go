@@ -63,7 +63,7 @@ import (
 // Txn is the transaction in which a statement runs. The statement reads and
 // writes the keys of the tables through package access.
 type Txn interface {
-	access.Txn
+	access.ReverseTxn
 	// NewObjectID returns an object ID that the instance never gave, for a
 	// new object. It is not a read of the transaction, so transactions that
 	// create objects at the same time do not conflict on it. The commit of
@@ -101,11 +101,6 @@ type Txn interface {
 	// Catalog returns the catalog as the statements of the transaction
 	// read it. Its reads are not reads of the transaction.
 	Catalog() catalog.Reader
-	// LookupRange calls fn with each key from lower up to upper and its
-	// value, as Scan does, and adds nothing to the reads of the
-	// transaction. A statement reads the system views through it, because
-	// what it reads of a view decides no conflict.
-	LookupRange(lower, upper []byte, fn func(key, value []byte) error) error
 	// Cursor returns a cursor whose reads are reads of Scan, made one after
 	// another. The statement closes it before it ends.
 	Cursor() (txn.ReadCursor, error)
@@ -130,6 +125,10 @@ type Result struct {
 	Columns []Column
 	// Rows are the rows, each with one value for each column.
 	Rows [][]types.Value
+	// NextPageToken and PrevPageToken are the pagination tokens of a paginated
+	// SELECT, or empty when pagination is disabled or no page follows/precedes.
+	NextPageToken string
+	PrevPageToken string
 }
 
 // Rows receives the rows of a query as the executor makes them.

@@ -93,6 +93,28 @@ type Txn interface {
 	CatalogBytes() (int64, error)
 }
 
+// ReverseTxn extends Txn with reverse range scanning and explicit OCC read
+// recording used by reverse scans and key-order pagination.
+type ReverseTxn interface {
+	Txn
+	// ScanReverse calls fn with each key from lower up to upper and its value,
+	// in reverse key order, and adds the range to the reads of the transaction.
+	ScanReverse(src txn.Source, lower, upper []byte, fn func(key, value []byte) error) error
+	// LookupRange calls fn with each key from lower up to upper and its value,
+	// in key order, without adding the range to the reads of the transaction.
+	LookupRange(lower, upper []byte, fn func(key, value []byte) error) error
+	// LookupRangeReverse calls fn with each key from lower up to upper and its
+	// value, in reverse key order, without adding the range to the reads of
+	// the transaction.
+	LookupRangeReverse(lower, upper []byte, fn func(key, value []byte) error) error
+	// RecordReadRange adds the half-open range [lower, upper) to the reads of
+	// the transaction under src without scanning.
+	RecordReadRange(src txn.Source, lower, upper []byte) error
+	// RecordReadKey adds the point read of key to the reads of the transaction
+	// under src without reading its value.
+	RecordReadKey(src txn.Source, key []byte) error
+}
+
 // Table is a table as one statement reads and writes it.
 type Table struct {
 	// Def is the definition of the table. It can be shared, so the package

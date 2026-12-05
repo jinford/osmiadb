@@ -43,9 +43,11 @@ func (s *databaseService) Query(ctx context.Context, req *osmiav1.QueryRequest, 
 		return err
 	}
 	out := &queryParts{stream: stream}
-	if err := l.Query(ctx, tn, req.GetSql(), ps, out); err != nil {
+	tokens, err := l.QueryPage(ctx, tn, req.GetSql(), ps, req.GetPageSize(), req.GetPageToken(), out)
+	if err != nil {
 		return s.failed(ctx, err)
 	}
+	out.setTokens(tokens)
 	return out.flush()
 }
 
@@ -83,10 +85,19 @@ func (p *queryParts) Row(values []types.Value) error {
 	return p.send()
 }
 
-// flush sends the part that has rows, or the first part when nothing was
-// sent.
+// setTokens attaches pagination tokens to the final response frame.
+func (p *queryParts) setTokens(tokens exec.PageTokens) {
+	if p.part == nil {
+		return
+	}
+	p.part.NextPageToken = tokens.Next
+	p.part.PrevPageToken = tokens.Prev
+}
+
+// flush sends the part that has rows, the first part when nothing was sent,
+// or a final frame carrying pagination tokens.
 func (p *queryParts) flush() error {
-	if p.part != nil && (len(p.part.Rows) > 0 || !p.sent) {
+	if p.part != nil && (len(p.part.Rows) > 0 || !p.sent || p.part.NextPageToken != "" || p.part.PrevPageToken != "") {
 		return p.send()
 	}
 	return nil

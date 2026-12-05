@@ -57,6 +57,10 @@ type Snapshot interface {
 	// Scan calls fn with each key from lower up to upper and its value, in
 	// the order of the keys. A nil upper is after every key.
 	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	// ScanReverse calls fn with each key from lower up to upper and its
+	// value, in the reverse order of the keys. A nil upper is after every
+	// key.
+	ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error
 	// LSN returns the LSN of the state.
 	LSN() logentry.LSN
 	// Taken returns the leader time at which the leader took the snapshot.
@@ -310,11 +314,43 @@ func (t *Tx) Scan(src Source, lower, upper []byte, fn func(key, value []byte) er
 	return writesOver{t: t, state: t.snapshot}.Scan(lower, upper, fn)
 }
 
+// ScanReverse calls fn with each key from lower up to upper and its value,
+// in the reverse order of the keys, as t reads them, and records the read of
+// the range through the source src, or with no source for nil.
+func (t *Tx) ScanReverse(src Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	if err := t.Failed(); err != nil {
+		return err
+	}
+	if err := t.reads.span(t.step, src, lower, upper); err != nil {
+		return err
+	}
+	return writesOver{t: t, state: t.snapshot}.ScanReverse(t.snapshot, lower, upper, fn)
+}
+
+// RecordReadRange records the read of the half-open range [lower, upper)
+// through the source src, or with no source for nil, without scanning.
+func (t *Tx) RecordReadRange(src Source, lower, upper []byte) error {
+	if err := t.Failed(); err != nil {
+		return err
+	}
+	return t.reads.span(t.step, src, lower, upper)
+}
+
+// RecordReadKey records the point read of key through the source src, or
+// with no source for nil, without reading its value.
+func (t *Tx) RecordReadKey(src Source, key []byte) error {
+	if err := t.Failed(); err != nil {
+		return err
+	}
+	return t.reads.key(t.step, src, key)
+}
+
 // ReadCursor reads ranges one after another, each as the Scan of a
 // transaction reads it, through one Cursor of the state. The statement that
 // opened it closes it before it ends.
 type ReadCursor interface {
 	Scan(src Source, lower, upper []byte, fn func(key, value []byte) error) error
+	ScanReverse(src Source, lower, upper []byte, fn func(key, value []byte) error) error
 	Close() error
 }
 
@@ -348,6 +384,17 @@ func (c *txCursor) Scan(src Source, lower, upper []byte, fn func(key, value []by
 	return writesOver{t: t, state: c.state}.Scan(lower, upper, fn)
 }
 
+func (c *txCursor) ScanReverse(src Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	t := c.t
+	if err := t.Failed(); err != nil {
+		return err
+	}
+	if err := t.reads.span(t.step, src, lower, upper); err != nil {
+		return err
+	}
+	return writesOver{t: t, state: c.state}.ScanReverse(c.state, lower, upper, fn)
+}
+
 func (c *txCursor) Close() error { return c.state.c.Close() }
 
 // cursorState is the state State that scans through the Cursor c.
@@ -360,6 +407,10 @@ func (s cursorState) Scan(lower, upper []byte, fn func(key, value []byte) error)
 	return s.c.Scan(lower, upper, fn)
 }
 
+func (s cursorState) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	return s.c.ScanReverse(lower, upper, fn)
+}
+
 // LookupRange calls fn with each key from lower up to upper and its value,
 // as Scan does, and records no read. It fails at once when t failed before,
 // or held its snapshot past the limit.
@@ -368,6 +419,68 @@ func (t *Tx) LookupRange(lower, upper []byte, fn func(key, value []byte) error) 
 		return err
 	}
 	return writesOver{t: t, state: t.snapshot}.Scan(lower, upper, fn)
+}
+
+// LookupRangeReverse calls fn with each key from lower up to upper and its
+// value, in the reverse order of the keys, as ScanReverse does, and records
+// no read.
+func (t *Tx) LookupRangeReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	if err := t.Failed(); err != nil {
+		return err
+	}
+	return writesOver{t: t, state: t.snapshot}.ScanReverse(t.snapshot, lower, upper, fn)
+}
+
+// reverseScanner scans a state in reverse key order.
+type reverseScanner interface {
+	ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error
+}
+
+// ScanReverse calls fn with each key from lower up to upper and its value, in
+// the reverse order of the keys: the last write of t at the key, or the value
+// in state when t did not delete a range that holds the key.
+func (o writesOver) ScanReverse(state reverseScanner, lower, upper []byte, fn func(key, value []byte) error) error {
+	t := o.t
+	// pending holds the keys of the range that t wrote, in ascending order;
+	// we consume it from the end for reverse key order.
+	pending := t.writes.keys(lower, upper)
+	// written passes to fn each key of pending after limit that t put, in
+	// descending order, and every remaining key when limit is nil.
+	written := func(limit []byte) error {
+		for len(pending) > 0 {
+			k := pending[len(pending)-1]
+			if limit != nil && k <= string(limit) {
+				break
+			}
+			pending = pending[:len(pending)-1]
+			if w, _ := t.writes.get([]byte(k)); !w.deleted {
+				if err := fn([]byte(k), w.value); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	err := state.ScanReverse(lower, upper, func(key, value []byte) error {
+		if err := written(key); err != nil {
+			return err
+		}
+		if len(pending) == 0 || pending[len(pending)-1] != string(key) {
+			if t.writes.dropped(key) {
+				return nil
+			}
+			return fn(key, value)
+		}
+		pending = pending[:len(pending)-1]
+		if w, _ := t.writes.get(key); !w.deleted {
+			return fn(key, w.value)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return written(nil)
 }
 
 // Scan calls fn with each key from lower up to upper and its value, in the

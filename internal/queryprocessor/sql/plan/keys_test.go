@@ -5,6 +5,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
@@ -254,4 +255,75 @@ func sorts(p Plan) bool {
 		walk(n)
 	}
 	return found
+}
+
+func TestPaginatedKeyOrderDetection(t *testing.T) {
+	tbl := keyed(t)
+	idxOnly := catalog.NewTable(8)
+	for _, c := range []catalog.Column{
+		{Name: "a", Type: types.Of(types.Int64)},
+		{Name: "b", Type: types.Of(types.String)},
+		{Name: "c", Type: types.Of(types.Int64)},
+		{Name: "d", Type: nullable(t, types.Of(types.Int64))},
+	} {
+		if _, err := idxOnly.AddColumn(c.Name, c.Type); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := idxOnly.SetPrimaryKey("_pkey", []catalog.ColumnID{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idxOnly.AddIndex("ix_cd", []catalog.IndexColumn{{ID: 3, Descending: true}, {ID: 4}}); err != nil {
+		t.Fatal(err)
+	}
+
+	pagePlanOf := func(table *catalog.Table, sql string) *PagePlan {
+		t.Helper()
+		parsed, perr := syntax.Parse(sql)
+		if perr != nil {
+			t.Fatalf("parse %q: %v", sql, perr)
+		}
+		c := oneTable{t: table}
+		bound, err := bind.Bind(parsed, bind.Catalog{Uses: c, Reads: c}, bind.Request{Paginated: true})
+		if err != nil {
+			t.Fatalf("bind %q: %v", sql, err)
+		}
+		sel := Build(bound).(*Select)
+		if sel.Page == nil {
+			t.Fatalf("plan %q has nil Page", sql)
+		}
+		return sel.Page
+	}
+	for _, c := range []struct {
+		tbl  *catalog.Table
+		sql  string
+		want KeyOrder
+	}{
+		{tbl, "SELECT a FROM t ORDER BY a, b", ForwardKeyOrder},
+		{tbl, "SELECT a FROM t ORDER BY a DESC, b DESC", ReverseKeyOrder},
+		{tbl, "SELECT a FROM t ORDER BY a DESC", ReverseKeyOrder}, // PK auto-completes b DESC
+		{tbl, "SELECT a FROM t ORDER BY a ASC, b DESC", NoKeyOrder},
+		{tbl, "SELECT a FROM t WHERE a = 1 ORDER BY b", ForwardKeyOrder},
+		{tbl, "SELECT a FROM t WHERE a = 1 ORDER BY b DESC", ReverseKeyOrder},
+		// Unique key uq_c(c) with PK (a, b) auto-completed.
+		{tbl, "SELECT a FROM t WHERE c > 1 ORDER BY c", ForwardKeyOrder},
+		{tbl, "SELECT a FROM t WHERE c > 1 ORDER BY c DESC", ReverseKeyOrder},
+		// Unique key uq_a(a) where PK (a, b) shares column a (non-duplicate completion).
+		{tbl, "SELECT a FROM t WHERE a > 1 ORDER BY a", ForwardKeyOrder},
+		{tbl, "SELECT a FROM t WHERE a > 1 ORDER BY a DESC", ReverseKeyOrder},
+		// Index ix_cd(c DESC, d ASC) with PK (a, b) ASC.
+		{idxOnly, "SELECT a FROM t WHERE c > 1 ORDER BY c DESC, d ASC", ForwardKeyOrder},
+		{idxOnly, "SELECT a FROM t WHERE c > 1 ORDER BY c ASC, d DESC", ReverseKeyOrder},
+		{idxOnly, "SELECT a FROM t WHERE c > 1 ORDER BY c DESC, d DESC", NoKeyOrder},
+		{tbl, "SELECT a FROM t WHERE c = 1 AND d > 2 ORDER BY d", ForwardKeyOrder},
+		{tbl, "SELECT a FROM t WHERE c = 1 AND d > 2 ORDER BY d DESC", ReverseKeyOrder},
+		{tbl, "SELECT a FROM t WHERE c = 1 AND d > 2 ORDER BY d NULLS FIRST", NoKeyOrder},
+		// Multi-valued Array index ix_e(e, c) always remains NoKeyOrder.
+		{tbl, "SELECT a FROM t WHERE has(e, 'x') AND c = 1 ORDER BY c", NoKeyOrder},
+	} {
+		pp := pagePlanOf(c.tbl, c.sql)
+		if pp.KeyOrder != c.want {
+			t.Errorf("KeyOrder(%q) = %v, want %v", c.sql, pp.KeyOrder, c.want)
+		}
+	}
 }

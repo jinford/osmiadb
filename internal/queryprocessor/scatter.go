@@ -314,33 +314,33 @@ type MultiView struct {
 
 var _ exec.Txn = (*MultiView)(nil)
 
-func (p *Processor) queryMulti(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, out exec.Rows) error {
-	return p.queryScatter(ctx, req, parsed, params, tenant.ID{}, out)
+func (p *Processor) queryMultiPage(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, page exec.PageRequest, out exec.Rows) (exec.PageTokens, error) {
+	return p.queryScatterPage(ctx, req, parsed, params, tenant.ID{}, page, out)
 }
 
-func (p *Processor) querySingleTenant(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, tn tenant.ID, out exec.Rows) error {
-	return p.queryScatter(ctx, req, parsed, params, tn, out)
+func (p *Processor) querySingleTenantPage(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, tn tenant.ID, page exec.PageRequest, out exec.Rows) (exec.PageTokens, error) {
+	return p.queryScatterPage(ctx, req, parsed, params, tn, page, out)
 }
 
-func (p *Processor) queryScatter(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, singleTenant tenant.ID, out exec.Rows) error {
+func (p *Processor) queryScatterPage(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, singleTenant tenant.ID, page exec.PageRequest, out exec.Rows) (exec.PageTokens, error) {
 	if minVer, set := minCatalogVersion(ctx); set {
 		committed, err := p.router.MetaCatalogVersion(ctx)
 		if err != nil {
-			return err
+			return exec.PageTokens{}, err
 		}
 		if minVer > committed {
-			return futureCatalogVersionError(minVer, committed)
+			return exec.PageTokens{}, futureCatalogVersionError(minVer, committed)
 		}
 	}
 
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return exec.PageTokens{}, err
 		}
 
 		metaSnap, err := openShardSnapshot(ctx, p.router.Meta())
 		if err != nil {
-			return err
+			return exec.PageTokens{}, err
 		}
 		metaCatVer := metaSnap.view.CatalogVersion()
 		catVer := p.catalogs.Take(metaCatVer)
@@ -365,11 +365,11 @@ func (p *Processor) queryScatter(ctx context.Context, req *account.Request, pars
 		mv.acct = req.Transaction(mv.checkExpired)
 
 		bindTx := &metaBindView{mv: mv}
-		pl, err := prepare(bindTx, parsed, params, true)
+		pl, err := preparePage(bindTx, parsed, params, true, page.Size > 0)
 		if err != nil {
 			qcancel()
 			releaseMeta()
-			return err
+			return exec.PageTokens{}, err
 		}
 
 		var targetShards []Shard
@@ -381,7 +381,7 @@ func (p *Processor) queryScatter(ctx context.Context, req *account.Request, pars
 				if serr != nil {
 					qcancel()
 					releaseMeta()
-					return serr
+					return exec.PageTokens{}, serr
 				}
 				tenantShard = sh
 				targetShards = append(targetShards, sh)
@@ -391,6 +391,11 @@ func (p *Processor) queryScatter(ctx context.Context, req *account.Request, pars
 			}
 		} else {
 			needs := planNeeds(pl)
+			if page.Size > 0 && needs.dataShards {
+				qcancel()
+				releaseMeta()
+				return exec.PageTokens{}, dberr.New(reasons.InvalidRequest, "a paginated SELECT cannot read across tenants; specify a tenant ID on the request")
+			}
 			if needs.global && p.router.Global().ID() != metaSnap.shard.ID() {
 				targetShards = append(targetShards, p.router.Global())
 			}
@@ -415,7 +420,7 @@ func (p *Processor) queryScatter(ctx context.Context, req *account.Request, pars
 			if err := p.router.CatchUpCatalog(ctx, minVer, ids...); err != nil {
 				qcancel()
 				releaseMeta()
-				return err
+				return exec.PageTokens{}, err
 			}
 		}
 
@@ -425,7 +430,7 @@ func (p *Processor) queryScatter(ctx context.Context, req *account.Request, pars
 			if err != nil {
 				qcancel()
 				releaseMeta()
-				return err
+				return exec.PageTokens{}, err
 			}
 			advanced := false
 			for _, snap := range opened {
@@ -469,14 +474,14 @@ func (p *Processor) queryScatter(ctx context.Context, req *account.Request, pars
 		mv.snapEntry = p.snapshots.add(metaSnap.view.LSN(), metaSnap.taken)
 		p.snapshots.watch(mv.snapEntry, holderQuery, mv.expire)
 
-		err = exec.Stream(mv, mv.acct.Statement(), pl, params, p.lead, out)
+		tokens, err := exec.StreamPage(mv, mv.acct.Statement(), pl, params, p.lead, page, out)
 		if werr := mv.wrote(); err == nil {
 			err = werr
 		}
 		if cerr := mv.close(); cerr != nil {
-			return errors.Join(err, cerr)
+			return exec.PageTokens{}, errors.Join(err, cerr)
 		}
-		return err
+		return tokens, err
 	}
 }
 
@@ -548,9 +553,17 @@ func (b *metaBindView) Time() time.Time                        { return b.mv.Tim
 func (b *metaBindView) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
 	return b.mv.scanSingle(b.mv.meta, lower, upper, fn)
 }
+func (b *metaBindView) ScanReverse(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return b.mv.scanSingleReverse(b.mv.meta, lower, upper, fn)
+}
 func (b *metaBindView) LookupRange(lower, upper []byte, fn func(key, value []byte) error) error {
 	return b.Scan(nil, lower, upper, fn)
 }
+func (b *metaBindView) LookupRangeReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	return b.ScanReverse(nil, lower, upper, fn)
+}
+func (b *metaBindView) RecordReadRange(txn.Source, []byte, []byte) error { return nil }
+func (b *metaBindView) RecordReadKey(txn.Source, []byte) error           { return nil }
 func (b *metaBindView) Cursor() (txn.ReadCursor, error)                       { return b.mv.Cursor() }
 func (b *metaBindView) Put([]byte, []byte)                                    { b.mv.wroteOnce() }
 func (b *metaBindView) Delete([]byte)                                         { b.mv.wroteOnce() }
@@ -805,8 +818,22 @@ func (mv *MultiView) LookupRange(lower, upper []byte, fn func(key, value []byte)
 	return mv.Scan(nil, lower, upper, fn)
 }
 
+func (mv *MultiView) LookupRangeReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	return mv.ScanReverse(nil, lower, upper, fn)
+}
+
+func (mv *MultiView) RecordReadRange(txn.Source, []byte, []byte) error { return nil }
+
+func (mv *MultiView) RecordReadKey(txn.Source, []byte) error { return nil }
+
 func (mv *MultiView) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
 	return mv.scanWith(lower, upper, fn, func(sn *shardSnap) (scanner, error) {
+		return sn.view, nil
+	})
+}
+
+func (mv *MultiView) ScanReverse(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return mv.scanReverseWith(lower, upper, fn, func(sn *shardSnap) (reverseScanner, error) {
 		return sn.view, nil
 	})
 }
@@ -857,6 +884,117 @@ func (mv *MultiView) scanSingle(sn *shardSnap, lower, upper []byte, fn func(key,
 	return mv.scanSingleWith(sn, lower, upper, fn, func(s *shardSnap) (scanner, error) {
 		return s.view, nil
 	})
+}
+
+func (mv *MultiView) scanSingleReverse(sn *shardSnap, lower, upper []byte, fn func(key, value []byte) error) error {
+	return mv.scanSingleReverseWith(sn, lower, upper, fn, func(s *shardSnap) (reverseScanner, error) {
+		return s.view, nil
+	})
+}
+
+func (mv *MultiView) scanReverseWith(lower, upper []byte, fn func(key, value []byte) error, getScanner func(*shardSnap) (reverseScanner, error)) error {
+	if err := mv.acct.Check(); err != nil {
+		return err
+	}
+	kind, ok := keys.KindOf(lower)
+	if !ok || isMetaKind(kind) {
+		return mv.scanSingleReverseWith(mv.meta, lower, upper, fn, getScanner)
+	}
+	if !isTableDataKind(kind) {
+		if mv.global != nil {
+			return mv.scanSingleReverseWith(mv.global, lower, upper, fn, getScanner)
+		}
+		return mv.scanSingleReverseWith(mv.meta, lower, upper, fn, getScanner)
+	}
+	_, tableID, ok := keyspace.GroupID(lower)
+	if !ok {
+		return fmt.Errorf("cannot route reverse scan range for kind %s", kind.Name())
+	}
+	hasTenant, err := mv.tableHasTenant(catalog.ObjectID(tableID))
+	if err != nil {
+		return err
+	}
+	if !hasTenant {
+		if mv.global == nil {
+			return fmt.Errorf("shard %q snapshot was not opened for shared table %d", mv.router.Global().ID(), tableID)
+		}
+		return mv.scanSingleReverseWith(mv.global, lower, upper, fn, getScanner)
+	}
+	if tid, single := singleTenantRange(kind, lower, upper); single {
+		sh, err := mv.router.ShardForTenant(tid)
+		if err != nil {
+			return err
+		}
+		sn, ok := mv.byID[sh.ID()]
+		if !ok {
+			return fmt.Errorf("shard %q snapshot was not opened for tenant %q", sh.ID(), tid)
+		}
+		return mv.scanSingleReverseWith(sn, lower, upper, fn, getScanner)
+	}
+	if len(mv.dataShards) == 1 {
+		return mv.scanSingleReverseWith(mv.dataShards[0], lower, upper, fn, getScanner)
+	}
+	return fmt.Errorf("reverse scan across %d data shards is unsupported", len(mv.dataShards))
+}
+
+func (mv *MultiView) scanSingleReverseWith(sn *shardSnap, lower, upper []byte, fn func(key, value []byte) error, getScanner func(*shardSnap) (reverseScanner, error)) error {
+	for {
+		if err := mv.acct.Check(); err != nil {
+			return err
+		}
+		chunk, more, err := scanReverseChunkFromSnap(mv.ctx, sn, lower, upper, getScanner)
+		if err != nil {
+			return err
+		}
+		var lastKey []byte
+		start := 0
+		for i := 0; i < len(chunk.ends); i += 2 {
+			key := chunk.buf[start:chunk.ends[i]:chunk.ends[i]]
+			val := chunk.buf[chunk.ends[i]:chunk.ends[i+1]:chunk.ends[i+1]]
+			start = chunk.ends[i+1]
+			lastKey = key
+			if err := fn(key, val); err != nil {
+				return err
+			}
+		}
+		if !more {
+			return nil
+		}
+		upper = lastKey
+	}
+}
+
+func scanReverseChunkFromSnap(ctx context.Context, sn *shardSnap, lower, upper []byte, getScanner func(*shardSnap) (reverseScanner, error)) (scanChunk, bool, error) {
+	var chunk scanChunk
+	var more bool
+	err := sn.read(func(View) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		sc, err := getScanner(sn)
+		if err != nil {
+			return err
+		}
+		err = sc.ScanReverse(lower, upper, func(key, value []byte) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if len(chunk.ends) > 0 && (len(chunk.ends) == 2*queryChunkKeys || len(chunk.buf) >= queryChunkBytes) {
+				more = true
+				return errChunkFull
+			}
+			chunk.buf = append(chunk.buf, key...)
+			chunk.ends = append(chunk.ends, len(chunk.buf))
+			chunk.buf = append(chunk.buf, value...)
+			chunk.ends = append(chunk.ends, len(chunk.buf))
+			return nil
+		})
+		if errors.Is(err, errChunkFull) {
+			return nil
+		}
+		return err
+	})
+	return chunk, more, err
 }
 
 func (mv *MultiView) scanSingleWith(sn *shardSnap, lower, upper []byte, fn func(key, value []byte) error, getScanner func(*shardSnap) (scanner, error)) error {
@@ -1151,6 +1289,16 @@ func (mc *multiCursor) scannerFor(sn *shardSnap) (scanner, error) {
 
 func (mc *multiCursor) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
 	return mc.mv.scanWith(lower, upper, fn, mc.scannerFor)
+}
+
+func (mc *multiCursor) ScanReverse(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return mc.mv.scanReverseWith(lower, upper, fn, func(sn *shardSnap) (reverseScanner, error) {
+		sc, err := mc.scannerFor(sn)
+		if err != nil {
+			return nil, err
+		}
+		return sc.(reverseScanner), nil
+	})
 }
 
 func (mc *multiCursor) Close() error {

@@ -48,6 +48,12 @@ func (t *cursorTxn) Scan(src txn.Source, lower, upper []byte, fn func(key, value
 	return t.c.Scan(src, lower, upper, fn)
 }
 
+// ScanReverse calls fn with each key from lower up to upper and its value, in
+// reverse key order, through the cursor.
+func (t *cursorTxn) ScanReverse(src txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return t.c.ScanReverse(src, lower, upper, fn)
+}
+
 // pathCursor is the key of the cursor of the path with an Index in the
 // cursors of a statement.
 type pathCursor int

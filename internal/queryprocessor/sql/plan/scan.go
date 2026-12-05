@@ -197,11 +197,12 @@ func keyDefs(def *catalog.Table) []keyDef {
 }
 
 // keyOrder returns the columns of the table in whose order the scan s
-// gives its rows, from the first, and whether each column of the table has
-// one value in the ranges of s. The rows of a scan by the primary key are
-// in the order of its columns. The rows of a scan by another key are in the
-// order of its entries: the columns of the key, and then the columns of the
-// primary key. A multi-valued index has an entry for each element of the
+// gives its rows, from the first, whether each column of the table has
+// one value in the ranges of s, and whether the chosen key is a multi-valued
+// Array index. The rows of a scan by the primary key are in the order of its
+// columns. The rows of a scan by another key are in the order of its entries:
+// the columns of the key, and then the non-duplicate columns of the primary
+// key (ascending). A multi-valued index has an entry for each element of the
 // Array of a row, and the scan passes the row at its first entry, so the
 // columns end before the Array column. A scan of the rows of every tenant
 // gives its rows in the order of the tenant ID first, so in the order of no
@@ -209,15 +210,15 @@ func keyDefs(def *catalog.Table) []keyDef {
 //
 // A column of the ranges has one value when a condition of equality on it
 // has one value: '=', IN with one value, or IS NULL.
-func (s *Scan) keyOrder() (cols []keyColumn, one []bool) {
+func (s *Scan) keyOrder() (cols []keyColumn, one []bool, hasArray bool) {
 	t := &s.Table
 	if t.EveryTenant() {
-		return nil, nil
+		return nil, nil, false
 	}
 	keys := keyDefs(t.Def)
 	i := slices.IndexFunc(keys, func(k keyDef) bool { return k.key == s.Range.Key })
 	if i < 0 {
-		return nil, nil
+		return nil, nil, false
 	}
 	k := keys[i]
 	one = make([]bool, len(t.Def.Columns))
@@ -226,16 +227,22 @@ func (s *Scan) keyOrder() (cols []keyColumn, one []bool) {
 			one[k.columns[j].pos] = true
 		}
 	}
+	seen := make([]bool, len(t.Def.Columns))
 	for _, c := range k.columns {
 		if c.array {
-			return cols, one
+			return cols, one, true
 		}
 		cols = append(cols, c)
+		seen[c.pos] = true
 	}
 	if k.key.Kind != access.PrimaryKey {
-		cols = append(cols, keys[0].columns...)
+		for _, c := range keys[0].columns {
+			if !seen[c.pos] {
+				cols = append(cols, c)
+			}
+		}
 	}
-	return cols, one
+	return cols, one, false
 }
 
 // read returns the read of s, as EXPLAIN shows it.
