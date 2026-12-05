@@ -14,8 +14,8 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/journal/journaltest"
-	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/node"
 	"github.com/osmiadb/osmia/internal/process/halt"
@@ -107,14 +107,21 @@ func runLife(path string) error {
 	if spec.Load && spec.Kill != nil {
 		kill = startKill(*spec.Kill, t, rec)
 	}
-	w, err := wal.Open(disk, spec.Data, wal.Options{})
+	cl, err := commitlog.Open(disk, spec.Data, commitlog.Options{})
 	if err != nil {
 		if halt.Fatal(err) {
 			return h.Stop(ctx, err)
 		}
-		return fmt.Errorf("open the WAL: %w", err)
+		return fmt.Errorf("open the CommitLog: %w", err)
 	}
-	l := node.StopOnFailure(w, h.Stop)
+	sl, err := cl.Shard(node.DefaultShardID)
+	if err != nil {
+		if cerr := cl.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the CommitLog: %w", cerr))
+		}
+		return fmt.Errorf("open shard %q on the CommitLog: %w", node.DefaultShardID, err)
+	}
+	l := node.StopOnFailure(sl, h.Stop)
 	machines := stateMachines{h: h, disk: disk, dir: spec.State}
 	var out *lifeRecord
 	if spec.Load {
@@ -122,14 +129,24 @@ func runLife(path string) error {
 	} else {
 		out, err = readLife(ctx, l, machines)
 	}
-	if err != nil {
+	closeLog := func() error {
+		var cerrs []error
 		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
-			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
+			cerrs = append(cerrs, fmt.Errorf("close the shard log: %w", cerr))
 		}
-		return err
+		if cerr := cl.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
+			if halt.Fatal(cerr) {
+				cerr = h.Stop(ctx, cerr)
+			}
+			cerrs = append(cerrs, fmt.Errorf("close the CommitLog: %w", cerr))
+		}
+		return errors.Join(cerrs...)
 	}
-	if err := l.Close(); err != nil {
-		return fmt.Errorf("close the WAL: %w", err)
+	if err != nil {
+		return errors.Join(err, closeLog())
+	}
+	if err := closeLog(); err != nil {
+		return err
 	}
 	errs := []error{rec.err(), t.failed()}
 	for _, f := range files {

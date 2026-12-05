@@ -120,6 +120,7 @@ func TestTheNodeStopsWhenTheTablesFailWhileNoEntryIsApplied(t *testing.T) {
 	if err := <-s.ran; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the journal stopped passing entries with %v, want %v", err, context.Canceled)
 	}
+	<-s.timed
 	// Each entry has one put of 1 MiB. The Table / State layer freezes its
 	// memtable at the first write after the memtable is full, and its
 	// goroutine flushes it. It makes a write wait only when the next
@@ -152,6 +153,9 @@ func TestTheNodeStopsWhenTheTablesFailWhileNoEntryIsApplied(t *testing.T) {
 	}
 	if err := s.journal.Close(); err != nil {
 		t.Errorf("close the journal: %v", err)
+	}
+	if err := s.commitLog.Close(); err != nil {
+		t.Errorf("close the CommitLog: %v", err)
 	}
 	if err := s.machine.Close(); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
 		t.Errorf("close the State Machine = %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)

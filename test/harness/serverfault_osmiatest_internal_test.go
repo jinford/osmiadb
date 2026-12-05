@@ -51,7 +51,7 @@ func TestStopCheckOnFaultsOfTheDiskOfAServer(t *testing.T) {
 		// file is in the line of the stop.
 		file string
 	}{
-		{"a failed sync of a WAL frame", serving(fault(DiskSync, ".wal", 6), writeFailed), ".wal"},
+		{"a failed sync of a WAL frame", serving(fault(DiskSync, ".wal", 7), writeFailed), ".wal"},
 		{"a write of a WAL frame with an I/O error", serving(fault(DiskWrite, ".wal", 8), writeFailed), ".wal"},
 		{"a failed sync of a manifest of the Table / State layer", serving(fault(DiskSync, ".manifest", 1), writeFailed), ".manifest"},
 		{"a write of a manifest of the Table / State layer with an I/O error", serving(fault(DiskWrite, ".manifest", 4), writeFailed), ".manifest"},
@@ -102,7 +102,7 @@ func TestStopCheckOnAReadOfADataFileAfterTheStart(t *testing.T) {
 // lands, the server does not stop, and the harness ends it with SIGKILL. The
 // stop check reports EL-3.
 func TestStopCheckReportsAServerThatDoesNotStopAfterAFailedSync(t *testing.T) {
-	lives := []serverLife{{load: true, small: true, disk: []DiskFault{{Op: DiskSync, File: ".wal", After: 6, Errno: syscall.EIO}}, want: "write_failed"}, {small: true}}
+	lives := []serverLife{{load: true, small: true, disk: []DiskFault{{Op: DiskSync, File: ".wal", After: 7, Errno: syscall.EIO}}, want: "write_failed"}, {small: true}}
 	res, _, err := runServerFault(t.Context(), t.TempDir(), serverRun{seed: 5, lives: lives, defects: []string{"ignore_failed_fsync"}})
 	if err != nil {
 		t.Fatal(err)

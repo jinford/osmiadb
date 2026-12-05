@@ -11,7 +11,8 @@ import (
 	"syscall"
 
 	"github.com/osmiadb/osmia/internal/environment/vfs"
-	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
+	"github.com/osmiadb/osmia/internal/node"
 )
 
 // A run on a server runs the load of batches and queries of a seed through
@@ -325,16 +326,16 @@ func readCommits(ctx context.Context, walDir, removed, into string) (_ *readBack
 			return nil, err
 		}
 	}
-	l, err := wal.Open(vfs.OS{}, into, wal.Options{})
+	cl, err := commitlog.Open(vfs.OS{}, into, commitlog.Options{})
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("open the copy of the WAL: %w", err)
+			return nil, fmt.Errorf("open the copy of the CommitLog: %w", err)
 		}
-		return nil, fmt.Errorf("open the copy of the WAL, which starts at the first entry of the WAL: the WAL dropped segments that the commit order needs, or it is broken: %w", err)
+		return nil, fmt.Errorf("open the copy of the CommitLog, which starts at the first entry of the WAL: the WAL dropped segments that the commit order needs, or it is broken: %w", err)
 	}
 	defer func() {
-		if cerr := l.Close(); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("close the copy of the WAL: %w", cerr))
+		if cerr := cl.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the copy of the CommitLog: %w", cerr))
 		}
 	}()
 	m, err := newMachine()
@@ -346,9 +347,9 @@ func readCommits(ctx context.Context, walDir, removed, into string) (_ *readBack
 			err = errors.Join(err, cerr)
 		}
 	}()
-	t, err := readBack(ctx, l, m.Machine)
-	if err != nil {
-		return nil, fmt.Errorf("read the committed entries of the copy of the WAL: %w", err)
+	t := &tap{m: m.Machine, applied: m.AppliedLSN()}
+	if err := cl.ScanShard(ctx, node.DefaultShardID, t.Apply); err != nil {
+		return nil, fmt.Errorf("read the committed entries of the copy of the CommitLog: %w", err)
 	}
 	state, err := stateOf(m.Machine)
 	if err != nil {

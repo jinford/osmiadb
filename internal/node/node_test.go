@@ -19,7 +19,7 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
-	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/process/halt"
 	"github.com/osmiadb/osmia/internal/storage/kv"
@@ -53,15 +53,23 @@ func TestCloseWritesOutTheEntriesThatWait(t *testing.T) {
 		t.Fatalf("close the storage: %v", err)
 	}
 
-	l, err := wal.Open(vfs.OS{}, filepath.Join(dir, WALDir), wal.Options{})
+	cl, err := commitlog.Open(vfs.OS{}, filepath.Join(dir, WALDir), commitlog.Options{})
 	if err != nil {
-		t.Fatalf("open the WAL after close: %v", err)
+		t.Fatalf("open the CommitLog after close: %v", err)
+	}
+	l, err := cl.Shard(DefaultShardID)
+	if err != nil {
+		_ = cl.Close()
+		t.Fatalf("open shard %q on the CommitLog after close: %v", DefaultShardID, err)
 	}
 	if got := l.CommittedLSN(); got != n {
-		t.Errorf("the WAL after close has the entries up to LSN %d, want %d", got, n)
+		t.Errorf("the CommitLog after close has the entries up to LSN %d, want %d", got, n)
 	}
 	if err := l.Close(); err != nil {
-		t.Fatalf("close the WAL: %v", err)
+		t.Fatalf("close the shard log: %v", err)
+	}
+	if err := cl.Close(); err != nil {
+		t.Fatalf("close the CommitLog: %v", err)
 	}
 
 	// The next storage on the same data directory passes the entries to its
@@ -199,13 +207,17 @@ func TestCloseMakesACheckpoint(t *testing.T) {
 			}
 			entries, _ := sizedEntries(t, n)
 			applyEach(t, s, entries)
+			before := walFiles(t, filepath.Join(dir, WALDir))
+			if len(before) == 0 {
+				t.Fatalf("no WAL segments before close")
+			}
 			if err := s.Close(t.Context(), checkpoint); err != nil {
 				t.Fatalf("close the node: %v", err)
 			}
 			checkFiles(t, dir)
-			firsts := walFiles(t, filepath.Join(dir, WALDir))
-			if dropped := len(firsts) > 0 && firsts[0] > 1; dropped != checkpoint {
-				t.Errorf("the WAL segments start at the LSNs %v, want the first segment dropped: %t", firsts, checkpoint)
+			after := walFiles(t, filepath.Join(dir, WALDir))
+			if dropped := len(after) > 0 && after[0] > before[0]; dropped != checkpoint {
+				t.Errorf("the WAL segments after close are %v (before: %v), want older segments dropped: %t", after, before, checkpoint)
 			}
 
 			s, err = Open(opts)
@@ -302,24 +314,25 @@ func applyEach(t *testing.T, s *Node, entries [][]byte) {
 	}
 }
 
-// walFiles returns the first LSN of each segment in the WAL directory dir.
-func walFiles(t *testing.T, dir string) []logentry.LSN {
+// walFiles returns the sequence numbers of the segments in the WAL directory
+// dir, in ascending order.
+func walFiles(t *testing.T, dir string) []uint64 {
 	t.Helper()
 	names, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("list the WAL directory: %v", err)
 	}
-	var firsts []logentry.LSN
+	var seqs []uint64
 	for _, e := range names {
 		if digits, ok := strings.CutSuffix(e.Name(), ".wal"); ok {
 			n, err := strconv.ParseUint(digits, 10, 64)
 			if err != nil {
-				t.Fatalf("the WAL segment %s has no LSN in its name: %v", e.Name(), err)
+				t.Fatalf("the WAL segment %s has no sequence number in its name: %v", e.Name(), err)
 			}
-			firsts = append(firsts, logentry.LSN(n))
+			seqs = append(seqs, n)
 		}
 	}
-	return firsts
+	return seqs
 }
 
 // While the node runs, it makes a checkpoint when the entries that the State
@@ -338,14 +351,15 @@ func TestTheNodeMakesACheckpointAfterTheSetAmountOfEntries(t *testing.T) {
 		t.Fatalf("open the storage: %v", err)
 	}
 	applyEach(t, s, entries[:3])
-	if firsts := walFiles(t, filepath.Join(dir, WALDir)); len(firsts) == 0 || firsts[0] != 1 {
-		t.Errorf("the WAL segments start at the LSNs %v after 3 entries, under the amount of 4 entries, want the first segment", firsts)
+	before := walFiles(t, filepath.Join(dir, WALDir))
+	if len(before) != 3 {
+		t.Errorf("the WAL has %d segments %v after 3 entries, under the amount of 4 entries, want 3", len(before), before)
 	}
 	// The apply of the fifth entry follows the checkpoint at the fourth.
 	applyEach(t, s, entries[3:5])
-	firsts := walFiles(t, filepath.Join(dir, WALDir))
-	if len(firsts) == 0 || firsts[0] < 4 {
-		t.Errorf("the WAL segments start at the LSNs %v after the checkpoint at LSN 4, want no segment before LSN 4", firsts)
+	after4 := walFiles(t, filepath.Join(dir, WALDir))
+	if len(after4) == 0 || after4[0] <= before[len(before)-1] {
+		t.Errorf("the WAL segments are %v after the checkpoint at LSN 4 (before: %v), want segments up to LSN 4 dropped", after4, before)
 	}
 	applyEach(t, s, entries[5:9])
 	if err := s.Close(t.Context(), false); err != nil {
@@ -354,8 +368,8 @@ func TestTheNodeMakesACheckpointAfterTheSetAmountOfEntries(t *testing.T) {
 	if s.saved != 8 {
 		t.Errorf("the last checkpoint is at LSN %d, want LSN 8", s.saved)
 	}
-	if firsts := walFiles(t, filepath.Join(dir, WALDir)); len(firsts) == 0 || firsts[0] < 8 {
-		t.Errorf("the WAL segments start at the LSNs %v after the checkpoint at LSN 8, want no segment before LSN 8", firsts)
+	if after8 := walFiles(t, filepath.Join(dir, WALDir)); len(after8) == 0 || after8[0] <= after4[0] {
+		t.Errorf("the WAL segments are %v after the checkpoint at LSN 8 (after4: %v), want segments up to LSN 8 dropped", after8, after4)
 	}
 
 	s, err = Open(Options{FS: vfs.OS{}, Dir: dir, Clock: clock.Real{}, Stop: h.Stop, CheckpointAmount: 4 * size, SegmentSize: 1})
@@ -465,5 +479,62 @@ func TestTheNodeStopsWhenTheRemovalOfTheRecordsFails(t *testing.T) {
 	}
 	if err := s.Close(t.Context(), false); err != nil {
 		t.Errorf("close: %v", err)
+	}
+}
+
+func TestPendingBytesTracksUncheckpointedWALAndResetsAtCheckpoint(t *testing.T) {
+	entries, size := sizedEntries(t, 5)
+	for _, inMem := range []bool{false, true} {
+		name := "disk"
+		if inMem {
+			name = "in-memory"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, _, codes := testHalter()
+			opts := Options{InMemory: inMem, Clock: clock.Real{}, Stop: h.Stop, CheckpointAmount: 4 * size}
+			if !inMem {
+				opts.FS = vfs.OS{}
+				opts.Dir = filepath.Join(t.TempDir(), "data")
+			}
+			s, err := Open(opts)
+			if err != nil {
+				t.Fatalf("open the node: %v", err)
+			}
+			if got := s.pending(); got != 0 {
+				t.Fatalf("initial pending() = %d, want 0", got)
+			}
+			applyEach(t, s, entries[:3])
+			after3 := s.pending()
+			if after3 <= 0 {
+				t.Fatalf("pending() after 3 entries = %d, want > 0", after3)
+			}
+			// Entry 4 triggers the checkpoint before Apply returns; locking
+			// applyMu waits for that checkpoint to finish.
+			applyEach(t, s, entries[3:4])
+			s.applyMu.Lock()
+			saved := s.saved
+			s.applyMu.Unlock()
+			if saved != 4 {
+				t.Fatalf("saved after entry 4 = %d, want 4", saved)
+			}
+			if got := s.pending(); got != 0 {
+				t.Fatalf("pending() after checkpoint at entry 4 = %d, want 0", got)
+			}
+			applyEach(t, s, entries[4:5])
+			if got := s.pending(); got <= 0 || got >= after3 {
+				t.Fatalf("pending() after entry 5 = %d (after 3 = %d), want in (0, %d)", got, after3, after3)
+			}
+			if err := s.Close(t.Context(), true); err != nil {
+				t.Fatalf("close the node: %v", err)
+			}
+			if !inMem {
+				if got := s.pending(); got != 0 {
+					t.Fatalf("pending() after Close(..., true) = %d, want 0", got)
+				}
+			}
+			if len(*codes) != 0 {
+				t.Errorf("unexpected exit codes %v", *codes)
+			}
+		})
 	}
 }

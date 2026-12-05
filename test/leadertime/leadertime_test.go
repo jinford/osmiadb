@@ -19,8 +19,9 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/journal/journaltest"
-	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
@@ -120,29 +121,34 @@ func TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts(t *testing.T) {
 // node is the WAL Journal, a State Machine that Run feeds, and the clock
 // of the leader.
 type node struct {
-	log    *wal.Log
+	cl     *commitlog.CommitLog
+	log    *commitlog.ShardLog
 	sm     *machine
 	run    *journaltest.Run
 	leader *adjudicator.LeaderClock
 	closed bool
 }
 
-// startNode opens the WAL on disk, and replays the WAL into a new State
+// startNode opens the CommitLog on disk, and replays the log into a new State
 // Machine with the empty state. The State Machine of each start has its own
 // directory, generation gen, because it starts from the empty state. When
 // the State Machine has every committed entry, startNode starts the clock
 // of the leader at the leader time of that state.
 func startNode(t *testing.T, disk vfs.FS, base clock.Clock, gen int) *node {
 	t.Helper()
-	l, err := wal.Open(disk, walDir, wal.Options{})
+	cl, err := commitlog.Open(disk, walDir, commitlog.Options{})
 	if err != nil {
-		t.Fatalf("open the WAL: %v", err)
+		t.Fatalf("open the CommitLog: %v", err)
+	}
+	l, err := cl.Shard(shardmap.GlobalID)
+	if err != nil {
+		t.Fatalf("open shard %q: %v", shardmap.GlobalID, errors.Join(err, cl.Close()))
 	}
 	m, err := statemachine.Open(disk, fmt.Sprintf("state-%d", gen), statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
-		t.Fatalf("open the state machine: %v", errors.Join(err, l.Close()))
+		t.Fatalf("open the state machine: %v", errors.Join(err, l.Close(), cl.Close()))
 	}
-	n := &node{log: l, sm: &machine{m: m}}
+	n := &node{cl: cl, log: l, sm: &machine{m: m}}
 	n.run = journaltest.Start(t.Context(), l, n.sm)
 	// A test that fails before it closes the node closes it here.
 	t.Cleanup(func() {
@@ -212,7 +218,10 @@ func (n *node) shutdown() error {
 		errs = append(errs, fmt.Errorf("close the state machine: %w", err))
 	}
 	if err := n.log.Close(); err != nil {
-		errs = append(errs, fmt.Errorf("close the WAL: %w", err))
+		errs = append(errs, fmt.Errorf("close the shard log: %w", err))
+	}
+	if err := n.cl.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("close the CommitLog: %w", err))
 	}
 	return errors.Join(errs...)
 }

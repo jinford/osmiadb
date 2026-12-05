@@ -950,3 +950,119 @@ func TestConcurrentSegmentUnlinksStayInOrder(t *testing.T) {
 		}
 	})
 }
+
+func TestScanShard(t *testing.T) {
+	t.Run("archived segments across checkpoints", func(t *testing.T) {
+		liveFS := vfs.NewMem()
+		archiveFS := vfs.NewMem()
+		const liveDir, archiveDir = "/live", "/archive"
+		if err := liveFS.Mkdir(liveDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := archiveFS.Mkdir(archiveDir); err != nil {
+			t.Fatal(err)
+		}
+
+		c, err := Open(liveFS, liveDir, Options{SegmentSize: 80})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := mustShard(t, c, "shard_0")
+		var want [][]byte
+		for i := 1; i <= 6; i++ {
+			p := payload("shard_0", i)
+			want = append(want, p)
+			appendCommitted(t, s, p)
+		}
+		// Copy all pre-checkpoint segments before Checkpointed deletes older ones.
+		copySegs := func() {
+			names, err := liveFS.List(liveDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				if _, ok := parseSegmentName(name); !ok {
+					continue
+				}
+				data, err := vfs.ReadFile(liveFS, liveDir+"/"+name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := archiveFS.Stat(archiveDir + "/" + name); err == nil {
+					continue
+				}
+				f, err := archiveFS.Create(archiveDir + "/" + name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.WriteAt(data, 0); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		copySegs()
+		if err := s.Checkpointed(4); err != nil {
+			t.Fatalf("Checkpointed(4): %v", err)
+		}
+		for i := 7; i <= 10; i++ {
+			p := payload("shard_0", i)
+			want = append(want, p)
+			appendCommitted(t, s, p)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("ShardLog.Close: %v", err)
+		}
+		mustClose(t, c)
+		copySegs()
+
+		// Opening the archived segments records checkpointed=4 in the later
+		// segment headers, yet ScanShard replays from LSN 1.
+		archived, err := Open(archiveFS, archiveDir, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mustClose(t, archived)
+
+		col := &collector{}
+		if err := archived.ScanShard(t.Context(), "shard_0", col.Apply); err != nil {
+			t.Fatalf("ScanShard: %v", err)
+		}
+		checkCollected(t, col.got, 0, want)
+
+		// Opening only the live directory (whose LSN 1..4 segments were deleted)
+		// fails ScanShard with ErrDataCorrupted.
+		live, err := Open(liveFS, liveDir, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mustClose(t, live)
+		if err := live.ScanShard(t.Context(), "shard_0", func(logentry.LSN, []byte) error { return nil }); !errors.Is(err, journal.ErrDataCorrupted) {
+			t.Fatalf("ScanShard with deleted segments = %v, want ErrDataCorrupted", err)
+		}
+	})
+
+	t.Run("in-memory", func(t *testing.T) {
+		c := OpenMem()
+		defer mustClose(t, c)
+		s := mustShard(t, c, "shard_0")
+		want := [][]byte{payload("shard_0", 1), payload("shard_0", 2)}
+		for _, p := range want {
+			appendCommitted(t, s, p)
+		}
+		col := &collector{}
+		if err := c.ScanShard(t.Context(), "shard_0", col.Apply); err != nil {
+			t.Fatalf("ScanShard(mem): %v", err)
+		}
+		checkCollected(t, col.got, 0, want)
+
+		if err := s.Checkpointed(1); err != nil {
+			t.Fatalf("Checkpointed(1): %v", err)
+		}
+		if err := c.ScanShard(t.Context(), "shard_0", func(logentry.LSN, []byte) error { return nil }); !errors.Is(err, journal.ErrDataCorrupted) {
+			t.Fatalf("ScanShard(mem after Checkpointed) = %v, want ErrDataCorrupted", err)
+		}
+	})
+}

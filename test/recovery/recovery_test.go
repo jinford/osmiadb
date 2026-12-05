@@ -8,23 +8,38 @@ import (
 
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
 	"github.com/osmiadb/osmia/internal/journal"
-	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
 // walOptions makes segments small, so that the entries fill many segments,
-// and a checkpoint lets the WAL remove some.
-var walOptions = wal.Options{SegmentSize: 256}
+// and a checkpoint lets the CommitLog remove some.
+var walOptions = commitlog.Options{SegmentSize: 256}
 
-// openWAL opens the WAL in the directory "wal" on disk.
-func openWAL(t testing.TB, disk vfs.FS) *wal.Log {
+type walHandle struct {
+	*commitlog.ShardLog
+	cl *commitlog.CommitLog
+}
+
+func (w *walHandle) Close() error {
+	return errors.Join(w.ShardLog.Close(), w.cl.Close())
+}
+
+// openWAL opens the CommitLog in the directory "wal" on disk.
+func openWAL(t testing.TB, disk vfs.FS) *walHandle {
 	t.Helper()
-	l, err := wal.Open(disk, "wal", walOptions)
+	cl, err := commitlog.Open(disk, "wal", walOptions)
 	if err != nil {
-		t.Fatalf("open the WAL: %v", err)
+		t.Fatalf("open the CommitLog: %v", err)
 	}
-	return l
+	l, err := cl.Shard(shardmap.GlobalID)
+	if err != nil {
+		_ = cl.Close()
+		t.Fatalf("open shard %q: %v", shardmap.GlobalID, err)
+	}
+	return &walHandle{ShardLog: l, cl: cl}
 }
 
 // closeWAL closes l, and fails the test on an error.
@@ -35,15 +50,15 @@ func closeWAL(t testing.TB, l journal.Log) {
 	}
 }
 
-// walSegments returns the first LSN of each segment of the WAL in the
-// directory "wal" on disk, in order.
-func walSegments(t testing.TB, disk vfs.FS) []logentry.LSN {
+// walSegments returns the sequence numbers of the segments of the CommitLog in
+// the directory "wal" on disk, in order.
+func walSegments(t testing.TB, disk vfs.FS) []uint64 {
 	t.Helper()
 	names, err := disk.List("wal")
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	var firsts []logentry.LSN
+	var seqs []uint64
 	for _, name := range names {
 		digits, ok := strings.CutSuffix(name, ".wal")
 		if !ok {
@@ -51,11 +66,11 @@ func walSegments(t testing.TB, disk vfs.FS) []logentry.LSN {
 		}
 		n, err := strconv.ParseUint(digits, 10, 64)
 		if err != nil {
-			t.Fatalf("the WAL segment %s has no LSN in its name: %v", name, err)
+			t.Fatalf("the WAL segment %s has no sequence number in its name: %v", name, err)
 		}
-		firsts = append(firsts, logentry.LSN(n))
+		seqs = append(seqs, n)
 	}
-	return firsts
+	return seqs
 }
 
 // checkpoint makes a checkpoint of m, and passes its LSN to l, as a node
@@ -102,13 +117,8 @@ func TestRecoversFromTheCheckpointAndTheWAL(t *testing.T) {
 	before := walSegments(t, disk)
 	checkpoint(t, l, live)
 	after := walSegments(t, disk)
-	if len(after) == len(before) {
-		t.Fatalf("the WAL kept every segment %v after the checkpoint at LSN %d", after, checkpointAt)
-	}
-	// The first segment that the WAL keeps holds the entry after the
-	// checkpoint, so every entry after the checkpoint stays in the WAL.
-	if after[0] > checkpointAt+1 || (len(after) > 1 && after[1] <= checkpointAt+1) {
-		t.Errorf("after the checkpoint at LSN %d, the WAL has the segments that start at %v, want the first one to hold LSN %d", checkpointAt, after, checkpointAt+1)
+	if len(after) >= len(before) || len(after) == 0 || after[0] <= before[0] {
+		t.Fatalf("after the checkpoint at LSN %d, the WAL has segments %v (before: %v), want pre-checkpoint segments dropped", checkpointAt, after, before)
 	}
 	runTo(t, l, live, last)
 	if got := digestOf(t, live); got != want {

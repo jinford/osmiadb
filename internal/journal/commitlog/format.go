@@ -296,6 +296,24 @@ func FrameEntries(b []byte) (count int, err error) {
 	return int(h.count), nil
 }
 
+// FrameFirstLSN returns the shard LSN of the first entry and the number of
+// entries of the frame at the start of b.
+func FrameFirstLSN(b []byte) (first logentry.LSN, count int, err error) {
+	h, err := decodeFrameHeader(b)
+	if err != nil {
+		return 0, 0, err
+	}
+	off := frameHeaderSize + int(h.ext)
+	if len(b) < off+entryHeaderSize {
+		return 0, 0, fmt.Errorf("%d bytes remain, fewer than the %d bytes up to the first entry header", len(b), off+entryHeaderSize)
+	}
+	lsn := logentry.LSN(binary.LittleEndian.Uint64(b[off+4:]))
+	if lsn == 0 {
+		return 0, 0, errors.New("the first entry of the frame has LSN 0")
+	}
+	return lsn, int(h.count), nil
+}
+
 // decodeFrame decodes the frame at the start of b, checks both checksums, and
 // returns the header and the entries. The entries share the memory of b.
 func decodeFrame(b []byte) (frameHeader, []frameEntry, error) {

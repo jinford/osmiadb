@@ -14,7 +14,7 @@ import (
 	"sync"
 
 	"github.com/osmiadb/osmia/internal/environment/vfs"
-	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/journal/commitlog"
 )
 
 // A child process traces the writes, the truncates, and the syncs of the WAL
@@ -248,7 +248,7 @@ func (f *traceFile) WriteAt(p []byte, off int64) (int, error) {
 		l := traceLine{Op: traceWrite, File: f.name, Off: off, Len: int64(n)}
 		if l.frame() {
 			// A write after the header of the segment is one whole frame.
-			if first, count, herr := wal.FrameEntries(p); herr == nil {
+			if first, count, herr := commitlog.FrameFirstLSN(p); herr == nil {
 				l.First, l.Entries = uint64(first), count
 			}
 		}

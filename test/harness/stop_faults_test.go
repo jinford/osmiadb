@@ -17,10 +17,9 @@ import (
 // check passes on it.
 func TestStopCheckOnFaultsOfTheDisk(t *testing.T) {
 	// segment returns the fault of the operation op on a WAL segment, after
-	// the first after operations of its class. The first writes of a
-	// segment make the file, write its header, and rename it. Its first
-	// sync is the sync of the header. The later ones are the writes and the
-	// syncs of the frames.
+	// the first after operations of its class. The CommitLog writes segment 1,
+	// rotates to segment 2 on the first shard append, and removes empty
+	// segment 1 (7 writes, 2 header syncs) before writing frames.
 	segment := func(op string, after int, errno syscall.Errno) []harness.DiskFault {
 		return []harness.DiskFault{{Op: op, File: ".wal", After: after, Errno: errno}}
 	}
@@ -34,11 +33,11 @@ func TestStopCheckOnFaultsOfTheDisk(t *testing.T) {
 		want:  "write_failed",
 	}, {
 		name:  "a write with an I/O error",
-		lives: []harness.Life{{Load: true, Disk: segment(harness.DiskWrite, 7, syscall.EIO), Want: "write_failed"}, {}},
+		lives: []harness.Life{{Load: true, Disk: segment(harness.DiskWrite, 11, syscall.EIO), Want: "write_failed"}, {}},
 		want:  "write_failed",
 	}, {
 		name:  "a write on a full disk",
-		lives: []harness.Life{{Load: true, Disk: segment(harness.DiskWrite, 7, syscall.ENOSPC), Want: "write_failed"}, {}},
+		lives: []harness.Life{{Load: true, Disk: segment(harness.DiskWrite, 11, syscall.ENOSPC), Want: "write_failed"}, {}},
 		want:  "write_failed",
 	}, {
 		name:  "a read with an I/O error while the DB runs",
