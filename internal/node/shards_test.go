@@ -584,6 +584,10 @@ func TestShardMetricsAndAggregationAcrossTenShards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lead: %v", err)
 	}
+	// Stop background expired-record sweeps so shared KV pool metrics stay
+	// quiescent between scraping /metrics and reading n.pool.Stats().
+	n.stopRemoval()
+	<-n.removed
 
 	// Perform a DDL on Meta without hitting any Data Shard yet, so Data Shards
 	// show lag = 1 and local catalog version stays behind meta.
