@@ -18,6 +18,73 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # changes finds out whether the change edits only Markdown documentation
+  # (docs/**.md and top-level *.md). When it does, test, race, and judge can
+  # skip because static runs doccheck, defgen, and archcheck (including its
+  # tests against architecture.ja.md). workflow_dispatch always runs every job
+  # so the caches job can warm all caches on main.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.check.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+      - id: check
+        name: Check whether only documentation changed
+        run: |
+          set -euo pipefail
+          docs_only=false
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            base=""
+            case "$EVENT_NAME" in
+              pull_request)
+                if git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+                  base="HEAD^1"
+                elif [ -n "$PR_BASE" ]; then
+                  git fetch --no-tags --depth=1 origin "$PR_BASE"
+                  base="$PR_BASE"
+                fi
+                ;;
+              merge_group)
+                if [ -n "$MG_BASE" ]; then
+                  git fetch --no-tags --depth=1 origin "$MG_BASE"
+                  base="$MG_BASE"
+                fi
+                ;;
+              push)
+                if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+                  git fetch --no-tags --depth=1 origin "$PUSH_BEFORE"
+                  base="$PUSH_BEFORE"
+                fi
+                ;;
+            esac
+            if [ -n "$base" ]; then
+              count=0
+              all_docs=true
+              while IFS= read -r -d '' path; do
+                count=$((count + 1))
+                if [[ "$path" == docs/*.md ]] || { [[ "$path" != */* ]] && [[ "$path" == *.md ]]; }; then
+                  continue
+                fi
+                all_docs=false
+                break
+              done < <(git -c core.quotepath=false diff -z --name-only "$base" HEAD)
+              if [ "$count" -gt 0 ] && [ "$all_docs" = true ]; then
+                docs_only=true
+              fi
+            fi
+          fi
+          echo "docs_only=$docs_only"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MG_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+
   # The jobs static, test, and race check a change. The job milestone needs
   # them all.
   #
@@ -113,7 +180,9 @@ jobs:
                   use:
                     - PACKAGE
       - name: Check the direction of the dependencies between the packages under internal
-        run: go run ./tools/archcheck
+        run: |
+          go run ./tools/archcheck
+          go test -count=1 ./tools/archcheck
       - name: Check that errors and log lines are built from no data value
         run: go run ./tools/msgcheck ./...
       - name: Check that errors and log lines of the test-only build are built from no data value
@@ -137,7 +206,8 @@ jobs:
 
   test:
     name: test (${{ matrix.build }})
-    if: github.event_name != 'push'
+    needs: [changes]
+    if: ${{ github.event_name != 'push' && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -187,7 +257,8 @@ jobs:
   # tests in a random order, and writes "-test.shuffle" with the seed.
   race:
     name: race (${{ matrix.shard }})
-    if: github.event_name != 'push'
+    needs: [changes]
+    if: ${{ github.event_name != 'push' && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -249,15 +320,25 @@ jobs:
   # not run, too: a job that is skipped counts as passed for a pull request.
   milestone:
     if: ${{ always() && github.event_name != 'push' }}
-    needs: [static, test, race]
+    needs: [changes, static, test, race]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check that every job of the change passed
         run: |
-          echo "static: $STATIC, test: $TEST, race: $RACE"
-          [ "$STATIC $TEST $RACE" = "success success success" ]
+          echo "changes: $CHANGES, docs_only: $DOCS_ONLY, static: $STATIC, test: $TEST, race: $RACE"
+          [ "$CHANGES" = "success" ]
+          [ "$STATIC" = "success" ]
+          if [ "$DOCS_ONLY" = "true" ]; then
+            [ "$TEST" = "skipped" ] || [ "$TEST" = "success" ]
+            [ "$RACE" = "skipped" ] || [ "$RACE" = "success" ]
+          else
+            [ "$TEST" = "success" ]
+            [ "$RACE" = "success" ]
+          fi
         env:
+          CHANGES: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           STATIC: ${{ needs.static.result }}
           TEST: ${{ needs.test.result }}
           RACE: ${{ needs.race.result }}
@@ -266,7 +347,8 @@ jobs:
 
   # judge runs the completion run of the verification harness on main.
   judge:
-    if: github.event_name == 'push'
+    needs: [changes]
+    if: ${{ github.event_name == 'push' && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
