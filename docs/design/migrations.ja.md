@@ -60,21 +60,21 @@ CREATE TABLE billing.invoices (
   id       UUID DEFAULT uuidv7(),
   total    DECIMAL(12, 2),
   due_date Nullable(DATE),
-  PRIMARY KEY (id)
+  ...
+  PRIMARY KEY (id),
+  INDEX (due_date)
 );
-
-CREATE INDEX invoices_by_due_date ON billing.invoices (due_date);
 
 CREATE ROLE billing_module;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE billing.invoices TO billing_module;
 ```
 
 * 宣言は、1 つのファイルか、`.sql` のファイルを置いたディレクトリである。
-* 宣言に書ける文は、`CREATE SCHEMA`、`CREATE TABLE`、`CREATE APPEND ONLY TABLE`、`CREATE INDEX`、`CREATE STREAM`、`CREATE CONSUMER`、`CREATE SCHEDULE`、`CREATE ROLE`、`GRANT` である。
+* 宣言に書ける文は、`CREATE SCHEMA`、`CREATE TABLE`、`CREATE APPEND ONLY TABLE`、`CREATE STREAM`、`CREATE CONSUMER`、`CREATE SCHEDULE`、`CREATE ROLE`、`GRANT` である。
 * 次のものを書いた場合は、エラーとする。
   * 上記以外の文。`ALTER`、`DROP`、DML、トークンの文、トークンの発行元の文を含む
   * `IF NOT EXISTS`、`IN BACKGROUND`、パラメータ（`?`）
-* 文の順に、意味はない。道具は、名前空間、ロール、テーブル、索引、Stream、Consumer、Schedule、権限の順に読む。ディレクトリの中の、ファイルの分け方と名前にも、意味はない。
+* 文の順に、意味はない。道具は、名前空間、ロール、テーブル、Stream、Consumer、Schedule、権限の順に読む。ディレクトリの中の、ファイルの分け方と名前にも、意味はない。
 * コメントは書ける。コメントは、意味を持たない。
 * トークンは、宣言に書かない。値が秘密であるためである。作る文は、マイグレーションのファイルにも書けない（[マイグレーションのファイル](#マイグレーションのファイル)）。
 * トークンの発行元は、宣言に書かない。環境ごとに値が違うためである。発行元の文は、手で書くファイルに書ける。
@@ -162,19 +162,19 @@ osmia migrate diff drop_legacy_code --drop invoices.legacy_code
 | 宣言にだけある列 | `ADD COLUMN` を書く。ジョブになる種類の列は、`IN BACKGROUND` を付ける |
 | 既定値の違い。`NULL` を許すようにする変更。`DECIMAL` の桁を広げる変更。`TIMESTAMP` のタイムゾーンの引数の変更。生成列を普通の列にする変更。テーブルと列の `TTL` の違い | 変える文を書く |
 | `NULL` を許さないようにする変更 | 変える文を書く。`IN BACKGROUND` を付ける |
-| 宣言にだけある、索引、ユニーク制約、`CHECK` 制約 | 作る文を書く。`IN BACKGROUND` を付ける |
+| 宣言にだけある、索引、ユニーク制約、`CHECK` 制約 | `ALTER TABLE ... ADD ... IN BACKGROUND` を書く |
 | Stream、Consumer、Schedule の、変更できる設定項目の違い | `ALTER ... SET` を書く。宣言から外した項目には、既定値を書く |
-| ディレクトリの側にだけある、索引、制約、権限、ロール、空の名前空間 | 消す文を書く |
+| ディレクトリの側にだけある、索引、制約、権限、ロール、空の名前空間 | 消す文を書く（索引は `ALTER TABLE ... DROP INDEX (<列>)`） |
 | ディレクトリの側にだけある、テーブル、列、Stream、Consumer、Schedule | 利用者の指定を求める（[名前の変更と削除](#名前の変更と削除)） |
 | 変える文がない属性の違い | 利用者の指定を求める。`--drop` で指定された場合は、消す文と、作り直す文を書く |
-| 名前が同じで、定義が違う、索引と制約 | 止まる。宣言で、新しい名前を付ける |
+| 名前が同じで、定義が違う制約 | 止まる。宣言で、新しい名前を付ける |
 | `NULL` を許さず、既定値も、生成の式も、`AUTO_INCREMENT` も持たない列の追加 | 止まる。足す文が、ないためである |
 
 * どの操作がすぐ終わり、どの操作がジョブになるかは、[変更できるもの](schema-changes.ja.md#変更できるもの)にある。
 * 変える文がない属性とは、主キー、`TENANT BY`、上の表にない型の変更、生成列の式、`AUTO_INCREMENT`、Stream の `retention`、Consumer の `filter` と購読する Stream、Schedule の発行先 Stream である。
-* 名前が同じで定義が違う索引と制約を、消して作り直す文は、書かない。作るジョブが終わるまで、索引や制約がない状態になるためである。ジョブが失敗すると、ないまま残る。
+* 名前が同じで定義が違う制約を、消して作り直す文は、書かない。作るジョブが終わるまで、制約がない状態になるためである。ジョブが失敗すると、ないまま残る。
   * 新しい名前を付けると、`diff` は、新しいものを作る文を先に、古いものを消す文を最後に書く。
-* 同じ `diff` で作るテーブルの索引は、テーブルと同じファイルに、`IN BACKGROUND` を付けずに書く。その場で適用されるためである（[変更できるもの](schema-changes.ja.md#変更できるもの)）。
+* 同じ `diff` で作るテーブルの索引は、`CREATE TABLE`（または `CREATE APPEND ONLY TABLE`）の中に直接書く。
 * `CASCADE` は、書かない。
 
 ### 名前の変更と削除

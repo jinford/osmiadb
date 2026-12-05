@@ -17,6 +17,9 @@ CREATE SCHEMA [IF NOT EXISTS] <名前空間>;
 
 ```sql
 CREATE SCHEMA billing;
+```
+
+```sql
 CREATE TABLE billing.invoices ( ... );
 CREATE STREAM billing.domain_events ( ... );
 ```
@@ -63,8 +66,8 @@ Stream はイベントを保持する不変のログであり、Consumer はそ�
 | オブジェクト | 一意性の範囲 |
 | --- | --- |
 | テーブル、Stream、Consumer、Schedule | 名前空間の中で一意。種類が違っても、同じ名前は使えない |
-| 列、索引、制約 | テーブルの中で一意 |
+| 列、制約 | テーブルの中で一意（単一列の索引は独立した名前を持たず、対象の列で一意に決まる） |
 | ロール、トークン、トークンの発行元 | インスタンスの中で一意。名前空間には属さない |
 
-* `CREATE TABLE` に同じ名前の列を 2 つ書いた場合は、エラー（`OBJECT_ALREADY_EXISTS`、`objectType` は `column`）とする。同じ名前のオブジェクトがすでにあるという点で、テーブルや索引の名前の重複と同じだからである。
+* `CREATE TABLE` に同じ名前の列を 2 つ書いた場合は、エラー（`OBJECT_ALREADY_EXISTS`、`objectType` は `column`）とする。同じ名前のオブジェクトがすでにあるという点で、テーブルや制約の名前の重複と同じだからである。
 * Consumer と Schedule は、対象の Stream とは別の名前空間に置ける。その場合も、それぞれの名前は、自分が置かれた名前空間の中で一意であればよい。

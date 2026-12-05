@@ -40,7 +40,7 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 * クエリ：`SELECT` は、テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビューを読む。仕様の正本は、[SQL のスコープ](#sql-のスコープ)、[`EXPLAIN`](#explain)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md)である。
 * テーブル DML：`INSERT` は、`ON CONFLICT` を含む。`INSERT ... SELECT`、`UPDATE`、`DELETE` は、`IN BACKGROUND` を含む。`TRUNCATE TABLE` は、`FOR TENANT` を含む。仕様の正本は、[`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge)である。
 * Stream / Consumer 操作（DML）：`TRUNCATE STREAM` は、`FOR TENANT` を含む。`TRIGGER SCHEDULE` を含む。仕様の正本は、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[Schedule](schedules.ja.md)、[テナント](tenants.ja.md#truncate-と-purge)である。
-* DDL：`CREATE / ALTER / DROP TABLE` と `CREATE APPEND ONLY TABLE` は、`TENANT BY`、`TIME INDEX`、`TTL`、`IN BACKGROUND` を含む。`CREATE / ALTER / DROP INDEX` は、`IN BACKGROUND` を含む。DDL と認証・権限の文は Meta Raft 専用の `ExecuteTx` トランザクションとして実行し、対話型 `Transaction` やデータ DML とは混ぜられない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)）。仕様の正本は、[オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[Schedule](schedules.ja.md)、[スキーマの変更](schema-changes.ja.md)である。
+* DDL：`CREATE / ALTER / DROP TABLE` と `CREATE APPEND ONLY TABLE` は、`TENANT BY`、`TIME INDEX`、`INDEX`、`TTL`、`IN BACKGROUND` を含む。DDL と認証・権限の文は Meta Raft 専用の `ExecuteTx` トランザクションとして実行し、対話型 `Transaction` やデータ DML とは混ぜられない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)）。仕様の正本は、[オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[Schedule](schedules.ja.md)、[スキーマの変更](schema-changes.ja.md)である。
 * 認証・権限：仕様の正本は、[認証と権限](security.ja.md)である。
 * 運用制御：仕様の正本は、[状態と操作](jobs.ja.md#状態と操作)、[一時停止](consumers.ja.md#一時停止)、[一時停止](schedules.ja.md#一時停止)、[`system.queries` と `KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)である。
 * トランザクション制御：`BEGIN` は、`FOR TENANT` を含む。`osmia sql` が解釈する。サーバーに送る文には書けない。仕様の正本は、[テナント](tenants.ja.md#対話型トランザクションでの指定)、[API](api.ja.md)である。
@@ -63,7 +63,7 @@ SQL の構文は、OLTP とアプリ内蔵の時系列集計（管理画面・�
 
 | 機能 | 扱い |
 | --- | --- |
-| 厳格な型定義、主キー、複合セカンダリ索引、ユニーク制約、`CHECK` 制約、生成列（`STORED`）、`Array(T)` の列への multi-valued index、自動採番 | 採用（[テーブル](tables.ja.md)） |
+| 厳格な型定義、主キー、単一列ビットマップ索引（読み取り時の集合演算結合）、ユニーク制約、`CHECK` 制約、生成列（`STORED`）、`Array(T)` の列への multi-valued index、自動採番 | 採用（[テーブル](tables.ja.md)） |
 | Append-Only テーブル（`CREATE APPEND ONLY TABLE`、`TIME INDEX`、`TTL`）と時系列集計関数（`date_trunc`、`time_bucket`、`date_part`、`percentile`） | 採用（[Append-Only テーブル](tables.ja.md#append-only-テーブル)、[式と関数](expressions.ja.md)） |
 | 演算子、条件式、組み込み関数、集計関数、ID 生成関数、`last_insert_value()` | 採用（[式と関数](expressions.ja.md)） |
 | `SELECT` の基本（`WHERE`、`ORDER BY`、`LIMIT`、`DISTINCT`、`GROUP BY` / `HAVING`） | 採用 |
@@ -114,9 +114,9 @@ SQL の構文は、OLTP とアプリ内蔵の時系列集計（管理画面・�
 
 ### 索引の選び方
 
-文がテーブルを読むたびに、読むのに使うキーを、次の規則で 1 つ選ぶ。候補は、主キーと、そのテーブルのユニーク制約と索引と、リンクの列の逆向きのキー（[逆向きのキー](tables.ja.md#逆向きのキー)）である。
+文が通常テーブルを読むたびに、使うキーと索引を、文の字面・スキーマ・リクエストのテナント ID 指定の有無だけから、次の規則で決定論的に決める。統計情報やデータの偏りにはよらない。
 
-* 範囲を狭める条件は、`WHERE` の条件のうち、一番外側で `AND` でつながった、次の形のものである。`<式>` は、読むテーブルの列を参照しない式である。外側のクエリの列、パラメータ、リテラルを含められる。
+* 範囲を狭める条件は、`WHERE` の条件の中の次の形のものである。`<式>` は、読むテーブルの列を参照しない式である。外側のクエリの列、パラメータ、リテラルを含められる。
   * 評価するたびに値が変わりうる式（`uuidv7()`、`uuidv4()`、それらを含む式）は、`<式>` に含めない。そのような式との条件は、範囲を狭めない。これらの関数は行ごとに評価し、文で一度だけの値に置き換えないので（[ID の生成](expressions.ja.md#id-の生成)）、範囲の端が 1 つに決まらないためである。
   * 等しい条件：`<列> = <式>`、`<列> IN (<式>, ...)`、`<列> IN (<query>)`、`<列> IS NULL`、`Array(T)` の列への `has`、`has_any`、`has_all`
   * 範囲の条件：`<列>` と `<式>` の `<`、`<=`、`>`、`>=`、`BETWEEN`
@@ -127,14 +127,14 @@ SQL の構文は、OLTP とアプリ内蔵の時系列集計（管理画面・�
 * パス（[リンクをたどる](expressions.ja.md#リンクをたどる)）の条件は、範囲を狭めない。たとえば、`WHERE i.customer.status = 'VIP'` では、`invoices` の行を読み、行ごとにパスをたどる。狭めるには、`WHERE i.customer IN (SELECT c.id FROM customers AS c WHERE c.status = 'VIP')` と書く。
   * DB は、前の形を後の形に書き換えない。相関を外す書き換えと同じ種類の変更であり、[SQL のスコープ](#sql-のスコープ)がそれをしないと定めているためである。
 * `<式> = <列>` も、`<列> = <式>` と同じに範囲を狭める。`=` の結果は両辺の順によらないので、書き方によって読む範囲が変わらないようにするためである。
-* キーごとに、先頭の列から順に、等しい条件のある列を数える。その次の列に範囲の条件があれば、その列も数える。数えた列が、`EXPLAIN` の `range_columns` になる。
-* `range_columns` の最も長いキーを選ぶ。同じ長さのキーが複数ある場合は、等しい条件の列が多いキーを選ぶ。それでも同じ場合は、主キー、ユニーク制約、索引、リンクの列の逆向きのキーの順に選ぶ。ユニーク制約どうし、索引どうし、逆向きのキーどうしでは、名前がバイト順で最も前のものを選ぶ。逆向きのキーの名前は、リンクの列の名前である。
-  * 例：`WHERE i.customer = ?` では、`(customer, created_at)` の索引が、`customer` の逆向きのキーより先に選ばれる。
-* `range_columns` が空になるキーしかない場合は、主キーで全件を走査する。
-* 選んだキーのエントリを端から順に読むと、条件に合う行が、主キーを補った `ORDER BY` の順か、その逆順に、1 回ずつ現れる読み取りを、キーの順に読める読み取りと呼ぶ。[ページング](api.ja.md#ページング)は、この読み取りを途中で打ち切り、続きから読める。
-* 選ぶキーは、文の字面とスキーマと、リクエストがテナント ID を指定しているかどうかだけで決まる。パラメータの値、行の数、データには、よらない。そのため、`EXPLAIN` は、同じスキーマの下で、テナント ID の指定の有無が同じどの実行とも、同じキーと範囲を示す。読む範囲は競合の判定に使うので、利用者が実行の前に知れるようにするためである（[競合の条件](transactions.ja.md#競合の条件)）。
+* 使うキーと索引は、次の優先順で決める。
+  1. **主キーまたは `UNIQUE` 制約による点引き（全列の等価条件）：** 一番外側の `AND` に、主キーの全列またはいずれかの `UNIQUE` 制約の全列に対する等しい条件（`=`、`IN`）がある場合は、そのキーだけで直接読む（ビットマップ索引は使わない）。複数の候補がある場合は、主キーを優先し、`UNIQUE` 制約どうしでは名前がバイト順で最も前のものを選ぶ。
+  2. **単一列ビットマップ索引の結合：** 1 に当たらない場合、`WHERE` の条件式（`AND`、`OR`、`NOT` でつながった絞り込み条件）に現れる各列のうち、単一列ビットマップ索引（明示的な `INDEX (<列>)` および `REF` 列の自動索引）を持つすべての列の索引を読み、`row_id` のビットマップに対する集合演算（`AND` は積集合、`OR` は和集合、`NOT` は補集合）で候補の `row_id` を絞る。`OR` の一方の枝に索引のない条件がある場合は、その `OR` 全体は索引で絞らず残余条件として評価する。さらに `ORDER BY` の先頭列（複合主キーを除く単一列）が単一列ビットマップ索引または主キーである場合、その索引を使って候補の `row_id` を並べ替える。
+  3. **主キー・`UNIQUE` 制約の前方一致または全件走査：** 2 で使える単一列ビットマップ索引が 1 つもない場合、一番外側の `AND` の等しい条件と範囲の条件で先頭列から最も長く一致する主キーまたは `UNIQUE` 制約（同じ長さなら主キー、次いで名前がバイト順で前の `UNIQUE` 制約）を走査する。いずれも一致しなければ主キーで全件を走査する（ただし `ORDER BY` の列に単一列ビットマップ索引がある場合はその索引の順で読む）。
+* 選んだキーまたは `ORDER BY` 用の単一列索引の順に沿って走査し、条件に合う行が、主キーを補った `ORDER BY` の順か、その逆順に 1 回ずつ現れる読み取りを、キーの順に読める読み取りと呼ぶ。[ページング](api.ja.md#ページング)は、この読み取りを途中で打ち切り、続きから読める。
+* 選ぶキーと索引は、文の字面とスキーマと、リクエストがテナント ID を指定しているかどうかだけで決まる。パラメータの値、行の数、データには、よらない。そのため、`EXPLAIN` は、同じスキーマの下で、テナント ID の指定の有無が同じどの実行とも、同じキーと範囲を示す。読む範囲は競合の判定に使うので、利用者が実行の前に知れるようにするためである（[競合の条件](transactions.ja.md#競合の条件)）。
   * テナント ID を指定していないリクエストの文は、`FROM` で `TENANT BY` を宣言したテーブルを読むとき、範囲を狭めずに主キーで読む。どのキーも、テナントごとにまとまっているためである。パスの読み取りは、これに当たらない。パスは、パスが始まる行のテナントの中で、1 つのキーを読む（[リンクとテナント](tenants.ja.md#リンクとテナント)）。利用者は、テナント ID を送るかどうかを知っており、`EXPLAIN` がこの読み方を示す。
-* 索引やユニーク制約を作ったり消したりすると、すでにある文が使うキーが変わることがある。文が返す行の集合は、変わらない（[索引](tables.ja.md#索引)）。行の順序は、変わることがある（[行の順序](#行の順序)）。
+* 索引やユニーク制約を作ったり消したりすると、すでにある文が使うキーや索引が変わることがある。文が返す行の集合は、変わらない（[索引](tables.ja.md#索引)）。行の順序は、変わることがある（[行の順序](#行の順序)）。
 
 ## `EXPLAIN`
 
@@ -152,7 +152,7 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 * [`defs/statements.txtpb`](../../defs/statements.txtpb) で `explain: true` の区分の文に付けられる。それ以外の区分の文には、付けられない。
 * 文は、実行しない。そのため、どの文に付けても、クエリとして扱う。`Query` でも送れる（[文の送り方](#文の送り方)）。
 * パラメータは、元の文と同じように渡す。必要な権限は、元の文と同じである。
-* 文が読むテーブルと Stream ごとに、1 行を返す。行は、対象が文に現れる順に並ぶ。サブクエリと `WITH` が読む対象も、含める。
+* 文が読むテーブルと Stream ごとに、使用するキーまたは単一列索引（絞り込み用の各索引および `ORDER BY` 用の索引）ごとに 1 行を返す。行は、対象が文に現れる順に並ぶ。同じテーブルで複数の単一列索引を使う場合は、`key_name`（列名）のバイト順に並べる。サブクエリと `WITH` が読む対象も、含める。
 * 行にするのは、テーブルと、`FROM <stream>` の読み取りである。それ以外の読み取りは、行にしない。`dead_letters()`、`scheduled_events()`、システムビュー、`unnest` が、これに当たる。
 * 走査しない読み取りも、行にしない。`INSERT` が、キーがまだないことを読んだとみなす場合などである。
 * パス（[リンクをたどる](expressions.ja.md#リンクをたどる)）は、異なるパスごとに 1 行を返す。パスの行は、パスが始まる読み取りの行のすぐ後に置く。1 つの読み取りから始まるパスは、文に初めて現れる順に並ぶ。
@@ -160,7 +160,7 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 * 行にする読み取りがない文では、0 行を返す。
 * 結果の列の一覧は [`defs/systemviews.txtpb`](../../defs/systemviews.txtpb)（`EXPLAIN`）にある。
 
-* テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`key_type` と `key_name` が示すキーである。
+* テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`key_type` と `key_name` が示すキーである（単一列索引の `key_type` は `'INDEX'`、`key_name` は列名とし、`ORDER BY` の並べ替えだけに使う索引では `range_columns` を空とする）。
 * Append-Only テーブルでは、`range_columns` には時間範囲のプルーニングおよび競合判定に使う `TIME INDEX` 列を含める。`filter_indexes` は、Row Group の等価スキップに使う索引（[Append-Only テーブル](tables.ja.md#宣言と制約の規則)）である。
 * Stream では、`range_columns` は、`seq`、`emitted_at`、`tenant` のうち、条件によって範囲を狭めている列である（[Stream を読む](streams.ja.md#stream-を読む)）。
 * トランザクションのテナント ID による絞り込みは、`range_columns` に含めない。その絞り込みは、常に働く（[競合の条件](transactions.ja.md#競合の条件)）。

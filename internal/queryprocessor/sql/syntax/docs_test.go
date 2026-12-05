@@ -61,7 +61,7 @@ func TestDocumentExamples(t *testing.T) {
 		}
 	}
 	t.Logf("parsed examples by kind: %v", parsed)
-	for _, k := range []statements.Kind{statements.Select, statements.Insert, statements.Update, statements.Delete, statements.TruncateTable, statements.PurgeTenant, statements.CreateSchema, statements.CreateTable, statements.DropTable, statements.CreateIndex} {
+	for _, k := range []statements.Kind{statements.Select, statements.Insert, statements.Update, statements.Delete, statements.TruncateTable, statements.PurgeTenant, statements.CreateSchema, statements.CreateTable, statements.DropTable} {
 		if parsed[k] == 0 {
 			t.Errorf("no example of %s parsed", k)
 		}

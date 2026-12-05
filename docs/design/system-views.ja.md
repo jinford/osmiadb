@@ -67,10 +67,9 @@
 
 ### `system.indexes`
 
-テーブルのセカンダリ索引ごとに 1 行を返す。
+テーブルに宣言された単一列のセカンダリ索引ごとに 1 行を返す。索引は名前を持たず、`(schema_name, table_name, column_name)` で一意に識別する。
 
-
-* `key_encoding_version` の版は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
+* `column_name` は索引が張られた列の名前、`multi_valued` は `Array(T)` の列に対する索引かどうか、`key_encoding_version`（`Nullable(UINT64)`、Append-Only テーブルでは `NULL`）は[キーの符号化の版](architecture.ja.md#キーの符号化の版)を返す。`REF` 列の自動索引は `system.columns` で識別し、このビューには含めない。
 
 ### `system.constraints`
 
