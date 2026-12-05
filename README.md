@@ -273,19 +273,19 @@ OsmiaDB puts **correctness and safety first**, then simplicity, then performance
 
 ```mermaid
 flowchart TB
-  C["Client (gRPC / HTTP+JSON)"] --> API["1. API Layer (auth & routing)"]
-  API --> QP["2. Query & Execution (stateless SQL planning)"]
-  QP -->|"candidate writes"| CM["3. Coordination & Commit (conflict check, order, timestamps, IDs)"]
-  CM -->|"committed entries (exact values)"| LOG["4. Log & Consensus (WAL / Raft)"]
-  LOG -->|"apply in order"| ST["5. Storage & State (Tables · Columnar History · Streams — deterministic, no SQL re-execution)"]
-  QP <-. "consistent snapshot reads (bypass 3 & 4)" .-> ST
-  ST --> ENV["External Environment Layer (Disk · Clock · Network · S3 — isolated at the bottom)"]
+  C["Client (gRPC / HTTP+JSON)"] --> API["API / Router (auth & shard routing)"]
+  API --> QP["Query Processor (stateless SQL planning & execution)"]
+  QP -->|"commit request"| ADJ["Adjudicator (conflict check, commit order, timestamps, IDs)"]
+  ADJ -->|"committed entries (exact values)"| JRN["Journal (ordered WAL / Raft log)"]
+  JRN -->|"apply in order"| ST["Storage — State Machine + KV / Columnar / Stream Stores (deterministic, no SQL re-execution)"]
+  QP <-. "consistent snapshot reads (bypass Adjudicator & Journal)" .-> ST
+  ST --> ENV["Environment (Disk · Clock · Network · Object Storage · Randomness — isolated at the bottom)"]
 ```
 
 Here is what this structure means for you in production:
 
-* **Failure cases are tested, not hoped away.** Because committed entries store exact values, storage applies them deterministically, and disk, clock, network, and S3 live behind one isolated layer at the bottom, OsmiaDB injects real crashes and I/O faults to verify every promise before shipping it. That same isolated clock is also what powers instant virtual-clock testing (`AdvanceClock`) in your own tests.
-* **Fast reads that stay out of the write path.** Snapshot reads go straight to the storage layer without passing through write coordination or the commit log.
+* **Failure cases are tested, not hoped away.** Because committed entries store exact values, Storage applies them deterministically, and disk, clock, network, object storage, and randomness live behind one isolated Environment layer at the bottom, OsmiaDB injects real crashes and I/O faults to verify every promise before shipping it. That same isolated clock is also what powers instant virtual-clock testing (`AdvanceClock`) in your own tests.
+* **Fast reads that stay out of the write path.** Snapshot reads go straight to Storage without passing through the Adjudicator or Journal.
 * **Upgrades without breaking your app.** Once stable, the `v1` API only adds new capabilities and never breaks existing clients. On-disk data migrates automatically from older releases, and upgrades stay rollback-safe until you run `osmia finalize` (see [Compatibility](docs/design/operations.ja.md#互換性)).
 * **Errors your code can handle cleanly.** Every error carries a stable reason code and structured metadata, so your application never has to parse error message text.
 
