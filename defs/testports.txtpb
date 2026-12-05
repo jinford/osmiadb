@@ -97,6 +97,11 @@ names {
   description: "The WAL ignores a failed sync of the segment, and commits the group"
 }
 names {
+  name: "commitlog_drops_second_shard"
+  port: PORT_DEFECT
+  description: "The CommitLog omits the entries of the second shard from a multi-shard group frame when it writes the frame, and still reports them as committed"
+}
+names {
   name: "wrong_table_value"
   port: PORT_DEFECT
   description: "The State Machine writes each value of a table change with one more byte at its end"

@@ -24,11 +24,13 @@ type Registry struct {
 	txCommits   *metrics.OsmiaTxCommitsTotalMetric
 	txConflicts *metrics.OsmiaTxConflictsTotalMetric
 	txDuration  *metrics.OsmiaTxCommitDurationSecondsMetric
-	txHistory   *metrics.OsmiaTxHistoryBytesMetric
-	txLimited   *metrics.OsmiaTxHistoryLimitConflictsTotalMetric
-	inProgress  *metrics.OsmiaQueriesActiveMetric
-	records     *metrics.OsmiaIdempotencyRecordsMetric
-	recordBytes *metrics.OsmiaIdempotencyRecordBytesMetric
+	txHistory      *metrics.OsmiaTxHistoryBytesMetric
+	txLimited      *metrics.OsmiaTxHistoryLimitConflictsTotalMetric
+	inProgress     *metrics.OsmiaQueriesActiveMetric
+	records        *metrics.OsmiaIdempotencyRecordsMetric
+	recordBytes    *metrics.OsmiaIdempotencyRecordBytesMetric
+	commitlogFsync *metrics.OsmiaCommitlogFsyncDurationSecondsMetric
+	commitlogGroup *metrics.OsmiaCommitlogGroupSizeMetric
 	// storage returns the numbers of the metrics of the storage engine of
 	// the Table / State layer. It is nil until the server opened the
 	// storage.
@@ -140,6 +142,9 @@ func NewRegistry(logWriteFailures func() uint64, memoryLimit int64) (*Registry, 
 		return nil, fmt.Errorf("register osmia_idempotency_record_bytes: %w", err)
 	}
 	if err := r.registerStorage(); err != nil {
+		return nil, err
+	}
+	if err := r.registerCommitLog(); err != nil {
 		return nil, err
 	}
 	if err := registerProcess(r.reg); err != nil {
