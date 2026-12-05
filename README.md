@@ -11,30 +11,7 @@ Save data, publish events, and schedule future work in one atomic transaction. D
 > [!WARNING]
 > OsmiaDB is under active development and has no stable release yet. Until the first stable release, the design, SQL, and APIs can change. See [Status](#status) and the [roadmap](docs/roadmap.ja.md).
 
-```mermaid
-flowchart TB
-  subgraph before["Typical multi-tenant app stack"]
-    direction LR
-    A1["App & Workers"] --> DB["OLTP DB + Outbox"]
-    DB --> CDC["Relay / CDC"]
-    CDC --> MQ["Queue + DLQ"]
-    MQ --> A1
-    CR["Cron / Scheduler"] --> A1
-    DB -. "sync" .-> AN["Analytics DB"]
-  end
-
-  subgraph after["With OsmiaDB"]
-    direction LR
-    A2["App & Workers (Official SDK)"] <-->|"gRPC / HTTP+JSON (1 tenant, 1 atomic TX)"| BIN
-    subgraph BIN["osmia — one binary, one tenant boundary"]
-      direction TB
-      S1["Tables & Indexes (with TTL)"]
-      S2["Streams, Timers & Schedules"]
-      S3["Append-Only Columnar"]
-      S4["CLI, Migrations & S3 Backups"]
-    end
-  end
-```
+![Typical backend stack vs With OsmiaDB](docs/assets/stack-en.svg)
 
 ## What disappears from your stack
 
@@ -271,16 +248,7 @@ OsmiaDB fits any application where state, history, and background work belong to
 
 OsmiaDB puts **correctness and safety first**, then simplicity, then performance. Its architecture is structured in clean one-way layers so the scariest failure modes in a database — crashes, disk errors, clock jumps, and network faults — can be tested thoroughly on the exact engine you run in production.
 
-```mermaid
-flowchart TB
-  C["Client (gRPC / HTTP+JSON)"] --> API["API / Router (auth & shard routing)"]
-  API --> QP["Query Processor (stateless SQL planning & execution)"]
-  QP -->|"commit request"| ADJ["Adjudicator (conflict check, commit order, timestamps, IDs)"]
-  ADJ -->|"committed entries (exact values)"| JRN["Journal (ordered WAL / Raft log)"]
-  JRN -->|"apply in order"| ST["Storage — State Machine + KV / Columnar / Stream Stores (deterministic, no SQL re-execution)"]
-  QP <-. "consistent snapshot reads (bypass Adjudicator & Journal)" .-> ST
-  ST --> ENV["Environment (Disk · Clock · Network · Object Storage · Randomness — isolated at the bottom)"]
-```
+![OsmiaDB Layered Architecture and Data Flow](docs/assets/layers-en.svg)
 
 Here is what this structure means for you in production:
 

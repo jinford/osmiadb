@@ -11,30 +11,7 @@
 > [!WARNING]
 > OsmiaDB は現在も活発に開発中であり、まだ安定版をリリースしていません。最初の安定版までは、設計、SQL、API が変わる可能性があります。[開発状況](#開発状況)と[ロードマップ](docs/roadmap.ja.md)を参照してください。
 
-```mermaid
-flowchart TB
-  subgraph before["一般的なマルチテナントアプリの構成"]
-    direction LR
-    A1["アプリ & ワーカー"] --> DB["OLTP DB + Outbox"]
-    DB --> CDC["リレー / CDC"]
-    CDC --> MQ["キュー + DLQ"]
-    MQ --> A1
-    CR["Cron / スケジューラ"] --> A1
-    DB -. "同期" .-> AN["分析用 DB"]
-  end
-
-  subgraph after["OsmiaDB を使った構成"]
-    direction LR
-    A2["アプリ & ワーカー（公式 SDK）"] <-->|"gRPC / HTTP+JSON（1 テナント、1 原子的 TX）"| BIN
-    subgraph BIN["osmia — 単一バイナリ、一本のテナント境界"]
-      direction TB
-      S1["テーブル & 索引（TTL 付き）"]
-      S2["Stream・タイマー・Schedule"]
-      S3["Append-Only 列指向"]
-      S4["CLI・マイグレーション・S3 バックアップ"]
-    end
-  end
-```
+![一般的なバックエンドの構成と OsmiaDB を使った構成の比較](docs/assets/stack-ja.svg)
 
 ## もう保守しなくてよい配管
 
@@ -271,16 +248,7 @@ OsmiaDB は、ユーザー・ワークスペース・ショップ・AI エージ
 
 OsmiaDB は、**整合性と安全性**を最優先し、その次に単純さ、その次に性能を置きます。クラッシュ、ディスク障害、時計のズレ、ネットワーク障害といったデータベースで最も不安な場面を本番とまったく同じエンジン上で徹底検証できるよう、内部を上から下への一方向レイヤーで設計しています。
 
-```mermaid
-flowchart TB
-  C["Client (gRPC / HTTP+JSON)"] --> API["API / Router（認証・シャード転送）"]
-  API --> QP["Query Processor（状態を持たない SQL 計画・実行）"]
-  QP -->|"commit request"| ADJ["Adjudicator（競合判定・順序・時刻・ID を確定）"]
-  ADJ -->|"確定エントリ（絶対値）"| JRN["Journal（WAL / Raft ログへ順に永続化・複製）"]
-  JRN -->|"確定順に適用"| ST["Storage — State Machine + KV / Columnar / Stream Store（SQL 再実行なしで決定論的に反映）"]
-  QP <-. "一貫した Snapshot 読み出し（Adjudicator・Journal は通らない）" .-> ST
-  ST --> ENV["Environment（ディスク・時計・ネットワーク・オブジェクトストレージ・乱数を最下層に隔離）"]
-```
+![OsmiaDB のレイヤー構成と保存・読み出しの流れ](docs/assets/layers-ja.svg)
 
 この構造が、本番運用で次の安心につながります。
 
