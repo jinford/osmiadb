@@ -450,3 +450,186 @@ func TestTheAdjudicatorDecidesAsTheModel(t *testing.T) {
 		}
 	}
 }
+
+// TestCommitHistoryMatchesReferenceModelAcrossDeepTrees compares history
+// directly against a simple ground-truth slice model across multi-level
+// B-Trees, mixing point writes, hot-key overwrites across multiple LSNs,
+// DeleteRange spans, unbounded upper ranges, exact adjacent boundaries, empty
+// ranges, and FIFO eviction cycles.
+func TestCommitHistoryMatchesReferenceModelAcrossDeepTrees(t *testing.T) {
+	// Build a deterministic key pool with adjacent prefixes and hot keys.
+	const numKeys = 180
+	keyPool := make([][]byte, numKeys)
+	keyPool[0] = nil
+	for i := 1; i < numKeys; i++ {
+		keyPool[i] = fmt.Appendf(nil, "k%03d", i)
+	}
+	hotKeys := [][]byte{[]byte("k010"), []byte("k050"), []byte("k100")}
+
+	genRange := func(r *rand.Rand) Range {
+		switch r.IntN(10) {
+		case 0, 1:
+			// Hot point key to force overwrites across LSNs.
+			return Point(hotKeys[r.IntN(len(hotKeys))])
+		case 2, 3, 4:
+			// General point key across wide key space.
+			return Point(keyPool[r.IntN(len(keyPool))])
+		case 5, 6:
+			// Bounded span (including adjacent and wide DeleteRange-like spans).
+			lo := keyPool[r.IntN(len(keyPool))]
+			hi := keyPool[r.IntN(len(keyPool))]
+			return Range{Lower: lo, Upper: hi}
+		case 7:
+			// Adjacent boundary span [k_i, k_{i+1}) or [k_i, k_i\x00\x00).
+			i := r.IntN(len(keyPool) - 1)
+			return Range{Lower: keyPool[i], Upper: keyPool[i+1]}
+		case 8:
+			// Unbounded upper range (Upper == nil).
+			return Range{Lower: keyPool[r.IntN(len(keyPool))]}
+		default:
+			// Hot DeleteRange span overwritten across LSNs.
+			return Range{Lower: []byte("k040"), Upper: []byte("k060")}
+		}
+	}
+
+	type refEntry struct {
+		lsn    logentry.LSN
+		writes []Range
+		size   int64
+	}
+
+	var seenConflictFirst, seenConflictLater, seenClean, seenLimit, seenFloor int
+	var maxPoints, maxSpans int
+
+	for _, cfg := range []struct {
+		seed   uint64
+		budget int64
+		steps  int
+	}{
+		{seed: 1, budget: 80, steps: 600},
+		{seed: 2, budget: 600, steps: 1000},
+		{seed: 3, budget: 2400, steps: 1400},
+	} {
+		r := rand.New(rand.NewPCG(cfg.seed, 761))
+		floor := logentry.LSN(r.IntN(4))
+		h := &history{floor: floor, max: cfg.budget}
+		var ref []refEntry
+		var refSize int64
+		var refLimited logentry.LSN
+		lsn := floor
+
+		for step := range cfg.steps {
+			// Commit a new entry with 0..6 write ranges (sometimes with duplicates).
+			nw := r.IntN(7)
+			writes := make([]Range, nw)
+			for i := range nw {
+				if i > 0 && r.IntN(5) == 0 {
+					writes[i] = writes[i-1]
+				} else {
+					writes[i] = genRange(r)
+				}
+			}
+			lsn++
+			h.add(lsn, writes)
+
+			var entrySize int64
+			for _, w := range writes {
+				if !empty(w) {
+					entrySize += rangeBytes(w)
+				}
+			}
+			ref = append(ref, refEntry{lsn: lsn, writes: writes, size: entrySize})
+			refSize += entrySize
+			for refSize > cfg.budget && len(ref) > 0 {
+				refSize -= ref[0].size
+				refLimited = ref[0].lsn
+				ref = ref[1:]
+			}
+
+			if h.size != refSize || h.limited != refLimited || h.count != len(ref) {
+				t.Fatalf("seed %d step %d: history=(size=%d limited=%d count=%d), ref=(%d, %d, %d)",
+					cfg.seed, step, h.size, h.limited, h.count, refSize, refLimited, len(ref))
+			}
+			maxPoints = max(maxPoints, h.points.count)
+			maxSpans = max(maxSpans, h.spans.count)
+
+			// Check 4 random validation queries against the ground-truth slice model.
+			for range 4 {
+				low := max(int(floor)-1, 0)
+				snap := logentry.LSN(low + r.IntN(int(lsn)-low+2))
+				nr := r.IntN(6)
+				reads := make([]Range, nr)
+				for i := range nr {
+					reads[i] = genRange(r)
+				}
+
+				gotReason, gotRead, gotAbort := h.check(snap, reads)
+				var wantReason commitrequest.Reason
+				var wantRead int
+				var wantAbort bool
+				switch {
+				case snap < floor:
+					wantReason, wantAbort = BeforeFloor, true
+				case snap < refLimited:
+					wantReason, wantAbort = HistoryLimit, true
+				default:
+					for ri, rd := range reads {
+						if empty(rd) {
+							continue
+						}
+						for _, e := range ref {
+							if e.lsn <= snap {
+								continue
+							}
+							for _, w := range e.writes {
+								if overlap(w, rd) {
+									wantReason, wantRead, wantAbort = Conflict, ri, true
+									break
+								}
+							}
+							if wantAbort {
+								break
+							}
+						}
+						if wantAbort {
+							break
+						}
+					}
+				}
+
+				if gotAbort != wantAbort || gotReason != wantReason || gotRead != wantRead {
+					t.Fatalf("seed %d step %d snap %d reads %+v: got (%d, %d, %t), want (%d, %d, %t)",
+						cfg.seed, step, snap, reads, gotReason, gotRead, gotAbort, wantReason, wantRead, wantAbort)
+				}
+				switch {
+				case !gotAbort:
+					seenClean++
+				case gotReason == BeforeFloor:
+					seenFloor++
+				case gotReason == HistoryLimit:
+					seenLimit++
+				case gotReason == Conflict && gotRead == 0:
+					seenConflictFirst++
+				case gotReason == Conflict && gotRead > 0:
+					seenConflictLater++
+				}
+			}
+
+			if step%100 == 0 || step == cfg.steps-1 {
+				verifyTreeInvariants(t, &h.points)
+				verifyTreeInvariants(t, &h.spans)
+			}
+		}
+	}
+
+	if seenClean == 0 || seenFloor == 0 || seenLimit == 0 || seenConflictFirst == 0 || seenConflictLater == 0 {
+		t.Fatalf("missing outcome coverage: clean=%d floor=%d limit=%d conflict0=%d conflictLater=%d",
+			seenClean, seenFloor, seenLimit, seenConflictFirst, seenConflictLater)
+	}
+	if maxPoints <= treeMaxItems || maxSpans <= treeMaxItems {
+		t.Fatalf("trees did not exceed single node: maxPoints=%d maxSpans=%d (treeMaxItems=%d)",
+			maxPoints, maxSpans, treeMaxItems)
+	}
+	t.Logf("max tree sizes: points=%d spans=%d; outcomes: clean=%d floor=%d limit=%d conflict0=%d conflictLater=%d",
+		maxPoints, maxSpans, seenClean, seenFloor, seenLimit, seenConflictFirst, seenConflictLater)
+}
