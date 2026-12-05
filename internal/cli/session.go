@@ -29,15 +29,44 @@ func newDatabaseClient(addr string) (db osmiav1connect.DatabaseServiceClient, cl
 	return osmiav1connect.NewDatabaseServiceClient(cc), tr.CloseIdleConnections
 }
 
+// pagerAction is the navigation choice of the interactive pager.
+type pagerAction uint8
+
+const (
+	pagerQuit pagerAction = iota
+	pagerNext
+	pagerPrev
+)
+
+// pagerFunc prompts the user between pages in interactive mode and returns
+// the next navigation action. It is nil in non-interactive mode.
+type pagerFunc func(hasNext, hasPrev bool) (pagerAction, error)
+
 // session runs the statements of one run of osmia sql. Outside a
 // transaction, it sends a query with Query and every other statement with
 // ExecuteTx, each as its own transaction. BEGIN opens a Transaction stream,
-// and the statements up to COMMIT or ROLLBACK go through it.
+// and the statements up to COMMIT or ROLLBACK go through it. When pageSize
+// is greater than 0, SELECT and EXPLAIN SELECT statements paginate across
+// separate Query RPCs outside a transaction or repeated SqlStep messages on
+// the open Transaction stream inside BEGIN.
 type session struct {
-	db   osmiav1connect.DatabaseServiceClient
-	opts remoteOptions
-	out  resultWriter
-	tx   *osmiav1connect.DatabaseServiceTransactionClientStream
+	db           osmiav1connect.DatabaseServiceClient
+	opts         remoteOptions
+	pageSize     uint32
+	pageToken    string
+	hasPageToken bool
+	pager        pagerFunc
+	out          resultWriter
+	tx           *osmiav1connect.DatabaseServiceTransactionClientStream
+}
+
+// pageResult holds the metadata of one fetched page.
+type pageResult struct {
+	cols       []*osmiav1.Column
+	rows       int
+	wroteCount bool
+	nextToken  string
+	prevToken  string
 }
 
 // statementError is the failure of a statement. aborted says that the
@@ -53,12 +82,55 @@ func (e *statementError) Unwrap() error { return e.err }
 // inTx says whether a transaction is open.
 func (s *session) inTx() bool { return s.tx != nil }
 
+// isPaginatedStatement reports whether sql is a SELECT or EXPLAIN <SELECT>
+// statement, which are the statements to which --page-size applies.
+func isPaginatedStatement(sql string) bool {
+	parsed, err := syntax.Parse(sql)
+	if err != nil {
+		return false
+	}
+	stmt := parsed.Statement
+	if ex, ok := stmt.(*syntax.Explain); ok {
+		stmt = ex.Statement
+	}
+	_, ok := stmt.(*syntax.Query)
+	return ok
+}
+
+// pageFor returns the page_size and initial page_token to use for sql, and
+// whether pagination is active for this statement.
+func (s *session) pageFor(sql string) (uint32, string, bool) {
+	if s.pageSize == 0 {
+		return 0, "", false
+	}
+	if isPaginatedStatement(sql) {
+		tok := ""
+		if s.hasPageToken {
+			tok = s.pageToken
+			s.pageToken = ""
+			s.hasPageToken = false
+		}
+		return s.pageSize, tok, true
+	}
+	if s.hasPageToken {
+		tok := s.pageToken
+		s.pageToken = ""
+		s.hasPageToken = false
+		return s.pageSize, tok, true
+	}
+	return 0, "", false
+}
+
 // run runs one statement.
 func (s *session) run(ctx context.Context, sql string) error {
 	tc, ok, perr := syntax.ParseTxControl(sql)
 	switch {
 	case ok && perr != nil:
 		return &statementError{err: fmt.Errorf("%s: %w", strings.ToUpper(strings.Fields(sql)[0]), perr)}
+	case ok && s.hasPageToken:
+		s.pageToken = ""
+		s.hasPageToken = false
+		return &statementError{err: errors.New("--page-token can be used only with SELECT or EXPLAIN SELECT")}
 	case ok && tc.Kind == statements.Begin:
 		return s.begin(ctx, tc)
 	case ok && tc.Kind == statements.Commit:
@@ -66,12 +138,78 @@ func (s *session) run(ctx context.Context, sql string) error {
 	case ok:
 		return s.rollback()
 	case s.inTx():
-		return s.step(sql)
+		if pageSize, pageToken, paginate := s.pageFor(sql); paginate {
+			return s.runPaged(pageToken, func(tok string, writeEmpty bool) (pageResult, error) {
+				return s.fetchStepPage(sql, pageSize, tok, writeEmpty)
+			})
+		}
+		_, err := s.fetchStepPage(sql, 0, "", true)
+		return err
 	}
 	if parsed, err := syntax.Parse(sql); err == nil && parsed.Statement.Kind().Class().Sends(statements.RpcQuery) {
-		return s.query(ctx, sql)
+		if pageSize, pageToken, paginate := s.pageFor(sql); paginate {
+			return s.runPaged(pageToken, func(tok string, writeEmpty bool) (pageResult, error) {
+				return s.fetchQueryPage(ctx, sql, pageSize, tok, writeEmpty)
+			})
+		}
+		_, err := s.fetchQueryPage(ctx, sql, 0, "", true)
+		return err
 	}
-	return s.execute(ctx, sql)
+	pageSize, pageToken, _ := s.pageFor(sql)
+	return s.execute(ctx, sql, pageSize, pageToken)
+}
+
+func (s *session) runPaged(initialToken string, fetch func(token string, writeEmpty bool) (pageResult, error)) error {
+	if s.pager != nil {
+		token := initialToken
+		for {
+			res, err := fetch(token, true)
+			if err != nil {
+				return err
+			}
+			if res.nextToken == "" && res.prevToken == "" {
+				return nil
+			}
+			action, err := s.pager(res.nextToken != "", res.prevToken != "")
+			if err != nil {
+				return err
+			}
+			switch action {
+			case pagerNext:
+				token = res.nextToken
+			case pagerPrev:
+				token = res.prevToken
+			case pagerQuit:
+				return nil
+			}
+		}
+	}
+
+	token := initialToken
+	emitted := false
+	var lastCols []*osmiav1.Column
+	for {
+		res, err := fetch(token, false)
+		if err != nil {
+			return err
+		}
+		if res.cols != nil {
+			lastCols = res.cols
+		}
+		if res.rows > 0 || res.wroteCount {
+			emitted = true
+		}
+		if res.nextToken == "" {
+			if !emitted {
+				if err := s.out.columns(lastCols); err != nil {
+					return err
+				}
+				return s.out.end()
+			}
+			return nil
+		}
+		token = res.nextToken
+	}
 }
 
 func (s *session) begin(ctx context.Context, tc syntax.TxControl) error {
@@ -174,9 +312,17 @@ func closeStream(stream osmiav1connect.DatabaseServiceTransactionClientStream, e
 	return err
 }
 
-func (s *session) step(sql string) error {
+func (s *session) fetchStepPage(sql string, pageSize uint32, pageToken string, writeEmpty bool) (pageResult, error) {
 	stream := *s.tx
-	req := &osmiav1.TransactionRequest{Action: &osmiav1.TransactionRequest_Execute{Execute: &osmiav1.SqlStep{Sql: sql}}}
+	req := &osmiav1.TransactionRequest{
+		Action: &osmiav1.TransactionRequest_Execute{
+			Execute: &osmiav1.SqlStep{
+				Sql:       sql,
+				PageSize:  pageSize,
+				PageToken: pageToken,
+			},
+		},
+	}
 	err := stream.Send(req)
 	var resp *osmiav1.TransactionResponse
 	if err == nil || errors.Is(err, io.EOF) {
@@ -187,16 +333,30 @@ func (s *session) step(sql string) error {
 	}
 	if err != nil {
 		s.tx = nil
-		return &statementError{err: rpcError("", closeStream(stream, err)), aborted: true}
+		return pageResult{}, &statementError{err: rpcError("", closeStream(stream, err)), aborted: true}
 	}
-	return s.writeStep(resp.GetStep())
+	step := resp.GetStep()
+	res, err := s.writeStep(step, writeEmpty)
+	if err != nil {
+		return pageResult{}, err
+	}
+	res.nextToken = step.GetNextPageToken()
+	res.prevToken = step.GetPrevPageToken()
+	return res, nil
 }
 
-func (s *session) query(ctx context.Context, sql string) error {
-	stream, err := s.db.Query(ctx, &osmiav1.QueryRequest{Sql: sql, Tenant: s.opts.tenant, Tag: s.opts.tag})
+func (s *session) fetchQueryPage(ctx context.Context, sql string, pageSize uint32, pageToken string, writeEmpty bool) (pageResult, error) {
+	stream, err := s.db.Query(ctx, &osmiav1.QueryRequest{
+		Sql:       sql,
+		Tenant:    s.opts.tenant,
+		Tag:       s.opts.tag,
+		PageSize:  pageSize,
+		PageToken: pageToken,
+	})
 	if err != nil {
-		return &statementError{err: rpcError("", err)}
+		return pageResult{}, &statementError{err: rpcError("", err)}
 	}
+	var res pageResult
 	started := false
 	for {
 		resp, err := stream.Receive()
@@ -205,34 +365,43 @@ func (s *session) query(ctx context.Context, sql string) error {
 		}
 		if err != nil {
 			_ = stream.Close() // the error of the stream is the failure
-			return &statementError{err: rpcError("", err)}
+			return pageResult{}, &statementError{err: rpcError("", err)}
 		}
 		if !started {
 			started = true
-			if err := s.out.columns(resp.GetColumns()); err != nil {
-				return errors.Join(err, stream.Close())
+			res.cols = resp.GetColumns()
+			if err := s.out.columns(res.cols); err != nil {
+				return pageResult{}, errors.Join(err, stream.Close())
 			}
 		}
 		for _, r := range resp.GetRows() {
+			res.rows++
 			if err := s.out.row(r.GetValues()); err != nil {
-				return errors.Join(err, stream.Close())
+				return pageResult{}, errors.Join(err, stream.Close())
 			}
 		}
+		res.nextToken = resp.GetNextPageToken()
+		res.prevToken = resp.GetPrevPageToken()
 	}
 	if err := stream.Close(); err != nil {
-		return &statementError{err: rpcError("", err)}
+		return pageResult{}, &statementError{err: rpcError("", err)}
 	}
 	if !started {
 		if err := s.out.columns(nil); err != nil {
-			return err
+			return pageResult{}, err
 		}
 	}
-	return s.out.end()
+	if res.rows > 0 || writeEmpty {
+		if err := s.out.end(); err != nil {
+			return pageResult{}, err
+		}
+	}
+	return res, nil
 }
 
-func (s *session) execute(ctx context.Context, sql string) error {
+func (s *session) execute(ctx context.Context, sql string, pageSize uint32, pageToken string) error {
 	resp, err := s.db.ExecuteTx(ctx, &osmiav1.ExecuteTxRequest{
-		Statements: []*osmiav1.SqlStep{{Sql: sql}},
+		Statements: []*osmiav1.SqlStep{{Sql: sql, PageSize: pageSize, PageToken: pageToken}},
 		Tenant:     s.opts.tenant,
 		Tag:        s.opts.tag,
 	})
@@ -242,25 +411,33 @@ func (s *session) execute(ctx context.Context, sql string) error {
 	if len(resp.GetResults()) != 1 {
 		return &statementError{err: fmt.Errorf("the server returned %d results for one statement", len(resp.GetResults()))}
 	}
-	return s.writeStep(resp.GetResults()[0])
+	_, err = s.writeStep(resp.GetResults()[0], true)
+	return err
 }
 
 // writeStep writes the result of one statement: its rows, or its count when
 // it returns no rows.
-func (s *session) writeStep(r *osmiav1.StepResult) error {
+func (s *session) writeStep(r *osmiav1.StepResult, writeEmpty bool) (pageResult, error) {
 	cols := r.GetRows().GetColumns()
 	if len(cols) == 0 {
-		return s.out.count(r.GetCount())
+		return pageResult{wroteCount: true}, s.out.count(r.GetCount())
 	}
 	if err := s.out.columns(cols); err != nil {
-		return err
+		return pageResult{}, err
 	}
-	for _, row := range r.GetRows().GetRows() {
+	rows := r.GetRows().GetRows()
+	for _, row := range rows {
 		if err := s.out.row(row.GetValues()); err != nil {
-			return err
+			return pageResult{}, err
 		}
 	}
-	return s.out.end()
+	res := pageResult{cols: cols, rows: len(rows)}
+	if res.rows > 0 || writeEmpty {
+		if err := s.out.end(); err != nil {
+			return pageResult{}, err
+		}
+	}
+	return res, nil
 }
 
 // rpcError returns the error of a call for a person: the reason, the code,
