@@ -985,7 +985,7 @@ func (mv *MultiView) scanMerged(shards []*shardSnap, lower, upper []byte, fn fun
 
 	chs := make([]chan scanChunk, len(shards))
 	for i, sn := range shards {
-		ch := make(chan scanChunk, 1)
+		ch := make(chan scanChunk)
 		chs[i] = ch
 		wg.Add(1)
 		go func(s *shardSnap, out chan<- scanChunk) {
