@@ -21,6 +21,20 @@ message Entry {
   // The absolute writes of the entry, in the order in which the State Machine
   // applies them.
   repeated Effect effects = 2;
+  // The Meta catalog version synced by this entry on a Data Shard, or 0 on
+  // Meta entries where catalog mutations advance the version to the entry LSN.
+  //
+  // Skip: an old binary that skips this field applies the same mutations to
+  // the KV and Stream layers, because the field only carries catalog version
+  // metadata for AppliedRecord.
+  uint64 catalog_version = 3;
+  // The ShardMap epoch under which the leader built this entry, or 0 when
+  // unset.
+  //
+  // Skip: an old binary that skips this field applies the same mutations to
+  // the KV and Stream layers, because the State Machine never alters state
+  // from shard_map_epoch.
+  uint64 shard_map_epoch = 4;
 }
 
 // Effect is one absolute write. A build that finds a kind that it does not

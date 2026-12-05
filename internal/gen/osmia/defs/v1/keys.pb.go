@@ -149,9 +149,10 @@ type KeyKind struct {
 	// The encoding of each part, in the order of parts:
 	//   "uint"          an unsigned integer, such as an object ID
 	//   "string"        a string
-	//   "tenant"        a tenant ID, which is empty for no tenant
-	//   "table_tenant"  a tenant ID that the key has only when its table has
-	//                   a tenant column
+	//   "tenant"        a 2-byte bucket ID and a tenant ID, or the no-bucket
+	//                   marker for no tenant
+	//   "table_tenant"  a 2-byte bucket ID and a tenant ID that the key has only
+	//                   when its table has a tenant column
 	//   "opaque"        bytes that this list does not describe
 	// The parts with the encoding "opaque" come after all the others. The
 	// generated code builds and reads the parts before them.

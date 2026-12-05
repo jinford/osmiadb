@@ -1,10 +1,12 @@
 package access
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/format/keyspace"
@@ -113,7 +115,10 @@ func TestTheSizeOfATableCountsEachKeyOfTheTable(t *testing.T) {
 			got[id] = s
 			return nil
 		})
-		if err != nil || !maps.Equal(got, tenants) || !slices.IsSorted(order) {
+		inKeyOrder := slices.IsSortedFunc(order, func(a, b string) int {
+			return cmp.Or(cmp.Compare(keyspace.BucketOf(a), keyspace.BucketOf(b)), strings.Compare(a, b))
+		})
+		if err != nil || !maps.Equal(got, tenants) || !inKeyOrder {
 			t.Errorf("TenantSizes = %v in the order %q, %v, want %v", got, order, err, tenants)
 		}
 		var one []string

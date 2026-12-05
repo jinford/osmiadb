@@ -17,6 +17,13 @@ type Entry struct {
 	// LeaderTime is the time of the leader for the entry. The leader times of
 	// the entries in LSN order do not go back.
 	LeaderTime time.Time
+	// CatalogVersion is the Meta catalog version carried by a Data Shard
+	// entry, or 0 on Meta entries where catalog mutations advance the catalog
+	// version to the entry LSN.
+	CatalogVersion LSN
+	// ShardMapEpoch is the ShardMap epoch under which the leader built the
+	// entry, or 0 when unset.
+	ShardMapEpoch uint64
 	// Mutations are the absolute writes of the entry, in the order in which the
 	// State Machine applies them.
 	Mutations []Mutation

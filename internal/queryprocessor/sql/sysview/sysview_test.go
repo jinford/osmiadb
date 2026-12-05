@@ -370,11 +370,13 @@ func TestTheTenantsOfATableAddUpToTheTable(t *testing.T) {
 		t.Errorf("the sizes of the tenants of accounts add up to %d bytes, and the table has %d", sum, total.Bytes)
 	}
 	got := read(t, systemviews.TableTenants, s.context(t, ""))
-	if len(got) != 2 || !strings.HasPrefix(got[0], "'public' | 'accounts' | 'a' | 2 | ") || !strings.HasPrefix(got[1], "'public' | 'accounts' | 'b' | 1 | ") {
+	sorted := slices.Clone(got)
+	slices.Sort(sorted)
+	if len(sorted) != 2 || !strings.HasPrefix(sorted[0], "'public' | 'accounts' | 'a' | 2 | ") || !strings.HasPrefix(sorted[1], "'public' | 'accounts' | 'b' | 1 | ") {
 		t.Errorf("system.table_tenants has the rows %q, want the tenant a with 2 rows and b with 1", got)
 	}
-	if one := read(t, systemviews.TableTenants, s.context(t, "a")); !slices.Equal(one, got[:1]) {
-		t.Errorf("the tenant a sees the rows %q of system.table_tenants, want %q", one, got[:1])
+	if one := read(t, systemviews.TableTenants, s.context(t, "a")); !slices.Equal(one, sorted[:1]) {
+		t.Errorf("the tenant a sees the rows %q of system.table_tenants, want %q", one, sorted[:1])
 	}
 	if none := read(t, systemviews.TableTenants, s.context(t, "c")); len(none) != 0 {
 		t.Errorf("a tenant with no row sees the rows %q of system.table_tenants, want none", none)

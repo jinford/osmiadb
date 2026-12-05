@@ -56,9 +56,8 @@ type record struct {
 	// lsn is the LSN of the entry, and leaderTime is its leader time.
 	lsn        logentry.LSN
 	leaderTime time.Time
-	// catalog is the catalog version of the state: the LSN of the last
-	// entry up to lsn that changed the catalog. It is 0 when no entry did,
-	// and after a start from a record that has no catalog version.
+	// catalog is the catalog version of the state: the Meta LSN of the last
+	// catalog change reflected in this state, or 0 when none was recorded.
 	catalog logentry.LSN
 }
 
@@ -114,9 +113,6 @@ func decodeRecord(data []byte) (record, error) {
 	}
 	if err := msg.GetLeaderTime().CheckValid(); err != nil {
 		return record{}, diskerr.Corrupted(fmt.Errorf("the applied record of the table / state layer at LSN %d has no valid leader time: %w", msg.GetLsn(), err))
-	}
-	if msg.GetCatalogVersion() > msg.GetLsn() {
-		return record{}, diskerr.Corrupted(fmt.Errorf("the applied record of the table / state layer at LSN %d has the catalog version %d, after its LSN", msg.GetLsn(), msg.GetCatalogVersion()))
 	}
 	return record{lsn: logentry.LSN(msg.GetLsn()), leaderTime: msg.GetLeaderTime().AsTime(), catalog: logentry.LSN(msg.GetCatalogVersion())}, nil
 }

@@ -21,7 +21,7 @@ func TestGeneratesTheTagAndTheEndOfEachKind(t *testing.T) {
 		`= Kind{f: fields{name: "table_row", tag: "\x01", end: "\x02", catalog: false}}`,
 		`= Kind{f: fields{name: "index_entry", tag: "\x02\xff", end: "\x03", catalog: false}}`,
 		`= Kind{f: fields{name: "descriptor", tag: "\b", end: "\t", catalog: true}}`,
-		"var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, ClusterState, StreamEnd, ColumnarPart, ColumnarTombstone}",
+		"var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, ClusterState, StreamEnd, ColumnarPart, ColumnarTombstone, ShardMap}",
 	} {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q:\n%s", line, src)
@@ -184,7 +184,7 @@ func TestGeneratesTheCodecsOfEachKind(t *testing.T) {
 		// A kind that always has a tenant ID has no flag for it.
 		"func DecodeIdempotencyKeyPrefix(key []byte) (tenant Tenant, rest []byte, err error) {",
 		"func Group(key []byte) int {",
-		"\tcase keys.IdempotencyKey:\n\t\t_, rest, err = keyenc.DecodeTenantID(key[tag:])",
+		"\tcase keys.IdempotencyKey:\n\t\t_, rest, err = decodeTenant(key[tag:])",
 	} {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q", line)

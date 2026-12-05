@@ -39,6 +39,17 @@ func TestEncodeEntryAndDecodeEntryKeepTheEntry(t *testing.T) {
 			logentry.TableDeleteRange{Lower: []byte("k3"), Upper: []byte("k4")},
 			logentry.StreamAppend{Stream: 7, Position: 3, Events: [][]byte{[]byte("e1"), []byte("e2")}},
 		}}},
+		{"with catalog version and shard map epoch", logentry.Entry{
+			LeaderTime:     t0,
+			CatalogVersion: 99,
+			ShardMapEpoch:  7,
+			Mutations:      []logentry.Mutation{logentry.TablePut{Key: []byte("k1"), Value: []byte("v1")}},
+		}},
+		{"with max catalog version and shard map epoch", logentry.Entry{
+			LeaderTime:     t0,
+			CatalogVersion: ^logentry.LSN(0),
+			ShardMapEpoch:  ^uint64(0),
+		}},
 		{"a range deletion from the empty key", logentry.Entry{LeaderTime: t0, Mutations: []logentry.Mutation{
 			logentry.TableDeleteRange{Upper: []byte{0}},
 		}}},
@@ -53,7 +64,7 @@ func TestEncodeEntryAndDecodeEntryKeepTheEntry(t *testing.T) {
 				t.Fatalf("DecodeEntry: %v", err)
 			}
 			e.LSN = 42
-			if !got.LeaderTime.Equal(e.LeaderTime) || got.LSN != e.LSN || !reflect.DeepEqual(got.Mutations, e.Mutations) {
+			if !got.LeaderTime.Equal(e.LeaderTime) || got.LSN != e.LSN || got.CatalogVersion != e.CatalogVersion || got.ShardMapEpoch != e.ShardMapEpoch || !reflect.DeepEqual(got.Mutations, e.Mutations) {
 				t.Errorf("DecodeEntry(EncodeEntry(e)) = %+v, want %+v", got, e)
 			}
 		})

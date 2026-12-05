@@ -217,3 +217,113 @@ func TestARecordOfAnOlderBuildStartsAtTheCatalogVersion0(t *testing.T) {
 		t.Errorf("after an entry that writes the catalog at LSN 7, the catalog version is %d, want 7", m.CatalogVersion())
 	}
 }
+
+// TestDataShardEntryCatalogVersionPropagationAndRecovery checks that a Data
+// Shard entry carrying CatalogVersion > 0 sets AppliedRecord.catalog_version
+// and Machine.CatalogVersion() to entry.CatalogVersion (including when
+// entry.CatalogVersion > local LSN or when the entry carries synced catalog
+// mutations), preserves it across subsequent entries with CatalogVersion == 0,
+// and restores it across checkpoint recovery and log replay.
+func TestDataShardEntryCatalogVersionPropagationAndRecovery(t *testing.T) {
+	fsys := vfs.NewMem()
+	m := openMachine(t, fsys, smallSegments)
+
+	entries := []struct {
+		e    logentry.Entry
+		want logentry.LSN
+	}{
+		// Synced catalog from Meta LSN 50 arrives at Data Shard LSN 1 (> local LSN)
+		// with catalog mutations: entry.CatalogVersion wins over local LSN 1.
+		{
+			e: logentry.Entry{
+				LeaderTime:     t0,
+				CatalogVersion: 50,
+				ShardMapEpoch:  1,
+				Mutations:      []logentry.Mutation{put(descriptorKey, "v50")},
+			},
+			want: 50,
+		},
+		// Normal Data Shard write with CatalogVersion == 0 preserves 50.
+		{
+			e: logentry.Entry{
+				LeaderTime:    t0.Add(time.Second),
+				ShardMapEpoch: 1,
+				Mutations:     []logentry.Mutation{put(rowKey, "r1")},
+			},
+			want: 50,
+		},
+		// Explicit CatalogVersion > 0 on a data entry updates CatalogVersion to 75.
+		{
+			e: logentry.Entry{
+				LeaderTime:     t0.Add(2 * time.Second),
+				CatalogVersion: 75,
+				ShardMapEpoch:  2,
+				Mutations:      []logentry.Mutation{put(rowKey, "r2")},
+			},
+			want: 75,
+		},
+	}
+
+	var encoded [][]byte
+	for i, tc := range entries {
+		lsn := logentry.LSN(i + 1)
+		data := mustEncode(t, tc.e)
+		encoded = append(encoded, data)
+		if err := m.Apply(lsn, data); err != nil {
+			t.Fatalf("Apply(%d): %v", lsn, err)
+		}
+		if got := m.CatalogVersion(); got != tc.want {
+			t.Errorf("after Apply(%d), Machine.CatalogVersion() = %d, want %d", lsn, got, tc.want)
+		}
+		v := view(t, m)
+		if v.LSN() != lsn || v.CatalogVersion() != tc.want {
+			t.Errorf("after Apply(%d), View = (LSN %d, CatalogVersion %d), want (%d, %d)", lsn, v.LSN(), v.CatalogVersion(), lsn, tc.want)
+		}
+		closeView(t, v)
+	}
+
+	// Checkpoint at LSN 3 (CatalogVersion 75) and reopen.
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	reopened := openMachine(t, fsys, smallSegments)
+	v := view(t, reopened)
+	if reopened.AppliedLSN() != 3 || reopened.CatalogVersion() != 75 || v.LSN() != 3 || v.CatalogVersion() != 75 {
+		t.Errorf("after reopen: Machine=(%d, %d) View=(%d, %d), want (3, 75)", reopened.AppliedLSN(), reopened.CatalogVersion(), v.LSN(), v.CatalogVersion())
+	}
+	closeView(t, v)
+
+	// Replay an entry after checkpoint recovery with a new CatalogVersion.
+	lsn4 := mustEncode(t, logentry.Entry{
+		LeaderTime:     t0.Add(3 * time.Second),
+		CatalogVersion: 120,
+		ShardMapEpoch:  2,
+		Mutations:      []logentry.Mutation{put(descriptorKey, "v120")},
+	})
+	if err := reopened.Apply(4, lsn4); err != nil {
+		t.Fatalf("Apply(4): %v", err)
+	}
+	if reopened.CatalogVersion() != 120 {
+		t.Errorf("after replay Apply(4), CatalogVersion() = %d, want 120", reopened.CatalogVersion())
+	}
+	v = view(t, reopened)
+	if v.LSN() != 4 || v.CatalogVersion() != 120 {
+		t.Errorf("after replay Apply(4), View = (%d, %d), want (4, 120)", v.LSN(), v.CatalogVersion())
+	}
+	closeView(t, v)
+
+	// Fresh replay of all 4 entries into a new Machine yields identical state
+	// and CatalogVersion.
+	replayed := openMachine(t, vfs.NewMem(), smallSegments)
+	for i, data := range append(encoded, lsn4) {
+		if err := replayed.Apply(logentry.LSN(i+1), data); err != nil {
+			t.Fatalf("replay Apply(%d): %v", i+1, err)
+		}
+	}
+	if replayed.CatalogVersion() != reopened.CatalogVersion() {
+		t.Errorf("replayed CatalogVersion = %d, want %d", replayed.CatalogVersion(), reopened.CatalogVersion())
+	}
+	if d1, d2 := digest(t, replayed), digest(t, reopened); d1 != d2 {
+		t.Errorf("replayed digest %s != checkpoint+replay digest %s", d1, d2)
+	}
+}

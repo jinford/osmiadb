@@ -2,17 +2,20 @@ package harness
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
 	"github.com/osmiadb/osmia/internal/metrics"
 	"github.com/osmiadb/osmia/internal/node"
@@ -83,11 +86,25 @@ const (
 	purgeCostScans     = 200
 )
 
+// purgeTenants holds 2*purgeCostGaps+1 deterministic tenant names sorted in
+// KV key order (bucket_id, tenant_id), so even indices are kept tenants and
+// odd indices are gap tenants strictly between two kept tenants.
+var purgeTenants = func() []string {
+	names := make([]string, 2*purgeCostGaps+1)
+	for i := range names {
+		names[i] = fmt.Sprintf("k%02d", i)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(keyspace.BucketOf(a), keyspace.BucketOf(b)), strings.Compare(a, b))
+	})
+	return names
+}()
+
 // purgeKept returns the name of the tenant i that stays, and purgeGap the
-// name of the tenant i, from 1, that the measure purges. The names sort as
-// k00 k00g k01 k01g ... in the order of the keys.
-func purgeKept(i int) string { return fmt.Sprintf("k%02d", i) }
-func purgeGap(i int) string  { return fmt.Sprintf("k%02dg", i-1) }
+// name of the tenant i, from 1, that the measure purges. The names alternate
+// purgeKept(0), purgeGap(1), purgeKept(1), ... in the order of the keys.
+func purgeKept(i int) string { return purgeTenants[2*i] }
+func purgeGap(i int) string  { return purgeTenants[2*i-1] }
 
 // measuredTenant is the tenant whose reads the measure times, in the second
 // data file.

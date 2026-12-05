@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package internal.v1;
+
+// ShardMap is the value of the shard_map key: the shard placement map at one
+// epoch. Every virtual bucket in [0, 1024) belongs to one range, and each
+// pinned tenant overrides bucket routing.
+message ShardMap {
+  // Monotonically increasing placement epoch, starting at 1.
+  uint64 epoch = 1;
+  // Sorted, contiguous, non-overlapping half-open bucket ranges covering
+  // [0, 1024).
+  repeated BucketRange ranges = 2;
+  // Explicit tenant-to-shard pins, sorted by tenant_id when marshaled.
+  repeated TenantPin pins = 3;
+}
+
+// BucketRange maps a half-open range of virtual buckets [start, end) to one
+// Data Shard.
+message BucketRange {
+  uint32 start = 1;
+  uint32 end = 2;
+  string shard_id = 3;
+}
+
+// TenantPin pins one tenant ID to a dedicated Data Shard.
+message TenantPin {
+  string tenant_id = 1;
+  string shard_id = 2;
+}
