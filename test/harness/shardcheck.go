@@ -435,6 +435,7 @@ func CheckCatalogSync(frames []commitlog.FrameEntry, ops []Op) []Violation {
 		ended   int
 		isDrop  bool
 		ok      bool
+		unknown bool
 	}
 	var ddls []ddlEvent
 	for _, op := range ops {
@@ -466,6 +467,7 @@ func CheckCatalogSync(frames []commitlog.FrameEntry, ops []Op) []Violation {
 						ended:   op.Ended,
 						isDrop:  true,
 						ok:      op.Outcome == OK || op.Outcome == Unknown,
+						unknown: op.Outcome == Unknown,
 					})
 				}
 			}
@@ -523,11 +525,9 @@ func CheckCatalogSync(frames []commitlog.FrameEntry, ops []Op) []Violation {
 				if d.life != op.Request.Life || d.table != tname || !d.isDrop || !d.ok {
 					continue
 				}
-				if d.ended >= latestCreateInvoked && d.invoked <= op.Ended {
-					droppedSinceCreate = true
-					break
-				}
-				if d.ended < 0 && d.invoked <= op.Ended {
+				// An unknown DROP TABLE may still run on the server after the client stopped waiting,
+				// so its end index is not an upper bound on when it commits.
+				if (d.unknown || d.ended < 0 || d.ended >= latestCreateInvoked) && d.invoked <= op.Ended {
 					droppedSinceCreate = true
 					break
 				}

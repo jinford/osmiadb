@@ -655,6 +655,15 @@ func TestShardMetricsAndAggregationAcrossTenShards(t *testing.T) {
 	}, nil, nil); err != nil {
 		t.Fatalf("select m: %v", err)
 	}
+	// Warm every shard's flushed data files into the shared KV pool before
+	// scraping /metrics so post-flush invariant scans in test-only builds do
+	// not open a new file or cache a new block between /metrics and Pool.Stats().
+	for _, sh := range n.shards {
+		tables, _ := sh.machine.Layers()
+		if err := tables.Scan(nil, nil, func(_, _ []byte) error { return nil }); err != nil {
+			t.Fatalf("scan shard %q tables: %v", sh.id, err)
+		}
+	}
 	lines = scrapeMetricLines(t, reg)
 
 	// Verify single-pool KV metrics match Pool.Stats() directly rather than
