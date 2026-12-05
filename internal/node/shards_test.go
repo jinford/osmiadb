@@ -266,9 +266,9 @@ func TestSchemaLeaseWaitsForAllDataShardsBeforeNextDDL(t *testing.T) {
 			t.Fatalf("expected DDL=true in TxMeta")
 		}
 
-		v1 := logentry.LSN(n.meta.appliedCatalog.Load())
+		v1 := n.meta.catalogVersion()
 		for _, sh := range n.dataShards {
-			if got := logentry.LSN(sh.appliedCatalog.Load()); got >= v1 {
+			if got := sh.catalogVersion(); got >= v1 {
 				t.Fatalf("data shard %q unexpectedly synced eagerly to %d >= %d right after DDL V_1", sh.id, got, v1)
 			}
 		}
@@ -286,7 +286,7 @@ func TestSchemaLeaseWaitsForAllDataShardsBeforeNextDDL(t *testing.T) {
 		})
 		synctest.Wait()
 
-		if got := logentry.LSN(n.meta.appliedCatalog.Load()); got != v1 {
+		if got := n.meta.catalogVersion(); got != v1 {
 			<-blockedShard.syncGate
 			_ = calls.Wait()
 			t.Fatalf("meta advanced to %d while shard_3 was held below %d", got, v1)
@@ -297,7 +297,7 @@ func TestSchemaLeaseWaitsForAllDataShardsBeforeNextDDL(t *testing.T) {
 			t.Fatalf("CREATE TABLE t2: %v", err)
 		}
 		for _, sh := range n.dataShards {
-			if got := logentry.LSN(sh.appliedCatalog.Load()); got < v1 {
+			if got := sh.catalogVersion(); got < v1 {
 				t.Fatalf("after V_2 commit, data shard %q catalog = %d < v1 (%d)", sh.id, got, v1)
 			}
 		}
@@ -587,13 +587,20 @@ func TestShardMetricsAndAggregationAcrossTenShards(t *testing.T) {
 
 	// Perform a DDL on Meta without hitting any Data Shard yet, so Data Shards
 	// show lag = 1 and local catalog version stays behind meta.
-	if _, err := lead.ExecuteTx(t.Context(), tenant.ID{}, []queryprocessor.Step{
+	_, ddlMeta, err := lead.ExecuteTxMeta(t.Context(), tenant.ID{}, []queryprocessor.Step{
 		{SQL: "CREATE TABLE m (id INT64, tn STRING, PRIMARY KEY (id)) TENANT BY tn"},
-	}, nil, nil); err != nil {
+	}, nil, nil)
+	if err != nil {
 		t.Fatalf("CREATE TABLE m: %v", err)
 	}
+	if !ddlMeta.DDL || ddlMeta.CatalogVersion == 0 {
+		t.Fatalf("unexpected DDL TxMeta: %+v", ddlMeta)
+	}
+	if got := n.meta.catalogVersion(); got != ddlMeta.CatalogVersion {
+		t.Fatalf("meta catalogVersion = %d, want %d from TxMeta", got, ddlMeta.CatalogVersion)
+	}
 
-	metaVer := n.meta.appliedCatalog.Load()
+	metaVer := ddlMeta.CatalogVersion
 	lines := scrapeMetricLines(t, reg)
 	if got := lines[`osmia_shards{role="leader"}`]; got != `osmia_shards{role="leader"} 10` {
 		t.Errorf("got %q, want 10 leader shards", got)
@@ -678,14 +685,14 @@ func TestShardMetricsAndAggregationAcrossTenShards(t *testing.T) {
 	}
 
 	// Non-catalog entries on Meta do not inflate osmia_catalog_sync_lag_versions.
-	lagBefore := n.syncer.LagVersions(logentry.LSN(n.byID["shard_0"].appliedCatalog.Load()), logentry.LSN(n.meta.appliedCatalog.Load()))
+	lagBefore := n.syncer.LagVersions(n.byID["shard_0"].catalogVersion(), n.meta.catalogVersion())
 	snap := n.meta.log.CommittedLSN()
 	smKey := keyspace.ShardMapKey()
 	ans, err := n.meta.adj.Commit(t.Context(), commitrequest.Request{
 		Snapshot:  snap,
 		Writes:    []commitrequest.Range{commitrequest.Point(smKey)},
 		Mutations: []logentry.Mutation{logentry.TablePut{Key: bytes.Clone(smKey), Value: mustMarshalDefaultMap(t)}},
-		Catalog:   logentry.LSN(n.meta.appliedCatalog.Load()),
+		Catalog:   n.meta.catalogVersion(),
 	})
 	if err != nil {
 		t.Fatalf("commit non-catalog meta entry: %v", err)
@@ -697,7 +704,7 @@ func TestShardMetricsAndAggregationAcrossTenShards(t *testing.T) {
 	if err := waitShardApplied(t.Context(), n.meta); err != nil {
 		t.Fatalf("wait meta apply: %v", err)
 	}
-	lagAfterNonCatalog := n.syncer.LagVersions(logentry.LSN(n.byID["shard_0"].appliedCatalog.Load()), logentry.LSN(n.meta.appliedCatalog.Load()))
+	lagAfterNonCatalog := n.syncer.LagVersions(n.byID["shard_0"].catalogVersion(), n.meta.catalogVersion())
 	if lagAfterNonCatalog != lagBefore {
 		t.Errorf("LagVersions changed after non-catalog Meta write: got %d, want %d", lagAfterNonCatalog, lagBefore)
 	}
@@ -708,7 +715,7 @@ func TestShardMetricsAndAggregationAcrossTenShards(t *testing.T) {
 	}
 	// After DDL #2 finishes, every Data Shard was caught up to V1 by the schema
 	// lease, so lag relative to V2 is 1 (not raw Meta LSN delta >= 2).
-	if got := n.syncer.LagVersions(logentry.LSN(n.byID["shard_0"].appliedCatalog.Load()), logentry.LSN(n.meta.appliedCatalog.Load())); got != 1 {
+	if got := n.syncer.LagVersions(n.byID["shard_0"].catalogVersion(), n.meta.catalogVersion()); got != 1 {
 		t.Errorf("LagVersions after DDL #2 = %d, want 1", got)
 	}
 }
@@ -749,9 +756,9 @@ func TestCatalogSyncerDoesNotCommitDuplicateCatalogVersionAfterCanceledWait(t *t
 		t.Fatalf("CREATE TABLE items: %v", err)
 	}
 
-	v1 := logentry.LSN(n.meta.appliedCatalog.Load())
+	v1 := n.meta.catalogVersion()
 	if v1 == 0 {
-		t.Fatal("meta appliedCatalog = 0 after DDL, want > 0")
+		t.Fatal("meta catalogVersion = 0 after DDL, want > 0")
 	}
 
 	if err := n.syncer.SyncShardsTo(t.Context(), v1, "shard_0"); err != nil {

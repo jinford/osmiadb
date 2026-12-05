@@ -12,6 +12,7 @@ import (
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/format/shardmap"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
@@ -885,4 +886,65 @@ func TestMatchCrossTenantInFindsWideWindowPivotMatch(t *testing.T) {
 	if bogusMatched {
 		t.Fatal("matchCrossTenantIn returned true for nonexistent row, want false")
 	}
+}
+
+func TestMergeShardLayersPendingDropVsOrphanRows(t *testing.T) {
+	m := scriptState(t)
+	tbl := tableOf(t, m, "t0")
+	descKey := string(catalog.DescriptorKey(tbl.ID))
+	nameKey := string(catalog.NameKey(catalog.PublicID, "t0"))
+	rowSpan := access.RowSpan(tbl.ID)
+	var rowKey, rowVal string
+	for k, v := range m.Tables {
+		if rowSpan.Contains([]byte(k)) {
+			rowKey, rowVal = k, v
+			break
+		}
+	}
+	if rowKey == "" {
+		t.Fatal("no row key found for t0 in scriptState")
+	}
+
+	metaTables := map[string]string{}
+	for k, v := range m.Tables {
+		if isCatalogKey([]byte(k)) && k != descKey && k != nameKey {
+			metaTables[k] = v
+		}
+	}
+
+	// Case 1: meta dropped t0, shard_1 still holds t0's descriptor and row.
+	shard1PendingDrop := map[string]string{
+		descKey: m.Tables[descKey],
+		rowKey:  rowVal,
+	}
+	merged, mergeVs := mergeShardLayers(map[string]Model{
+		shardmap.MetaID: {Tables: metaTables},
+		"shard_1":       {Tables: shard1PendingDrop},
+	})
+	if len(mergeVs) > 0 {
+		t.Fatalf("unexpected merge violations for pending drop: %+v", mergeVs)
+	}
+	if _, ok := merged.Tables[rowKey]; ok {
+		t.Fatalf("pending-drop row %x was not excluded from merged tables", []byte(rowKey))
+	}
+	if vs := CheckState(merged); len(vs) > 0 {
+		t.Fatalf("expected 0 CheckState violations for pending drop, got: %+v", vs)
+	}
+
+	// Case 2: neither meta nor shard_1 has t0's descriptor, so the row is an orphan.
+	shard1Orphan := map[string]string{
+		rowKey: rowVal,
+	}
+	mergedOrphan, mergeVs := mergeShardLayers(map[string]Model{
+		shardmap.MetaID: {Tables: metaTables},
+		"shard_1":       {Tables: shard1Orphan},
+	})
+	if len(mergeVs) > 0 {
+		t.Fatalf("unexpected merge violations for orphan check: %+v", mergeVs)
+	}
+	if _, ok := mergedOrphan.Tables[rowKey]; !ok {
+		t.Fatalf("orphan row %x was wrongly excluded from merged tables", []byte(rowKey))
+	}
+	orphanVs := CheckState(mergedOrphan)
+	stateReports(t, orphanVs, "which has no descriptor:")
 }

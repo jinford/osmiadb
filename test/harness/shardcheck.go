@@ -15,6 +15,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/node"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
@@ -52,7 +53,8 @@ func mergeShardLayers(byShard map[string]Model) (Model, []Violation) {
 		Streams: map[logentry.StreamID][]string{},
 	}
 	var vs []Violation
-	if meta, ok := byShard[shardmap.MetaID]; ok {
+	meta, hasMeta := byShard[shardmap.MetaID]
+	if hasMeta {
 		for k, v := range meta.Tables {
 			kb := []byte(k)
 			if isCatalogKey(kb) || bytes.HasPrefix(kb, keys.ShardMap.Tag()) || bytes.HasPrefix(kb, keys.IdempotencyKey.Tag()) {
@@ -72,9 +74,34 @@ func mergeShardLayers(byShard map[string]Model) (Model, []Violation) {
 		if !ok {
 			continue
 		}
+		// Under asynchronous catalog sync, a Data Shard may still hold rows
+		// for a table whose drop committed on meta before syncing to that
+		// shard; skip those pending-drop spans in merged state validation
+		// while still surfacing genuine orphan rows missing from both meta
+		// and the Data Shard.
+		var pendingDropSpans []keyspace.Span
+		if hasMeta {
+			for k := range m.Tables {
+				kb := []byte(k)
+				if !bytes.HasPrefix(kb, keys.Descriptor.Tag()) {
+					continue
+				}
+				if _, onMeta := meta.Tables[k]; onMeta {
+					continue
+				}
+				id, err := catalog.DecodeDescriptorKey(kb)
+				if err != nil {
+					continue
+				}
+				pendingDropSpans = append(pendingDropSpans, access.TableSpans(id)...)
+			}
+		}
 		for k, v := range m.Tables {
 			kb := []byte(k)
 			if isCatalogKey(kb) || bytes.HasPrefix(kb, keys.ShardMap.Tag()) {
+				continue
+			}
+			if slices.ContainsFunc(pendingDropSpans, func(sp keyspace.Span) bool { return sp.Contains(kb) }) {
 				continue
 			}
 			if prev, dup := dataOwner[k]; dup {

@@ -148,12 +148,12 @@ func (n *Node) oldestSnapshotAge() time.Duration {
 
 func (n *Node) shardMetrics() metrics.Shards {
 	epoch := n.router.currentMap().Epoch
-	metaVer := n.meta.appliedCatalog.Load()
-	var localVer uint64
+	metaVer := n.meta.catalogVersion()
+	var localVer logentry.LSN
 	if len(n.dataShards) > 0 {
-		localVer = n.dataShards[0].appliedCatalog.Load()
+		localVer = n.dataShards[0].catalogVersion()
 		for _, sh := range n.dataShards[1:] {
-			localVer = min(localVer, sh.appliedCatalog.Load())
+			localVer = min(localVer, sh.catalogVersion())
 		}
 	}
 	epochs := make([]metrics.ShardEpoch, len(n.shards))
@@ -162,10 +162,9 @@ func (n *Node) shardMetrics() metrics.Shards {
 	}
 	lags := make([]metrics.ShardCatalogLag, len(n.dataShards))
 	for i, sh := range n.dataShards {
-		cur := sh.appliedCatalog.Load()
 		lags[i] = metrics.ShardCatalogLag{
 			ShardID: sh.id,
-			Lag:     n.syncer.LagVersions(logentry.LSN(cur), logentry.LSN(metaVer)),
+			Lag:     n.syncer.LagVersions(sh.catalogVersion(), metaVer),
 		}
 	}
 	return metrics.Shards{
@@ -173,8 +172,8 @@ func (n *Node) shardMetrics() metrics.Shards {
 		FollowerShards:      0,
 		LearnerShards:       0,
 		SplitInProgress:     0,
-		MetaCatalogVersion:  metaVer,
-		LocalCatalogVersion: localVer,
+		MetaCatalogVersion:  uint64(metaVer),
+		LocalCatalogVersion: uint64(localVer),
 		ShardEpochs:         epochs,
 		CatalogSyncLags:     lags,
 	}

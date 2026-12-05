@@ -369,13 +369,18 @@ func readAllCommits(ctx context.Context, disk vfs.FS, removed string) (_ []Commi
 	}); err != nil {
 		return nil, nil, nil, fmt.Errorf("scan frames of the crash scenario: %w", err)
 	}
+	shardFrames, err := bucketFramesByShard(frames)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	byShard := make(map[string][]Commit, len(node.AllShardIDs()))
 	for _, sid := range node.AllShardIDs() {
-		c := &collector{}
-		if err := cl.ScanShard(ctx, sid, c.Apply); err != nil {
-			return nil, nil, nil, fmt.Errorf("read the committed entries of shard %q of the crash scenario: %w", sid, err)
+		sfs := shardFrames[sid]
+		commits := make([]Commit, len(sfs))
+		for i, fe := range sfs {
+			commits[i] = Commit{LSN: fe.LSN, Data: append([]byte(nil), fe.Data...)}
 		}
-		byShard[sid] = c.commits
+		byShard[sid] = commits
 	}
 	globalCommits, _, _, _, err := buildEpochCommits(frames)
 	if err != nil {

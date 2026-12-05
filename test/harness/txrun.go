@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/format/shardmap"
 	"github.com/osmiadb/osmia/internal/journal/commitlog"
 	"github.com/osmiadb/osmia/internal/node"
@@ -376,6 +377,10 @@ func readMultiCommits(ctx context.Context, walDir, removed, into string) (_ *mul
 	}); err != nil {
 		return nil, fmt.Errorf("scan frames of the copy of the CommitLog: %w", err)
 	}
+	shardFrames, err := bucketFramesByShard(frames)
+	if err != nil {
+		return nil, err
+	}
 	byShard := make(map[string]*shardReadBack, len(node.AllShardIDs()))
 	for _, sid := range node.AllShardIDs() {
 		m, merr := newMachine()
@@ -383,7 +388,17 @@ func readMultiCommits(ctx context.Context, walDir, removed, into string) (_ *mul
 			return nil, merr
 		}
 		t := &tap{m: m.Machine, applied: m.AppliedLSN()}
-		scErr := cl.ScanShard(ctx, sid, t.Apply)
+		var scErr error
+		for _, fe := range shardFrames[sid] {
+			if err := ctx.Err(); err != nil {
+				scErr = err
+				break
+			}
+			if err := t.Apply(fe.LSN, fe.Data); err != nil {
+				scErr = err
+				break
+			}
+		}
 		var st State
 		var ly Model
 		if scErr == nil {
@@ -406,4 +421,17 @@ func readMultiCommits(ctx context.Context, walDir, removed, into string) (_ *mul
 		}
 	}
 	return &multiReadBack{frames: frames, byShard: byShard}, nil
+}
+
+func bucketFramesByShard(frames []commitlog.FrameEntry) (map[string][]commitlog.FrameEntry, error) {
+	byShard := make(map[string][]commitlog.FrameEntry, len(node.AllShardIDs()))
+	for _, fe := range frames {
+		list := byShard[fe.ShardID]
+		want := logentry.LSN(len(list) + 1)
+		if fe.LSN != want {
+			return nil, fmt.Errorf("shard %q frame has LSN %d, want contiguous LSN %d", fe.ShardID, fe.LSN, want)
+		}
+		byShard[fe.ShardID] = append(list, fe)
+	}
+	return byShard, nil
 }

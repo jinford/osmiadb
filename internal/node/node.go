@@ -109,16 +109,19 @@ type Options struct {
 }
 
 type shardUnit struct {
-	id             string
-	log            journal.Log
-	machine        *statemachine.Machine
-	applyMu        sync.Mutex
-	saved          logentry.LSN
-	appliedCatalog atomic.Uint64
-	syncGate       chan struct{}
-	node           *Node
-	adj            *adjudicator.Adjudicator
-	proc           *queryprocessor.Processor
+	id       string
+	log      journal.Log
+	machine  *statemachine.Machine
+	applyMu  sync.Mutex
+	saved    logentry.LSN
+	syncGate chan struct{}
+	node     *Node
+	adj      *adjudicator.Adjudicator
+	proc     *queryprocessor.Processor
+}
+
+func (sh *shardUnit) catalogVersion() logentry.LSN {
+	return sh.machine.Views().CatalogVersion()
 }
 
 // Node is a multi-shard node. Open returns it.
@@ -231,36 +234,61 @@ func Open(o Options) (*Node, error) {
 		return cause
 	}
 
+	logs := make([]*commitlog.ShardLog, 0, len(ids))
 	for _, id := range ids {
 		sl, err := cl.Shard(id)
 		if err != nil {
+			for _, opened := range logs {
+				_ = opened.Close()
+			}
+			_ = cl.Close()
+			_ = pool.Close()
 			if !o.InMemory {
 				err = fmt.Errorf("open the data directory %s (%s): %w", o.Dir, serverflags.DataDir.Name(), err)
 			}
-			return nil, cleanup(err)
+			return nil, err
 		}
-		var m *statemachine.Machine
-		if o.InMemory {
-			m, err = statemachine.Open(vfs.NewMem(), id, opts)
-		} else {
-			m, err = statemachine.Open(o.FS, ShardDir(o.Dir, id), opts)
-		}
-		if err != nil {
-			_ = sl.Close()
-			if !o.InMemory {
-				err = fmt.Errorf("open the data directory %s (%s): %w", o.Dir, serverflags.DataDir.Name(), err)
+		logs = append(logs, sl)
+	}
+
+	machines := make([]*statemachine.Machine, len(ids))
+	openErrs := make([]error, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(1)
+		go func(idx int, shardID string) {
+			defer wg.Done()
+			if o.InMemory {
+				machines[idx], openErrs[idx] = statemachine.Open(vfs.NewMem(), shardID, opts)
+			} else {
+				machines[idx], openErrs[idx] = statemachine.Open(o.FS, ShardDir(o.Dir, shardID), opts)
 			}
-			return nil, cleanup(err)
+		}(i, id)
+	}
+	wg.Wait()
+
+	var firstErr error
+	for i, id := range ids {
+		if openErrs[i] != nil && firstErr == nil {
+			firstErr = openErrs[i]
+			if !o.InMemory {
+				firstErr = fmt.Errorf("open the data directory %s (%s): %w", o.Dir, serverflags.DataDir.Name(), firstErr)
+			}
 		}
-		sh := &shardUnit{
+		var saved logentry.LSN
+		if machines[i] != nil {
+			saved = machines[i].AppliedLSN()
+		}
+		shards = append(shards, &shardUnit{
 			id:       id,
-			log:      StopOnFailure(sl, o.Stop),
-			machine:  m,
-			saved:    m.AppliedLSN(),
+			log:      StopOnFailure(logs[i], o.Stop),
+			machine:  machines[i],
+			saved:    saved,
 			syncGate: make(chan struct{}, 1),
-		}
-		sh.appliedCatalog.Store(uint64(m.CatalogVersion()))
-		shards = append(shards, sh)
+		})
+	}
+	if firstErr != nil {
+		return nil, cleanup(firstErr)
 	}
 
 	return startNode(cl, pool, shards, !o.InMemory, o), nil
@@ -302,7 +330,7 @@ func startNode(cl *commitlog.CommitLog, pool *kv.Pool, shards []*shardUnit, dura
 		sh.node = n
 	}
 	n.router = newNodeRouter(n)
-	n.syncer = newCatalogSyncer(n, logentry.LSN(n.meta.appliedCatalog.Load()))
+	n.syncer = newCatalogSyncer(n, n.meta.catalogVersion())
 	n.metricsAgg = newNodeMetricsAgg(o.Metrics)
 	if o.Metrics != nil {
 		o.Metrics.ObserveStorage(n.aggregateStorageStats)
@@ -434,7 +462,7 @@ func (n *Node) Lead(ctx context.Context) (*queryprocessor.Processor, error) {
 			LeaderClock:    sharedClock,
 			LeaderTime:     views.LeaderTime(),
 			Floor:          sh.log.CommittedLSN(),
-			CatalogVersion: logentry.LSN(sh.appliedCatalog.Load()),
+			CatalogVersion: sh.catalogVersion(),
 			ObjectIDs:      highest,
 			Metrics:        adjM,
 		})
@@ -457,7 +485,7 @@ func (n *Node) Lead(ctx context.Context) (*queryprocessor.Processor, error) {
 		LeaderClock:    sharedClock,
 		LeaderTime:     metaViews.LeaderTime(),
 		Floor:          n.meta.log.CommittedLSN(),
-		CatalogVersion: logentry.LSN(n.meta.appliedCatalog.Load()),
+		CatalogVersion: n.meta.catalogVersion(),
 		ObjectIDs:      metaHighest,
 		Metrics:        metaAdjM,
 	})
@@ -733,9 +761,6 @@ func (a shardApplier) Apply(lsn logentry.LSN, data []byte) error {
 	}
 	sh.applyMu.Lock()
 	err := sh.machine.Apply(lsn, data)
-	if err == nil {
-		sh.appliedCatalog.Store(uint64(sh.machine.CatalogVersion()))
-	}
 	sh.applyMu.Unlock()
 	if err != nil {
 		return err
@@ -771,28 +796,57 @@ func (n *Node) checkpointBody(alreadyLocked *shardUnit) error {
 	n.due = time.Time{}
 	n.dueMu.Unlock()
 
-	pendingCommit := false
-	for _, sh := range n.shards {
+	flushed := make([]logentry.LSN, len(n.shards))
+	errs := make([]error, len(n.shards))
+	var wg sync.WaitGroup
+	for i, sh := range n.shards {
 		if sh != alreadyLocked {
 			sh.applyMu.Lock()
 		}
 		lsn := sh.machine.AppliedLSN()
-		if lsn > sh.saved {
-			if err := sh.machine.Checkpoint(); err != nil {
-				if sh != alreadyLocked {
-					sh.applyMu.Unlock()
-				}
-				return fmt.Errorf("make a checkpoint on shard %q at LSN %d: %w", sh.id, lsn, err)
+		if lsn <= sh.saved {
+			if sh != alreadyLocked {
+				sh.applyMu.Unlock()
 			}
-			if err := sh.log.Checkpointed(lsn); err != nil {
-				if sh != alreadyLocked {
-					sh.applyMu.Unlock()
-				}
-				return fmt.Errorf("pass the checkpoint on shard %q at LSN %d to the journal: %w", sh.id, lsn, err)
-			}
-			sh.saved = lsn
+			continue
 		}
-		if sh.log.CommittedLSN() > lsn {
+		wg.Add(1)
+		go func(idx int, shard *shardUnit, target logentry.LSN) {
+			defer wg.Done()
+			defer func() {
+				if shard != alreadyLocked {
+					shard.applyMu.Unlock()
+				}
+			}()
+			if err := shard.machine.Checkpoint(); err != nil {
+				errs[idx] = fmt.Errorf("make a checkpoint on shard %q at LSN %d: %w", shard.id, target, err)
+				return
+			}
+			flushed[idx] = target
+		}(i, sh, lsn)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+
+	pendingCommit := false
+	for i, sh := range n.shards {
+		if sh != alreadyLocked {
+			sh.applyMu.Lock()
+		}
+		if flushed[i] > 0 {
+			if err := sh.log.Checkpointed(flushed[i]); err != nil {
+				if sh != alreadyLocked {
+					sh.applyMu.Unlock()
+				}
+				return fmt.Errorf("pass the checkpoint on shard %q at LSN %d to the journal: %w", sh.id, flushed[i], err)
+			}
+			sh.saved = flushed[i]
+		}
+		if sh.log.CommittedLSN() > sh.saved {
 			pendingCommit = true
 		}
 		if sh != alreadyLocked {

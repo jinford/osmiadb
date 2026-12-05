@@ -127,9 +127,9 @@ func (s *CatalogSyncer) LagVersions(applied, metaVer logentry.LSN) uint64 {
 }
 
 func (s *CatalogSyncer) prune() {
-	minVer := logentry.LSN(s.node.dataShards[0].appliedCatalog.Load())
+	minVer := s.node.dataShards[0].catalogVersion()
 	for _, sh := range s.node.dataShards[1:] {
-		v := logentry.LSN(sh.appliedCatalog.Load())
+		v := sh.catalogVersion()
 		if v < minVer {
 			minVer = v
 		}
@@ -171,7 +171,7 @@ func (s *CatalogSyncer) SyncShardsTo(ctx context.Context, target logentry.LSN, s
 		if sh == nil || sh == s.node.meta {
 			continue
 		}
-		if logentry.LSN(sh.appliedCatalog.Load()) >= target {
+		if sh.catalogVersion() >= target {
 			continue
 		}
 		targets = append(targets, sh)
@@ -185,7 +185,7 @@ func (s *CatalogSyncer) SyncShardsTo(ctx context.Context, target logentry.LSN, s
 func (s *CatalogSyncer) syncShards(ctx context.Context, target logentry.LSN, shards []*shardUnit) error {
 	var needed []*shardUnit
 	for _, sh := range shards {
-		if logentry.LSN(sh.appliedCatalog.Load()) < target {
+		if sh.catalogVersion() < target {
 			needed = append(needed, sh)
 		}
 	}
@@ -209,7 +209,7 @@ func (s *CatalogSyncer) syncShards(ctx context.Context, target logentry.LSN, sha
 }
 
 func (s *CatalogSyncer) syncShard(ctx context.Context, sh *shardUnit, target logentry.LSN) error {
-	if logentry.LSN(sh.appliedCatalog.Load()) >= target {
+	if sh.catalogVersion() >= target {
 		return nil
 	}
 	select {
@@ -222,7 +222,7 @@ func (s *CatalogSyncer) syncShard(ctx context.Context, sh *shardUnit, target log
 	if err := waitShardApplied(ctx, sh); err != nil {
 		return err
 	}
-	cur := logentry.LSN(sh.appliedCatalog.Load())
+	cur := sh.catalogVersion()
 	if cur >= target {
 		return nil
 	}
@@ -240,7 +240,7 @@ func (s *CatalogSyncer) syncShard(ctx context.Context, sh *shardUnit, target log
 			return err
 		}
 	}
-	if logentry.LSN(sh.appliedCatalog.Load()) < target {
+	if sh.catalogVersion() < target {
 		if err := s.syncFromDiff(ctx, sh, target); err != nil {
 			return err
 		}
@@ -261,7 +261,7 @@ func (s *CatalogSyncer) applyDelta(ctx context.Context, sh *shardUnit, version l
 			writes = append(writes, commitrequest.Range{Lower: m.Lower, Upper: m.Upper})
 		}
 	}
-	curCatalog := logentry.LSN(sh.appliedCatalog.Load())
+	curCatalog := sh.catalogVersion()
 	if curCatalog >= version {
 		return nil
 	}
@@ -286,7 +286,7 @@ func (s *CatalogSyncer) applyDelta(ctx context.Context, sh *shardUnit, version l
 			if err := waitShardApplied(ctx, sh); err != nil {
 				return err
 			}
-			cur := logentry.LSN(sh.appliedCatalog.Load())
+			cur := sh.catalogVersion()
 			if cur >= version {
 				return nil
 			}
@@ -299,7 +299,6 @@ func (s *CatalogSyncer) applyDelta(ctx context.Context, sh *shardUnit, version l
 		defer sh.adj.Release(ans.LSN)
 		select {
 		case <-sh.machine.Views().Wait(ans.LSN):
-			refreshAppliedCatalog(sh)
 			return nil
 		case <-sh.adj.Stopped():
 			return dberr.New(reasons.LeaderUnavailable, "the server is stopping, so catalog sync did not wait for apply")
@@ -402,30 +401,11 @@ func waitShardApplied(ctx context.Context, sh *shardUnit) error {
 	committed := sh.log.CommittedLSN()
 	select {
 	case <-sh.machine.Views().Wait(committed):
-		refreshAppliedCatalog(sh)
 		return nil
 	case <-sh.node.stopCh:
 		return sh.node.failureErr()
 	case <-ctx.Done():
 		return ctx.Err()
-	}
-}
-
-func refreshAppliedCatalog(sh *shardUnit) {
-	v, err := sh.machine.Views().View()
-	if err != nil {
-		return
-	}
-	ver := uint64(v.CatalogVersion())
-	_ = v.Close()
-	for {
-		cur := sh.appliedCatalog.Load()
-		if ver <= cur {
-			return
-		}
-		if sh.appliedCatalog.CompareAndSwap(cur, ver) {
-			return
-		}
 	}
 }
 
@@ -492,7 +472,7 @@ func (m *metaAdjudicator) syncPrevVersion(ctx context.Context) error {
 	if err := waitShardApplied(ctx, m.meta); err != nil {
 		return err
 	}
-	v := logentry.LSN(m.meta.appliedCatalog.Load())
+	v := m.meta.catalogVersion()
 	if v == 0 {
 		return nil
 	}
