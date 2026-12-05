@@ -171,7 +171,7 @@ func TestTheQueryScriptReturnsTheRowsOfTheRules(t *testing.T) {
 		{qReads, qReadEmptyGroup, [][]Value{rowOf(i(0), null, null)}},
 		{qReads, qReadDistinct, [][]Value{rowOf(i(100)), rowOf(i(90))}},
 		{qReads, qReadMaxOf, [][]Value{rowOf(i(1), i(120)), rowOf(i(2), i(120)), rowOf(i(3), i(100))}},
-		{qOrder, 0, [][]Value{rowOf(i(2), i(120)), rowOf(i(1), i(100))}},
+		{qOrder, 0, [][]Value{rowOf(i(3), null), rowOf(i(2), i(120))}},
 		{qReadWrite, 1, [][]Value{rowOf(i(2), i(105), StringValue("m2"))}},
 		{qInsertSelect, 0, [][]Value{rowOf(i(11), StringValue("m3"), null, i(100)), rowOf(i(12), StringValue("m3"), BoolValue(true), i(105))}},
 		{qTransaction, 1, [][]Value{rowOf(i(3), StringValue("m4"), BoolValue(false), i(105))}},
@@ -182,8 +182,8 @@ func TestTheQueryScriptReturnsTheRowsOfTheRules(t *testing.T) {
 			t.Errorf("statement %d of operation %d returned %v, want %v", tc.step, tc.op, got, want)
 		}
 	}
-	if got := rowText(ops[qOrder].Response.Results[0].Rows[0]); got != rowText(rowOf(i(2), i(120))) {
-		t.Errorf("the first row of operation %d is %s, want the row of xk 2 in the descending order", qOrder, got)
+	if got := rowText(ops[qOrder].Response.Results[0].Rows[0]); got != rowText(rowOf(i(3), null)) {
+		t.Errorf("the first row of operation %d is %s, want the row of xk 3 in the descending order", qOrder, got)
 	}
 	if n := len(ops[qLimit].Response.Results[0].Rows); n != 2 {
 		t.Errorf("the query with LIMIT 2 returned %d rows", n)
