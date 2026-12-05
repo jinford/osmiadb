@@ -203,16 +203,16 @@ func verifyTreeInvariants(t *testing.T, tr *intervalTree) {
 			}
 		}
 
-		if bytes.Compare(n.minLower, minL) != 0 {
+		if !bytes.Equal(n.minLower, minL) {
 			t.Fatalf("node minLower=%q, want %q", n.minLower, minL)
 		}
-		if bytes.Compare(n.maxLower, maxL) != 0 {
+		if !bytes.Equal(n.maxLower, maxL) {
 			t.Fatalf("node maxLower=%q, want %q", n.maxLower, maxL)
 		}
 		if n.hasInf != hasInf {
 			t.Fatalf("node hasInf=%t, want %t", n.hasInf, hasInf)
 		}
-		if !hasInf && bytes.Compare(n.maxEnd, maxE) != 0 {
+		if !hasInf && !bytes.Equal(n.maxEnd, maxE) {
 			t.Fatalf("node maxEnd=%q, want %q", n.maxEnd, maxE)
 		}
 		if n.maxLSN != maxLSN {
