@@ -430,6 +430,14 @@ type hookSyncFS struct {
 	release chan struct{}
 }
 
+func (h *hookSyncFS) Create(name string) (vfs.File, error) {
+	f, err := h.FS.Create(name)
+	if err != nil {
+		return nil, err
+	}
+	return &hookSyncFile{File: f, h: h, name: name}, nil
+}
+
 func (h *hookSyncFS) OpenReadWrite(name string) (vfs.File, error) {
 	f, err := h.FS.OpenReadWrite(name)
 	if err != nil {
@@ -445,7 +453,7 @@ type hookSyncFile struct {
 }
 
 func (f *hookSyncFile) Sync() error {
-	if strings.HasSuffix(f.name, ".wal") {
+	if strings.HasSuffix(strings.TrimSuffix(f.name, ".tmp"), ".wal") {
 		f.h.mu.Lock()
 		block := f.h.armed && !f.h.blocked
 		if block {
@@ -494,6 +502,13 @@ func TestCommitLogCrashCheckCatchesDropsSecondShardDefect(t *testing.T) {
 			t.Fatal(err)
 		}
 		synctest.Wait()
+
+		hfs.mu.Lock()
+		blocked := hfs.blocked
+		hfs.mu.Unlock()
+		if !blocked {
+			t.Fatal("sync hook did not block before queuing second frame")
+		}
 
 		// Both entries enter the same group frame while the prior sync is blocked.
 		if _, err := s0.Append(t.Context(), clPayload("meta", 3)); err != nil {
