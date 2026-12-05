@@ -15,7 +15,9 @@
 // transaction over it. So a definition that the transaction changed shows
 // in the views of its later statements. What a statement reads of a view
 // is no read of its transaction: it decides no conflict, and EXPLAIN shows
-// no row for it.
+// no row for it. When SystemLookup is set, system.tables reads the data keys
+// of each table through SystemLookup instead of Look so table sizes aggregate
+// across all shards without recording conflicts.
 //
 // Read applies the rule of the view to the rows of its reader. A view of
 // the rule AccessTenant has the column tenant, and a transaction with a
@@ -44,6 +46,10 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
+// LookupFunc scans the data keys of t in [lower, upper) across all shards
+// that hold rows of t without recording conflict reads.
+type LookupFunc func(t *catalog.Table, lower, upper []byte, fn func(key, value []byte) error) error
+
 // Context is what a reader of a view reads, in one run of a statement.
 type Context struct {
 	// Catalog reads the definitions, and Look reads the keys, as the
@@ -52,6 +58,9 @@ type Context struct {
 	// transaction.
 	Catalog catalog.Reader
 	Look    catalog.Scan
+	// SystemLookup, when non-nil, reads table data keys for system.tables
+	// across all relevant shards without recording conflict reads.
+	SystemLookup LookupFunc
 	// Tenant is the tenant ID of the transaction, or the zero ID when it
 	// has none.
 	Tenant tenant.ID

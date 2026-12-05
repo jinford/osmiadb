@@ -492,3 +492,64 @@ func TestAReadStopsWhenTheTransactionFails(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemLookupAggregatesTableSizesAcrossShards(t *testing.T) {
+	meta, tables := testCatalog(t)
+	accounts, invoices := tables[0], tables[2]
+	shard0 := newState()
+	shard0.rows(t, invoices, []types.Value{types.Int64Value(1), types.Null(), types.ArrayValue([]types.Value{types.StringValue("a")}), types.Int64Value(2)})
+	shard1 := newState()
+	shard1.rows(t, accounts, []types.Value{types.StringValue("a"), types.Int64Value(10), types.Null(), types.Int64Value(1)})
+	shard2 := newState()
+	shard2.rows(t, accounts,
+		[]types.Value{types.StringValue("b"), types.Int64Value(20), types.Null(), types.Int64Value(1)},
+		[]types.Value{types.StringValue("b"), types.Int64Value(21), types.Null(), types.Int64Value(2)},
+	)
+
+	// Clear table data from meta so only SystemLookup provides shard data.
+	emptyMeta := newState()
+	for _, ns := range []struct {
+		name string
+		id   catalog.ObjectID
+	}{{catalog.PublicName, catalog.PublicID}, {"billing", 7}} {
+		emptyMeta.object(t, catalog.NoNamespace, ns.name, &catalog.Namespace{ID: ns.id})
+	}
+	emptyMeta.object(t, catalog.PublicID, "accounts", accounts)
+	emptyMeta.object(t, catalog.PublicID, "empty", tables[1])
+	emptyMeta.object(t, 7, "invoices", invoices)
+	_ = meta
+
+	c := emptyMeta.context(t, "a")
+	c.SystemLookup = func(tbl *catalog.Table, lower, upper []byte, fn func(key, value []byte) error) error {
+		if !tbl.HasTenant() {
+			return shard0.scan(lower, upper, fn)
+		}
+		if err := shard1.scan(lower, upper, fn); err != nil {
+			return err
+		}
+		return shard2.scan(lower, upper, fn)
+	}
+
+	s0, err := access.TableSize(shard0.scan, statementOf(t, nil), invoices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1, err := access.TableSize(shard1.scan, statementOf(t, nil), accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := access.TableSize(shard2.scan, statementOf(t, nil), accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := read(t, systemviews.Tables, c)
+	want := []string{
+		fmt.Sprintf("'billing' | 'invoices' | NULL | %d | %d | 'STANDARD' | NULL | NULL", s0.Rows, s0.Bytes),
+		fmt.Sprintf("'public' | 'accounts' | 'tn' | %d | %d | 'STANDARD' | NULL | NULL", s1.Rows+s2.Rows, s1.Bytes+s2.Bytes),
+		"'public' | 'empty' | NULL | 0 | 0 | 'STANDARD' | NULL | NULL",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("system.tables with SystemLookup =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

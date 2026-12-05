@@ -7,6 +7,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
 	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
@@ -53,7 +54,22 @@ type Step struct {
 // the record holds the same request, fails with IDEMPOTENCY_KEY_REUSED when
 // it holds another one, and returns no result either way. Otherwise the
 // commit of the run writes the record, with the response of key.Response.
+// TxMeta describes metadata about a committed or replayed ExecuteTx batch.
+type TxMeta struct {
+	// DDL is true when the batch ran DDL or auth statements.
+	DDL bool
+	// CatalogVersion is Meta's current committed catalog version when DDL is true.
+	CatalogVersion logentry.LSN
+}
+
 func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, fit func([]exec.Result) error, key *Idempotency) ([]exec.Result, error) {
+	results, _, err := p.ExecuteTxMeta(ctx, tn, steps, fit, key)
+	return results, err
+}
+
+// ExecuteTxMeta runs steps as one batch transaction, returning TxMeta alongside
+// the step results.
+func (p *Processor) ExecuteTxMeta(ctx context.Context, tn tenant.ID, steps []Step, fit func([]exec.Result) error, key *Idempotency) ([]exec.Result, TxMeta, error) {
 	parsed := make([]*syntax.Parsed, len(steps))
 	var hasDDL, hasData bool
 	for i, s := range steps {
@@ -62,30 +78,50 @@ func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, f
 			err = exec.CheckBatchMix(ps.Statement.Kind(), &hasDDL, &hasData)
 		}
 		if err != nil {
-			return nil, AtStep(i, err)
+			return nil, TxMeta{}, AtStep(i, err)
 		}
 		parsed[i] = ps
 	}
 	if err := p.begin(kindBatch); err != nil {
-		return nil, err
+		return nil, TxMeta{}, err
 	}
 	defer p.end(kindBatch)
+	targetShard := shardmap.GlobalID
+	if hasDDL {
+		targetShard = shardmap.MetaID
+	} else if id, ok := tn.Get(); ok {
+		sh, err := p.router.ShardForTenant(id)
+		if err != nil {
+			return nil, TxMeta{}, err
+		}
+		targetShard = sh.ID()
+	}
+	if err := p.catchUpCatalog(ctx, targetShard); err != nil {
+		return nil, TxMeta{}, err
+	}
 	b := &batchRun{req: newRequest(ctx, tn), parsed: parsed, steps: steps, fit: fit}
 	if key != nil {
 		k, err := recordKey(tn, key.Key)
 		if err != nil {
-			return nil, err
+			return nil, TxMeta{}, err
 		}
 		release, err := p.inProgress.acquire(ctx, k, nil)
 		if err != nil {
-			return nil, err
+			return nil, TxMeta{}, err
 		}
 		defer release()
 		b.key = &keyOfBatch{Idempotency: *key, record: k}
 	}
 	results, err := p.runBatch(ctx, b)
-	if err != nil || b.key != nil && b.key.replayed {
-		return nil, err
+	if err != nil {
+		return nil, TxMeta{}, err
+	}
+	var meta TxMeta
+	if hasDDL {
+		meta = TxMeta{DDL: true, CatalogVersion: b.catalogVersion}
+	}
+	if b.key != nil && b.key.replayed {
+		return nil, meta, nil
 	}
 	p.metrics.TxCommitted(kindBatch)
 	if b.key != nil {
@@ -94,7 +130,7 @@ func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, f
 			p.records.change(-1, -b.key.replaced)
 		}
 	}
-	return results, nil
+	return results, meta, nil
 }
 
 // batchRun is a batch that ExecuteTx runs: the account of its request, its
@@ -125,6 +161,9 @@ type batchRun struct {
 	seen logentry.LSN
 	// key is the idempotency key of the batch, or nil.
 	key *keyOfBatch
+	// catalogVersion holds Meta's committed catalog version observed or
+	// produced by the batch run.
+	catalogVersion logentry.LSN
 }
 
 // runConcurrent runs the batch b on the last committed state, at the same
@@ -138,8 +177,12 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 	if err != nil {
 		return nil, err
 	}
+	snapCatalog := s.Catalog().Version()
 	tx := p.newTx(s, b.req)
 	if done, err := p.recorded(tx, *b); done || err != nil {
+		if done && err == nil {
+			b.catalogVersion = snapCatalog
+		}
 		return nil, abort(tx, err)
 	}
 	if b.runs > 0 {
@@ -162,7 +205,8 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 		return nil, abort(tx, err)
 	}
 	p.hold()
-	if err := p.commit(ctx, tx, p.adj.Commit); err != nil {
+	ver, committed, err := p.commitCatalog(ctx, tx, p.adj.Commit)
+	if err != nil {
 		if c, ok := errors.AsType[conflictError](err); ok {
 			b.conflicted = tx.Preconditions()
 			b.limited = errors.Is(err, errHistoryLimit)
@@ -170,6 +214,11 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 			b.read = c.read
 		}
 		return nil, err
+	}
+	if committed {
+		b.catalogVersion = ver
+	} else {
+		b.catalogVersion = snapCatalog
 	}
 	return results, nil
 }
@@ -182,6 +231,10 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 // the numbers of the counters through the run, which holds the token that
 // an entry of the Adjudicator needs.
 func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, error) {
+	return p.runAloneBatch(ctx, &b)
+}
+
+func (p *Processor) runAloneBatch(ctx context.Context, b *batchRun) ([]exec.Result, error) {
 	alone, err := p.adj.Alone(ctx)
 	if err != nil {
 		return nil, err
@@ -191,19 +244,29 @@ func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, er
 	if err != nil {
 		return nil, err
 	}
+	snapCatalog := s.Catalog().Version()
 	tx := txn.New(s, leader{p: p, alone: alone}, b.req)
-	if done, err := p.recorded(tx, b); done || err != nil {
+	if done, err := p.recorded(tx, *b); done || err != nil {
+		if done && err == nil {
+			b.catalogVersion = snapCatalog
+		}
 		return nil, abort(tx, err)
 	}
-	if err := p.again(s, b); err != nil {
+	if err := p.again(s, *b); err != nil {
 		return nil, abort(tx, err)
 	}
-	results, err := run(tx, b, p.lead)
+	results, err := run(tx, *b, p.lead)
 	if err != nil {
 		return nil, abort(tx, err)
 	}
-	if err := p.commit(ctx, tx, alone.Commit); err != nil {
+	ver, committed, err := p.commitCatalog(ctx, tx, alone.Commit)
+	if err != nil {
 		return nil, err
+	}
+	if committed {
+		b.catalogVersion = ver
+	} else {
+		b.catalogVersion = snapCatalog
 	}
 	return results, nil
 }

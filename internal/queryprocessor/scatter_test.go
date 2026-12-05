@@ -1,0 +1,957 @@
+package queryprocessor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/adjudicator"
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/mem"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
+)
+
+type instrumentedShard struct {
+	id          string
+	log         *recordingLog
+	machine     *statemachine.Machine
+	run         *journaltest.Run
+	adj         *adjudicator.Adjudicator
+	proc        *Processor
+	clock       clock.Clock
+	viewsOpened atomic.Int64
+	getsCalled  atomic.Int64
+	scansCalled atomic.Int64
+	keysScanned atomic.Int64
+	inFlight    atomic.Int64
+	inFlightMax atomic.Int64
+	stopped     atomic.Bool
+}
+
+func (s *instrumentedShard) ID() string            { return s.id }
+func (s *instrumentedShard) Storage() Storage      { return instrumentedStorage{s: s} }
+func (s *instrumentedShard) Journal() Journal      { return s.log }
+func (s *instrumentedShard) LeaderTime() time.Time { return s.clock.Now() }
+
+func (s *instrumentedShard) BeginInFlight() (func(), error) {
+	if s.stopped.Load() {
+		return nil, dberr.New(reasons.LeaderUnavailable, "the shard leader is unavailable")
+	}
+	limit := s.inFlightMax.Load()
+	for {
+		cur := s.inFlight.Load()
+		if limit > 0 && cur >= limit {
+			return nil, dberr.New(reasons.ServerBusy, "the shard is busy",
+				dberr.Field(reasons.MetadataLimit, "transactions_in_progress"))
+		}
+		if s.inFlight.CompareAndSwap(cur, cur+1) {
+			return func() { s.inFlight.Add(-1) }, nil
+		}
+	}
+}
+
+func (s *instrumentedShard) resetCounters() {
+	s.viewsOpened.Store(0)
+	s.getsCalled.Store(0)
+	s.scansCalled.Store(0)
+	s.keysScanned.Store(0)
+}
+
+type instrumentedStorage struct {
+	s *instrumentedShard
+}
+
+func (st instrumentedStorage) View() (View, error) {
+	if st.s.stopped.Load() {
+		return nil, stateStopped()
+	}
+	v, err := st.s.machine.Views().View()
+	if err != nil {
+		return nil, err
+	}
+	st.s.viewsOpened.Add(1)
+	return &instrumentedView{View: v, s: st.s}, nil
+}
+
+func (st instrumentedStorage) Wait(lsn logentry.LSN) <-chan struct{} {
+	return st.s.machine.Views().Wait(lsn)
+}
+
+func (st instrumentedStorage) Applied() (logentry.LSN, error) {
+	if st.s.stopped.Load() {
+		return 0, stateStopped()
+	}
+	return st.s.machine.Views().Applied()
+}
+
+type instrumentedView struct {
+	View
+	s *instrumentedShard
+}
+
+func (v *instrumentedView) Get(key []byte) ([]byte, bool, error) {
+	v.s.getsCalled.Add(1)
+	return v.View.Get(key)
+}
+
+func (v *instrumentedView) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	v.s.scansCalled.Add(1)
+	return v.View.Scan(lower, upper, func(key, value []byte) error {
+		v.s.keysScanned.Add(1)
+		return fn(key, value)
+	})
+}
+
+func (v *instrumentedView) Cursor() (txn.Cursor, error) {
+	c, err := v.View.Cursor()
+	if err != nil {
+		return nil, err
+	}
+	return &instrumentedCursor{c: c, s: v.s}, nil
+}
+
+type instrumentedCursor struct {
+	c txn.Cursor
+	s *instrumentedShard
+}
+
+func (c *instrumentedCursor) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	c.s.scansCalled.Add(1)
+	return c.c.Scan(lower, upper, func(key, value []byte) error {
+		c.s.keysScanned.Add(1)
+		return fn(key, value)
+	})
+}
+
+func (c *instrumentedCursor) Close() error { return c.c.Close() }
+
+type catchUpCall struct {
+	minVersion logentry.LSN
+	shardIDs   []string
+}
+
+type multiRouter struct {
+	meta         *instrumentedShard
+	global       *instrumentedShard
+	dataShards   []*instrumentedShard
+	byID         map[string]*instrumentedShard
+	placement    shardmap.Map
+	catchUpErr   error
+	catchUpCalls []catchUpCall
+}
+
+func (r *multiRouter) Meta() Shard   { return r.meta }
+func (r *multiRouter) Global() Shard { return r.global }
+
+func (r *multiRouter) DataShards() []Shard {
+	out := make([]Shard, len(r.dataShards))
+	for i, s := range r.dataShards {
+		out[i] = s
+	}
+	return out
+}
+
+func (r *multiRouter) ShardForTenant(tenantID string) (Shard, error) {
+	id := r.placement.ShardForTenant(tenantID)
+	sh, ok := r.byID[id]
+	if !ok {
+		return nil, fmt.Errorf("unknown shard %q for tenant %q", id, tenantID)
+	}
+	return sh, nil
+}
+
+func (r *multiRouter) MetaCatalogVersion(ctx context.Context) (logentry.LSN, error) {
+	if r.meta.stopped.Load() {
+		return 0, dberr.New(reasons.LeaderUnavailable, "the meta leader is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	lsn := r.meta.log.CommittedLSN()
+	<-r.meta.machine.Views().Wait(lsn)
+	v, err := r.meta.machine.Views().View()
+	if err != nil {
+		return 0, stateStopped()
+	}
+	defer func() { _ = v.Close() }()
+	return v.CatalogVersion(), nil
+}
+
+func (r *multiRouter) CatchUpCatalog(ctx context.Context, minVersion logentry.LSN, shardIDs ...string) error {
+	r.catchUpCalls = append(r.catchUpCalls, catchUpCall{minVersion: minVersion, shardIDs: slices.Clone(shardIDs)})
+	if r.catchUpErr != nil {
+		return r.catchUpErr
+	}
+	committed, err := r.MetaCatalogVersion(ctx)
+	if err != nil {
+		return err
+	}
+	if minVersion > committed {
+		return futureCatalogVersionError(minVersion, committed)
+	}
+	return nil
+}
+
+type multiEnv struct {
+	t        testing.TB
+	clock    *fixedClock
+	metrics  *recordedMetrics
+	catalogs *catalog.Versions
+	router   *multiRouter
+	query    *Processor
+	ref      *Processor
+	shards   []*instrumentedShard
+}
+
+func openShardNode(t testing.TB, id string, clk clock.Clock, m testMetrics, catalogs *catalog.Versions) *instrumentedShard {
+	t.Helper()
+	machine, err := statemachine.Open(vfs.NewMem(), "state_"+id, statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
+	if err != nil {
+		t.Fatalf("open state machine %s: %v", id, err)
+	}
+	log := &recordingLog{Log: mem.New()}
+	run := journaltest.Start(t.Context(), log, machine)
+	t.Cleanup(func() {
+		if err := run.Stop(); !errors.Is(err, context.Canceled) {
+			t.Errorf("stop journaltest %s: %v", id, err)
+		}
+		if err := machine.Close(); err != nil {
+			t.Errorf("close state machine %s: %v", id, err)
+		}
+		if err := log.Close(); err != nil {
+			t.Errorf("close log %s: %v", id, err)
+		}
+	})
+	views := machine.Views()
+	state := stateViews{views}
+	highest, err := HighestObjectID(state)
+	if err != nil {
+		t.Fatalf("HighestObjectID %s: %v", id, err)
+	}
+	adj := adjudicator.Start(adjudicator.Config{
+		Journal:    log,
+		Closed:     journal.ErrClosed,
+		Clock:      clk,
+		LeaderTime: views.LeaderTime(),
+		Floor:      log.CommittedLSN(),
+		ObjectIDs:  highest,
+		Metrics:    m,
+	})
+	proc, err := Start(t.Context(), Config{
+		Storage:     state,
+		Journal:     log,
+		Adjudicator: &testAdjudicator{Adjudicator: adj},
+		Clock:       clk,
+		Metrics:     m,
+		Catalogs:    catalogs,
+	})
+	if err != nil {
+		t.Fatalf("Start %s: %v", id, err)
+	}
+	sh := &instrumentedShard{
+		id:      id,
+		log:     log,
+		machine: machine,
+		run:     run,
+		adj:     adj,
+		proc:    proc,
+		clock:   clk,
+	}
+	sh.inFlightMax.Store(maxInProgress)
+	return sh
+}
+
+func newMultiEnv(t testing.TB) *multiEnv {
+	t.Helper()
+	clk := &fixedClock{t0}
+	m := newRecordedMetrics()
+	catalogs := catalog.NewVersions()
+
+	meta := openShardNode(t, shardmap.MetaID, clk, nil, catalogs)
+	global := openShardNode(t, shardmap.GlobalID, clk, nil, nil)
+	dataIDs := shardmap.DefaultDataShardIDs()
+	dataShards := make([]*instrumentedShard, len(dataIDs))
+	byID := map[string]*instrumentedShard{
+		shardmap.MetaID:   meta,
+		shardmap.GlobalID: global,
+	}
+	allShards := []*instrumentedShard{meta, global}
+	for i, id := range dataIDs {
+		sh := openShardNode(t, id, clk, nil, nil)
+		dataShards[i] = sh
+		byID[id] = sh
+		allShards = append(allShards, sh)
+	}
+
+	router := &multiRouter{
+		meta:       meta,
+		global:     global,
+		dataShards: dataShards,
+		byID:       byID,
+		placement:  shardmap.Default(),
+	}
+
+	refEnv := newEnv(t, true)
+	ref, err := startOn(t.Context(), refEnv.log, refEnv.machine.Views(), clk, nil)
+	if err != nil {
+		t.Fatalf("start ref: %v", err)
+	}
+
+	// Build a query Processor wired to Meta + multiRouter + shared Catalogs.
+	qProc, err := Start(t.Context(), Config{
+		Storage:     instrumentedStorage{meta},
+		Journal:     meta.log,
+		Adjudicator: &testAdjudicator{Adjudicator: meta.adj},
+		Clock:       clk,
+		Metrics:     m,
+		Router:      router,
+		Catalogs:    catalogs,
+	})
+	if err != nil {
+		t.Fatalf("start multi query processor: %v", err)
+	}
+
+	return &multiEnv{
+		t:        t,
+		clock:    clk,
+		metrics:  m,
+		catalogs: catalogs,
+		router:   router,
+		query:    qProc,
+		ref:      ref,
+		shards:   allShards,
+	}
+}
+
+func (e *multiEnv) resetCounters() {
+	for _, s := range e.shards {
+		s.resetCounters()
+	}
+}
+
+func (e *multiEnv) ddl(steps ...Step) {
+	e.t.Helper()
+	if _, err := e.query.ExecuteTx(e.t.Context(), tenant.ID{}, steps, nil, nil); err != nil {
+		e.t.Fatalf("meta ExecuteTx DDL: %v", err)
+	}
+	for _, s := range e.shards[1:] {
+		if _, err := s.proc.ExecuteTx(e.t.Context(), tenant.ID{}, steps, nil, nil); err != nil {
+			e.t.Fatalf("shard %s mirror DDL: %v", s.id, err)
+		}
+	}
+	if _, err := e.ref.ExecuteTx(e.t.Context(), tenant.ID{}, steps, nil, nil); err != nil {
+		e.t.Fatalf("ref ExecuteTx DDL: %v", err)
+	}
+}
+
+func (e *multiEnv) execShared(steps ...Step) {
+	e.t.Helper()
+	if _, err := e.router.global.proc.ExecuteTx(e.t.Context(), tenant.ID{}, steps, nil, nil); err != nil {
+		e.t.Fatalf("shard_0 ExecuteTx: %v", err)
+	}
+	if _, err := e.ref.ExecuteTx(e.t.Context(), tenant.ID{}, steps, nil, nil); err != nil {
+		e.t.Fatalf("ref ExecuteTx: %v", err)
+	}
+}
+
+func (e *multiEnv) execTenant(tnStr string, steps ...Step) {
+	e.t.Helper()
+	tn, err := tenant.Parse(tnStr, "test tenant")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	sh, err := e.router.ShardForTenant(tnStr)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	inst := sh.(*instrumentedShard)
+	if _, err := inst.proc.ExecuteTx(e.t.Context(), tn, steps, nil, nil); err != nil {
+		e.t.Fatalf("shard %s ExecuteTx(%q): %v", inst.id, tnStr, err)
+	}
+	if _, err := e.ref.ExecuteTx(e.t.Context(), tn, steps, nil, nil); err != nil {
+		e.t.Fatalf("ref ExecuteTx(%q): %v", tnStr, err)
+	}
+}
+
+// tenantsAcrossAllDataShards picks countPerShard distinct tenant IDs mapped to
+// each of the 8 Data Shards in placement.
+func tenantsAcrossAllDataShards(placement shardmap.Map, countPerShard int) map[string][]string {
+	got := map[string][]string{}
+	need := shardmap.DefaultDataShards * countPerShard
+	have := 0
+	for i := 0; have < need; i++ {
+		id := fmt.Sprintf("tn_%04d", i)
+		sid := placement.ShardForTenant(id)
+		if len(got[sid]) < countPerShard {
+			got[sid] = append(got[sid], id)
+			have++
+		}
+	}
+	return got
+}
+
+func runQueryResult(ctx context.Context, p *Processor, tn tenant.ID, sql string, params ...types.Value) (exec.Result, error) {
+	res := &queryRows{Result: exec.Result{Rows: [][]types.Value{}}}
+	err := p.Query(ctx, tn, sql, params, res)
+	return res.Result, err
+}
+
+func assertSameQuery(t *testing.T, e *multiEnv, sql string, params ...types.Value) exec.Result {
+	t.Helper()
+	got, err := runQueryResult(t.Context(), e.query, tenant.ID{}, sql, params...)
+	if err != nil {
+		t.Fatalf("multi query %q failed: %v", sql, err)
+	}
+	want, err := runQueryResult(t.Context(), e.ref, tenant.ID{}, sql, params...)
+	if err != nil {
+		t.Fatalf("ref query %q failed: %v", sql, err)
+	}
+	if !reflect.DeepEqual(got.Columns, want.Columns) {
+		t.Fatalf("query %q columns = %+v, want %+v", sql, got.Columns, want.Columns)
+	}
+	if !reflect.DeepEqual(got.Rows, want.Rows) {
+		t.Fatalf("query %q rows (%d) != ref rows (%d):\ngot:  %v\nwant: %v", sql, len(got.Rows), len(want.Rows), got.Rows, want.Rows)
+	}
+	return got
+}
+
+func TestMultiViewEquivalence(t *testing.T) {
+	e := newMultiEnv(t)
+	e.ddl(
+		step("CREATE TABLE plans (id INT64, name STRING, tier INT64, PRIMARY KEY (id))"),
+		step("CREATE TABLE plan_notes (id INT64, plan_id REF(plans), note STRING, PRIMARY KEY (id))"),
+		step("CREATE TABLE users (tn STRING, id INT64, name STRING, plan_id INT64, mgr Nullable(REF(users)), score INT64, PRIMARY KEY (id)) TENANT BY tn"),
+		step("CREATE INDEX users_by_score ON users (score, id)"),
+	)
+
+	e.execShared(
+		step("INSERT INTO plans (id, name, tier) VALUES (1, 'free', 0), (2, 'pro', 10), (3, 'ent', 20)"),
+		step("INSERT INTO plan_notes (id, plan_id, note) VALUES (1, 2, 'popular')"),
+	)
+
+	byShard := tenantsAcrossAllDataShards(e.router.placement, 2)
+	allTenants := make([]string, 0, 17)
+	for _, sid := range shardmap.DefaultDataShardIDs() {
+		allTenants = append(allTenants, byShard[sid]...)
+	}
+	// Pin one tenant explicitly to shard_3 to verify pinned ShardMap routing.
+	pinnedTenant := "pinned_vip"
+	e.router.placement.Pins = map[string]string{pinnedTenant: "shard_3"}
+	allTenants = append(allTenants, pinnedTenant)
+
+	for i, tn := range allTenants {
+		id1 := int64((i+1)*10 + 1)
+		id2 := int64((i+1)*10 + 2)
+		id3 := int64((i+1)*10 + 3)
+		planID := int64((i % 3) + 1)
+		e.execTenant(tn,
+			step(fmt.Sprintf("INSERT INTO users (id, name, plan_id, mgr, score) VALUES (%d, 'u_%d_1', %d, NULL, %d), (%d, 'u_%d_2', %d, %d, %d), (%d, 'u_%d_3', %d, %d, %d)",
+				id1, i, planID, (i%5)+1,
+				id2, i, ((i+1)%3)+1, id1, (i%5)+2,
+				id3, i, ((i+2)%3)+1, id2, (i%5)+3)),
+		)
+	}
+	targetTn := byShard["shard_2"][0]
+	targetID := int64(33) // id3 of shard_2[0] (i=2 -> (2+1)*10+3 = 33), mgr->32->31
+
+	// 1. Shared-only query opens shard_0 only (zero Data Shard views opened).
+	e.resetCounters()
+	assertSameQuery(t, e, "SELECT id, name, tier FROM plans ORDER BY id")
+	if e.router.global.viewsOpened.Load() != 1 {
+		t.Errorf("shared-only query opened %d views on shard_0, want 1", e.router.global.viewsOpened.Load())
+	}
+	for _, sh := range e.router.dataShards {
+		if got := sh.viewsOpened.Load(); got != 0 {
+			t.Errorf("shared-only query opened %d views on %s, want 0", got, sh.id)
+		}
+	}
+
+	// 2. TENANT BY-only query opens Data Shards only (zero shard_0 views opened).
+	e.resetCounters()
+	assertSameQuery(t, e, "SELECT tn, id, name, score FROM users")
+	if got := e.router.global.viewsOpened.Load(); got != 0 {
+		t.Errorf("TENANT BY-only query opened %d views on shard_0, want 0", got)
+	}
+	for _, sh := range e.router.dataShards {
+		if got := sh.viewsOpened.Load(); got != 1 {
+			t.Errorf("TENANT BY-only query opened %d views on %s, want 1", got, sh.id)
+		}
+	}
+
+	// 3. Joins (shared + TENANT BY in both orders + self-join), GROUP BY, HAVING,
+	// DISTINCT, ORDER BY + LIMIT, WITH, UNION ALL, IN (<query>), ARRAY(<query>).
+	queries := []string{
+		"SELECT u.tn, u.id, (SELECT p.name FROM plans AS p WHERE p.id = u.plan_id) AS plan_name, (SELECT p.tier FROM plans AS p WHERE p.id = u.plan_id) AS tier FROM users AS u ORDER BY u.tn, u.id",
+		"SELECT p.id, p.name, (SELECT COUNT(*) FROM users AS u WHERE u.plan_id = p.id) AS user_count FROM plans AS p ORDER BY p.id",
+		"SELECT u.tn, u.id FROM users AS u WHERE EXISTS (SELECT 1 FROM plans AS p WHERE p.id = u.plan_id AND p.tier >= 10) ORDER BY u.tn, u.id",
+		"SELECT pn.id, pn.plan_id.name, pn.note FROM plan_notes AS pn ORDER BY pn.id",
+		"SELECT score, COUNT(*), SUM(id) FROM users GROUP BY score HAVING COUNT(*) > 1 ORDER BY score",
+		"SELECT DISTINCT score FROM users ORDER BY score DESC",
+		"SELECT tn, id, score FROM users ORDER BY score DESC, id ASC LIMIT 5",
+		"SELECT u.id, u.mgr.name, u.mgr.mgr.name FROM users AS u ORDER BY u.tn, u.id",
+		"SELECT id FROM users WHERE plan_id IN (SELECT id FROM plans WHERE tier >= 10) ORDER BY tn, id",
+		"SELECT id FROM users WHERE score IN (SELECT score FROM users WHERE id = 33) ORDER BY tn, id",
+		"SELECT p.id, ARRAY(SELECT u.id FROM users AS u WHERE u.plan_id = p.id ORDER BY u.id) FROM plans AS p ORDER BY p.id",
+		"WITH high AS (SELECT id, score FROM users WHERE score >= 4) SELECT id, score FROM high ORDER BY id",
+		"SELECT id, name FROM plans UNION ALL SELECT id, name FROM users ORDER BY id, name",
+		"SELECT schema_name, built_in FROM system.schemas ORDER BY schema_name",
+		"SELECT schema_name, table_name, column_name FROM system.columns ORDER BY schema_name, table_name, ordinal_position",
+		"SELECT schema_name, table_name, index_name FROM system.indexes ORDER BY schema_name, table_name, index_name",
+		"SELECT schema_name, table_name, constraint_name FROM system.constraints ORDER BY schema_name, table_name, constraint_name",
+		"SELECT schema_name, table_name, tenant_column, row_count, size_bytes FROM system.tables ORDER BY schema_name, table_name",
+		"SELECT schema_name, table_name, tenant, row_count, size_bytes FROM system.table_tenants ORDER BY schema_name, table_name, tenant",
+	}
+	for _, sql := range queries {
+		assertSameQuery(t, e, sql)
+	}
+
+	// 4. O(1) REF path routing: following mgr.mgr on a single row belonging to
+	// targetTn (shard_2) performs the REF hops on ONLY shard_2, with zero extra
+	// REF hop scans on sibling Data Shards.
+	e.resetCounters()
+	gotPath := assertSameQuery(t, e, "SELECT u.id, u.mgr.name, u.mgr.mgr.name FROM users AS u WHERE u.id = ? AND u.tn = ?", i64(targetID), types.StringValue(targetTn))
+	if len(gotPath.Rows) != 1 || gotPath.Rows[0][1].AsString() != "u_2_2" || gotPath.Rows[0][2].AsString() != "u_2_1" {
+		t.Fatalf("REF path result = %v, want [[33, 'u_2_2', 'u_2_1']]", gotPath.Rows)
+	}
+	if got := e.router.byID["shard_2"].scansCalled.Load(); got != 3 {
+		t.Errorf("shard_2 scansCalled = %d, want 3 (1 table scan + 2 O(1) REF hops)", got)
+	}
+	for _, sid := range []string{"shard_1", "shard_3", "shard_4", "shard_5", "shard_6", "shard_7", "shard_8"} {
+		if got := e.router.byID[sid].scansCalled.Load(); got != 1 {
+			t.Errorf("%s scansCalled = %d, want 1 (table scan only, 0 REF hop scans)", sid, got)
+		}
+	}
+
+	// 5. Single-tenant Query routes in O(1) to ONLY ShardForTenant(pinnedTenant).
+	e.resetCounters()
+	ptn, _ := tenant.Parse(pinnedTenant, "pinned")
+	gotPinned, err := runQueryResult(t.Context(), e.query, ptn, "SELECT id, name FROM users ORDER BY id")
+	if err != nil {
+		t.Fatalf("single-tenant Query(%q): %v", pinnedTenant, err)
+	}
+	wantPinned, err := runQueryResult(t.Context(), e.ref, ptn, "SELECT id, name FROM users ORDER BY id")
+	if err != nil {
+		t.Fatalf("ref single-tenant Query(%q): %v", pinnedTenant, err)
+	}
+	if !reflect.DeepEqual(gotPinned.Rows, wantPinned.Rows) || len(gotPinned.Rows) != 3 {
+		t.Fatalf("pinned single-tenant rows = %v, want %v", gotPinned.Rows, wantPinned.Rows)
+	}
+	if got := e.router.byID["shard_3"].viewsOpened.Load(); got != 1 {
+		t.Errorf("pinned query opened %d views on shard_3, want 1", got)
+	}
+	for _, sh := range e.router.dataShards {
+		if sh.id != "shard_3" && sh.viewsOpened.Load() != 0 {
+			t.Errorf("pinned query opened %d views on non-owning shard %s, want 0", sh.viewsOpened.Load(), sh.id)
+		}
+	}
+
+	// 6. system.tables inside a single-shard ExecuteTx on shard_0 aggregates
+	// sizes across shard_0 (including uncommitted local writes) and shard_1..shard_8.
+	shard0TxProc, err := Start(t.Context(), Config{
+		Storage:     instrumentedStorage{e.router.global},
+		Journal:     e.router.global.log,
+		Adjudicator: &testAdjudicator{Adjudicator: e.router.global.adj},
+		Clock:       e.clock,
+		Router:      e.router,
+		Catalogs:    e.catalogs,
+	})
+	if err != nil {
+		t.Fatalf("start shard0TxProc: %v", err)
+	}
+	txRes, err := shard0TxProc.ExecuteTx(t.Context(), tenant.ID{}, []Step{
+		step("INSERT INTO plans (id, name, tier) VALUES (4, 'uncommitted_check', 30)"),
+		step("SELECT schema_name, table_name, row_count, size_bytes FROM system.tables ORDER BY schema_name, table_name"),
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("single-shard ExecuteTx system.tables: %v", err)
+	}
+	refTxRes, err := e.ref.ExecuteTx(t.Context(), tenant.ID{}, []Step{
+		step("INSERT INTO plans (id, name, tier) VALUES (4, 'uncommitted_check', 30)"),
+		step("SELECT schema_name, table_name, row_count, size_bytes FROM system.tables ORDER BY schema_name, table_name"),
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("ref ExecuteTx system.tables: %v", err)
+	}
+	if !reflect.DeepEqual(txRes[1].Rows, refTxRes[1].Rows) {
+		t.Errorf("single-shard ExecuteTx system.tables = %v, want %v", txRes[1].Rows, refTxRes[1].Rows)
+	}
+
+	// 7. system.cluster and system.shards remain UNIMPLEMENTED.
+	for _, view := range []string{"system.cluster", "system.shards"} {
+		_, err := runQueryResult(t.Context(), e.query, tenant.ID{}, "SELECT * FROM "+view)
+		de, ok := errors.AsType[*dberr.Error](err)
+		if !ok || de.Reason() != reasons.Unimplemented {
+			t.Errorf("SELECT * FROM %s = %v, want UNIMPLEMENTED", view, err)
+		}
+	}
+}
+
+func TestMultiViewLimitAndCancelStopsSiblingScans(t *testing.T) {
+	e := newMultiEnv(t)
+	e.ddl(step("CREATE TABLE items (tn STRING, id INT64, body STRING, PRIMARY KEY (id)) TENANT BY tn"))
+
+	byShard := tenantsAcrossAllDataShards(e.router.placement, 1)
+	// Insert 2,500 rows per shard (20,000 total) to span multiple 1,024-key chunks per shard.
+	const rowsPerShard = 2500
+	for _, sid := range shardmap.DefaultDataShardIDs() {
+		tn := byShard[sid][0]
+		for batchStart := 0; batchStart < rowsPerShard; batchStart += 500 {
+			var b strings.Builder
+			b.WriteString("INSERT INTO items (id, body) VALUES ")
+			for k := 0; k < 500; k++ {
+				if k > 0 {
+					b.WriteByte(',')
+				}
+				id := batchStart + k + 1
+				fmt.Fprintf(&b, "(%d, 'row_%04d')", id, id)
+			}
+			e.execTenant(tn, step(b.String()))
+		}
+	}
+
+	// LIMIT 5 stops after the first chunk and cancels sibling shard scans early.
+	e.resetCounters()
+	got := assertSameQuery(t, e, "SELECT tn, id FROM items LIMIT 5")
+	if len(got.Rows) != 5 {
+		t.Fatalf("LIMIT 5 returned %d rows, want 5", len(got.Rows))
+	}
+	var totalKeys int64
+	for _, sh := range e.router.dataShards {
+		totalKeys += sh.keysScanned.Load()
+	}
+	// At most 1-2 chunks per shard should be read before sibling cancellation stops them.
+	if totalKeys >= int64(len(e.router.dataShards)*rowsPerShard) {
+		t.Errorf("LIMIT 5 scanned %d keys across shards, expected early cancellation below %d", totalKeys, len(e.router.dataShards)*rowsPerShard)
+	}
+
+	// Cancel context mid-stream inside out.Row and verify clean abort.
+	qctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stoppedOut := &cancelAfterRows{limit: 3, cancel: cancel}
+	err := e.query.Query(qctx, tenant.ID{}, "SELECT tn, id FROM items", nil, stoppedOut)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled mid-stream Query = %v, want context.Canceled", err)
+	}
+	if stoppedOut.count != 3 {
+		t.Errorf("canceled Query delivered %d rows, want 3", stoppedOut.count)
+	}
+
+	// Byte-bounded chunk check (> 256 KiB per shard in < 1024 keys).
+	e.ddl(step("CREATE TABLE wide (tn STRING, id INT64, payload STRING, PRIMARY KEY (id)) TENANT BY tn"))
+	pad := strings.Repeat("w", 32<<10)
+	for _, sid := range shardmap.DefaultDataShardIDs() {
+		tn := byShard[sid][0]
+		var b strings.Builder
+		b.WriteString("INSERT INTO wide (id, payload) VALUES ")
+		params := make([]types.Value, 0, 12)
+		for k := 1; k <= 12; k++ {
+			if k > 1 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, "(%d, ?)", k)
+			params = append(params, types.StringValue(pad))
+		}
+		e.execTenant(tn, step(b.String(), params...))
+	}
+	assertSameQuery(t, e, "SELECT tn, id FROM wide")
+}
+
+type cancelAfterRows struct {
+	limit  int
+	count  int
+	cancel context.CancelFunc
+}
+
+func (c *cancelAfterRows) Columns([]exec.Column) error { return nil }
+func (c *cancelAfterRows) Row([]types.Value) error {
+	c.count++
+	if c.count >= c.limit {
+		c.cancel()
+	}
+	return nil
+}
+
+func TestMultiViewStatementMemoryParity(t *testing.T) {
+	e := newMultiEnv(t)
+	e.ddl(step("CREATE TABLE big (tn STRING, id INT64, payload STRING, PRIMARY KEY (id)) TENANT BY tn"))
+
+	byShard := tenantsAcrossAllDataShards(e.router.placement, 1)
+	sids := shardmap.DefaultDataShardIDs()
+
+	// Insert 7 rows of 8 MiB across shards 1..7, then size row 8 on shard_8 so
+	// totalKVBytes == account.MemoryMax exactly (64 MiB).
+	chunk := strings.Repeat("m", (8<<20)-512)
+	for i := range 7 {
+		e.execTenant(byShard[sids[i]][0], step("INSERT INTO big (id, payload) VALUES (?, ?)", i64(int64(i+1)), types.StringValue(chunk)))
+	}
+	res7, err := runQueryResult(t.Context(), e.ref, tenant.ID{}, "SELECT size_bytes FROM system.tables WHERE table_name = 'big'")
+	if err != nil || len(res7.Rows) != 1 {
+		t.Fatalf("measure size_bytes: %v %v", res7, err)
+	}
+	usedBytes := int(res7.Rows[0][0].AsUint64())
+
+	// Measure the KV byte overhead of 1 row on shard_8 with an empty payload, then
+	// adjust payload so the encoded row adds exact remaining bytes.
+	probeTn := byShard[sids[7]][0]
+	e.execTenant(probeTn, step("INSERT INTO big (id, payload) VALUES (8, '')"))
+	res8, err := runQueryResult(t.Context(), e.ref, tenant.ID{}, "SELECT size_bytes FROM system.tables WHERE table_name = 'big'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyRowBytes := int(res8.Rows[0][0].AsUint64()) - usedBytes
+	// Replace row 8 with a payload sized so total KV bytes == account.MemoryMax.
+	// Note: a string of ~8 MiB uses a 4-byte uvarint length prefix vs 1-byte for "".
+	targetAdd := account.MemoryMax - usedBytes
+	payloadLen := targetAdd - emptyRowBytes - 3
+	// Fine-tune by measuring actual encoded size in ref.
+	for delta := -8; delta <= 8; delta++ {
+		cand := strings.Repeat("m", payloadLen+delta)
+		e.execTenant(probeTn, step("UPDATE big SET payload = ? WHERE id = 8", types.StringValue(cand)))
+		r, err := runQueryResult(t.Context(), e.ref, tenant.ID{}, "SELECT size_bytes FROM system.tables WHERE table_name = 'big'")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if int(r.Rows[0][0].AsUint64()) == account.MemoryMax {
+			payloadLen += delta
+			break
+		}
+	}
+	rExact, err := runQueryResult(t.Context(), e.ref, tenant.ID{}, "SELECT size_bytes FROM system.tables WHERE table_name = 'big'")
+	if err != nil || int(rExact.Rows[0][0].AsUint64()) != account.MemoryMax {
+		t.Fatalf("failed to construct exact 64 MiB table: got %v, want %d", rExact.Rows, account.MemoryMax)
+	}
+
+	// ORDER BY at exact 64 MiB succeeds on both MultiView and ref.
+	assertSameQuery(t, e, "SELECT id FROM big ORDER BY id")
+
+	// Add 1 byte -> ORDER BY fails with SIZE_LIMIT_EXCEEDED (statement_memory) on both.
+	e.execTenant(probeTn, step("UPDATE big SET payload = ? WHERE id = 8", types.StringValue(strings.Repeat("m", payloadLen+1))))
+	for _, pair := range []struct {
+		name string
+		p    *Processor
+	}{{"multi", e.query}, {"ref", e.ref}} {
+		_, err := runQueryResult(t.Context(), pair.p, tenant.ID{}, "SELECT id FROM big ORDER BY id")
+		wantLimit(t, pair.name+" ORDER BY 64MiB+1", err, reasons.SizeLimitExceeded, "statement_memory")
+	}
+
+	// Also verify GROUP BY, DISTINCT, IN (<query>), and ARRAY(<query>) exceed
+	// statement_memory identically across both MultiView and single store when
+	// holding > 64 MiB of distinct/grouped/array values across the 8 shards.
+	e.ddl(step("CREATE TABLE vals (tn STRING, id INT64, v STRING, PRIMARY KEY (id)) TENANT BY tn"))
+	valChunk := strings.Repeat("v", 9<<20)
+	for i := range 8 {
+		e.execTenant(byShard[sids[i]][0], step("INSERT INTO vals (id, v) VALUES (?, ?)", i64(int64(i+1)), types.StringValue(fmt.Sprintf("%d_%s", i, valChunk))))
+	}
+	for _, sql := range []string{
+		"SELECT v FROM vals GROUP BY v",
+		"SELECT DISTINCT v FROM vals",
+		"SELECT id FROM vals WHERE v IN (SELECT v FROM vals)",
+		"SELECT ARRAY(SELECT v FROM vals ORDER BY v)",
+	} {
+		for _, pair := range []struct {
+			name string
+			p    *Processor
+		}{{"multi", e.query}, {"ref", e.ref}} {
+			_, err := runQueryResult(t.Context(), pair.p, tenant.ID{}, sql)
+			wantLimit(t, pair.name+" "+sql, err, reasons.SizeLimitExceeded, "statement_memory")
+		}
+	}
+}
+
+func TestMultiViewMetricsAndInFlightSlots(t *testing.T) {
+	e := newMultiEnv(t)
+	e.ddl(
+		step("CREATE TABLE shared_m (id INT64, PRIMARY KEY (id))"),
+		step("CREATE TABLE tenant_m (tn STRING, id INT64, PRIMARY KEY (id)) TENANT BY tn"),
+	)
+	e.execShared(step("INSERT INTO shared_m (id) VALUES (1)"))
+	byShard := tenantsAcrossAllDataShards(e.router.placement, 1)
+	for _, sid := range shardmap.DefaultDataShardIDs() {
+		e.execTenant(byShard[sid][0], step("INSERT INTO tenant_m (id) VALUES (1)"))
+	}
+
+	// Check active count == 1 in osmia_queries_active{kind="QUERY"} and per-shard
+	// inFlight == 1 on accessed shards (0 on unaccessed shard_0) mid-query.
+	obs := &inspectInFlight{e: e}
+	if err := e.query.Query(t.Context(), tenant.ID{}, "SELECT tn, id FROM tenant_m", nil, obs); err != nil {
+		t.Fatalf("Query tenant_m: %v", err)
+	}
+	if obs.seenActive != 1 {
+		t.Errorf("osmia_queries_active{kind=QUERY} mid-query = %d, want 1", obs.seenActive)
+	}
+	if obs.seenGlobal != 0 {
+		t.Errorf("shard_0 inFlight during TENANT BY query = %d, want 0", obs.seenGlobal)
+	}
+	for _, sid := range shardmap.DefaultDataShardIDs() {
+		if obs.seenData[sid] != 1 {
+			t.Errorf("%s inFlight during TENANT BY query = %d, want 1", sid, obs.seenData[sid])
+		}
+	}
+	// After query ends, every shard and top-level counter returns to 0.
+	if got := e.metrics.inProgress[kindQuery]; got != 0 {
+		t.Errorf("osmia_queries_active{kind=QUERY} after end = %d, want 0", got)
+	}
+	for _, sh := range e.shards {
+		if got := sh.inFlight.Load(); got != 0 {
+			t.Errorf("%s inFlight after end = %d, want 0", sh.id, got)
+		}
+	}
+
+	// SERVER_BUSY on shard_4 rejects TENANT BY query and releases sibling slots,
+	// while a shared-only query (not touching shard_4) still succeeds.
+	e.router.byID["shard_4"].inFlightMax.Store(1)
+	releaseBusy, err := e.router.byID["shard_4"].BeginInFlight()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = runQueryResult(t.Context(), e.query, tenant.ID{}, "SELECT tn, id FROM tenant_m")
+	wantLimit(t, "Query when shard_4 busy", err, reasons.ServerBusy, "transactions_in_progress")
+	for _, sh := range e.shards {
+		want := int64(0)
+		if sh.id == "shard_4" {
+			want = 1
+		}
+		if got := sh.inFlight.Load(); got != want {
+			t.Errorf("%s inFlight after SERVER_BUSY failure = %d, want %d", sh.id, got, want)
+		}
+	}
+	assertSameQuery(t, e, "SELECT id FROM shared_m")
+	releaseBusy()
+}
+
+type inspectInFlight struct {
+	e          *multiEnv
+	checked    bool
+	seenActive int
+	seenGlobal int64
+	seenData   map[string]int64
+}
+
+func (i *inspectInFlight) Columns([]exec.Column) error { return nil }
+func (i *inspectInFlight) Row([]types.Value) error {
+	if i.checked {
+		return nil
+	}
+	i.checked = true
+	i.e.metrics.mu.Lock()
+	i.seenActive = i.e.metrics.inProgress[kindQuery]
+	i.e.metrics.mu.Unlock()
+	i.seenGlobal = i.e.router.global.inFlight.Load()
+	i.seenData = map[string]int64{}
+	for _, sh := range i.e.router.dataShards {
+		i.seenData[sh.id] = sh.inFlight.Load()
+	}
+	return nil
+}
+
+func TestCatalogCatchUpHookAndExecuteTxMeta(t *testing.T) {
+	e := newMultiEnv(t)
+	_, meta, err := e.query.ExecuteTxMeta(t.Context(), tenant.ID{}, []Step{
+		step("CREATE TABLE t1 (id INT64, PRIMARY KEY (id))"),
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("ExecuteTxMeta DDL: %v", err)
+	}
+	if !meta.DDL || meta.CatalogVersion == 0 {
+		t.Fatalf("DDL meta = %+v, want DDL=true and non-zero CatalogVersion", meta)
+	}
+	v1 := uint64(meta.CatalogVersion)
+
+	// IF NOT EXISTS no-op DDL still returns DDL=true and current CatalogVersion.
+	_, noopMeta, err := e.query.ExecuteTxMeta(t.Context(), tenant.ID{}, []Step{
+		step("CREATE TABLE IF NOT EXISTS t1 (id INT64, PRIMARY KEY (id))"),
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("ExecuteTxMeta no-op DDL: %v", err)
+	}
+	if !noopMeta.DDL || noopMeta.CatalogVersion != meta.CatalogVersion {
+		t.Fatalf("no-op DDL meta = %+v, want DDL=true CatalogVersion=%d", noopMeta, meta.CatalogVersion)
+	}
+
+	// Non-DDL ExecuteTx returns DDL=false.
+	_, dmlMeta, err := e.router.global.proc.ExecuteTxMeta(t.Context(), tenant.ID{}, []Step{
+		step("SELECT * FROM system.schemas"),
+	}, nil, nil)
+	if err != nil || dmlMeta.DDL {
+		t.Fatalf("non-DDL ExecuteTxMeta = (%+v, %v), want DDL=false", dmlMeta, err)
+	}
+
+	// CatchUpCatalog receives minCatalogVersion and only the shards accessed by Query.
+	e.router.catchUpCalls = nil
+	ctx := WithMinCatalogVersion(t.Context(), v1)
+	if _, err := runQueryResult(ctx, e.query, tenant.ID{}, "SELECT id FROM t1"); err != nil {
+		t.Fatalf("Query with minCatalogVersion: %v", err)
+	}
+	if len(e.router.catchUpCalls) != 1 || e.router.catchUpCalls[0].minVersion != logentry.LSN(v1) || !slices.Equal(e.router.catchUpCalls[0].shardIDs, []string{shardmap.GlobalID}) {
+		t.Errorf("catchUpCalls = %+v, want [{%d [%s]}]", e.router.catchUpCalls, v1, shardmap.GlobalID)
+	}
+
+	// Future version is rejected with INVALID_VALUE before snapshot open.
+	e.resetCounters()
+	futureCtx := WithMinCatalogVersion(t.Context(), v1+100)
+	_, err = runQueryResult(futureCtx, e.query, tenant.ID{}, "SELECT id FROM t1")
+	de, ok := errors.AsType[*dberr.Error](err)
+	if !ok || de.Reason() != reasons.InvalidValue {
+		t.Errorf("future minCatalogVersion Query = %v, want INVALID_VALUE", err)
+	}
+	if e.router.global.viewsOpened.Load() != 0 {
+		t.Errorf("future minCatalogVersion opened %d shard_0 views, want 0", e.router.global.viewsOpened.Load())
+	}
+
+	// Unreachable Meta returns LEADER_UNAVAILABLE.
+	e.router.meta.stopped.Store(true)
+	_, err = runQueryResult(ctx, e.query, tenant.ID{}, "SELECT id FROM t1")
+	de, ok = errors.AsType[*dberr.Error](err)
+	if !ok || de.Reason() != reasons.LeaderUnavailable {
+		t.Errorf("stopped Meta Query = %v, want LEADER_UNAVAILABLE", err)
+	}
+	e.router.meta.stopped.Store(false)
+
+	// Verify ExecuteTxMeta idempotent replay still returns Meta's current catalog version.
+	key := &Idempotency{
+		Key:      "ddl-replay-k1",
+		TTL:      time.Minute,
+		Response: func() ([]byte, error) { return []byte("ok"), nil },
+		Replay:   func([]byte) error { return nil },
+	}
+	_, firstMeta, err := e.query.ExecuteTxMeta(t.Context(), tenant.ID{}, []Step{
+		step("CREATE TABLE t2 (id INT64, PRIMARY KEY (id))"),
+	}, nil, key)
+	if err != nil || !firstMeta.DDL || firstMeta.CatalogVersion <= meta.CatalogVersion {
+		t.Fatalf("first idempotent DDL = (%+v, %v), want newer CatalogVersion > %d", firstMeta, err, meta.CatalogVersion)
+	}
+	_, advanceMeta, err := e.query.ExecuteTxMeta(t.Context(), tenant.ID{}, []Step{
+		step("CREATE TABLE t3 (id INT64, PRIMARY KEY (id))"),
+	}, nil, nil)
+	if err != nil || advanceMeta.CatalogVersion <= firstMeta.CatalogVersion {
+		t.Fatalf("advance DDL = (%+v, %v)", advanceMeta, err)
+	}
+	var replayed bool
+	key.Replay = func([]byte) error { replayed = true; return nil }
+	_, replayMeta, err := e.query.ExecuteTxMeta(t.Context(), tenant.ID{}, []Step{
+		step("CREATE TABLE t2 (id INT64, PRIMARY KEY (id))"),
+	}, nil, key)
+	if err != nil || !replayed || !replayMeta.DDL || replayMeta.CatalogVersion != advanceMeta.CatalogVersion {
+		t.Fatalf("replayed DDL meta = (%+v, replayed=%v, %v), want DDL=true CatalogVersion=%d", replayMeta, replayed, err, advanceMeta.CatalogVersion)
+	}
+}

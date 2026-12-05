@@ -38,6 +38,10 @@ func (s *databaseService) Query(ctx context.Context, req *osmiav1.QueryRequest, 
 	if err != nil {
 		return err
 	}
+	ctx, err = withMinCatalogVersion(ctx)
+	if err != nil {
+		return err
+	}
 	out := &queryParts{stream: stream}
 	if err := l.Query(ctx, tn, req.GetSql(), ps, out); err != nil {
 		return s.failed(ctx, err)

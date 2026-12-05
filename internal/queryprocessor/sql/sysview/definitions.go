@@ -89,7 +89,13 @@ func readSchemas(c *Context, yield func(row systemviews.SchemasRow[types.Value])
 // catalog is a standard table.
 func readTables(c *Context, yield func(row systemviews.TablesRow[types.Value]) error) error {
 	return eachTable(c, func(schema, name string, t *catalog.Table) error {
-		size, err := access.TableSize(c.Look, c.Acct, t)
+		look := c.Look
+		if c.SystemLookup != nil {
+			look = func(lower, upper []byte, fn func(key, value []byte) error) error {
+				return c.SystemLookup(t, lower, upper, fn)
+			}
+		}
+		size, err := access.TableSize(look, c.Acct, t)
 		if err != nil {
 			return err
 		}

@@ -73,7 +73,7 @@ func (p *Processor) runBatch(ctx context.Context, b *batchRun) ([]exec.Result, e
 		return nil, p.failLong(ctx, b, limit)
 	}
 	testport.Scene(sceneSerialized)
-	return p.runAlone(ctx, *b)
+	return p.runAloneBatch(ctx, b)
 }
 
 // again checks the preconditions of the run of the batch b that conflicted

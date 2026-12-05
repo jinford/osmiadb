@@ -46,6 +46,13 @@
 // that version, which the package catalog keeps, so a statement on an object
 // whose definition did not change decodes no definition.
 //
+// A CROSS TENANT read-only Query (tenant == "") runs over MultiView, which
+// opens linearizable snapshots in parallel across only the shards needed by
+// the bound query (Meta for the catalog, Shard 0 for shared tables, and the
+// Data Shards for TENANT BY tables or system.table_tenants), fans out range
+// scans in bounded chunks with a key-ordered k-way merge, and routes point
+// reads and REF path hops in O(1) to the owning shard.
+//
 // Each batch, interactive transaction, and query has the account of its
 // request, of the class account.User. Each run of a batch, an interactive
 // transaction, and the read of a query, has the account of a transaction in
@@ -198,6 +205,12 @@ type Config struct {
 	Metrics Metrics
 	// Server is the state of the server, which system.server shows.
 	Server sysview.Server
+	// Router routes shard lookups and catalog catch-up across Meta, Shard 0,
+	// and Data Shards. When nil, Processor uses a single-shard adapter.
+	Router ShardRouter
+	// Catalogs is the shared catalog version cache across shards. When nil,
+	// Processor allocates its own cache.
+	Catalogs *catalog.Versions
 }
 
 // Processor runs the batches and the queries. Its methods are safe for
@@ -206,9 +219,11 @@ type Processor struct {
 	// reader takes the snapshots. A query uses only it.
 	*reader
 	// adj decides the commits of the batches.
-	adj     Adjudicator
-	wall    clock.Clock
-	metrics Metrics
+	adj        Adjudicator
+	wall       clock.Clock
+	metrics    Metrics
+	router     ShardRouter
+	multiShard bool
 	// holding is true while a batch waits at the hold point of the
 	// test-only build.
 	holding atomic.Bool
@@ -248,12 +263,26 @@ func Start(ctx context.Context, c Config) (*Processor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start the leader: %w", err)
 	}
+	catalogs := c.Catalogs
+	if catalogs == nil {
+		catalogs = catalog.NewVersions()
+	}
 	p := &Processor{
-		reader:  newReader(c.Journal, c.Storage, c.Adjudicator.LeaderTime, services{v7: c.Adjudicator.NewV7, server: c.Server}),
-		adj:     c.Adjudicator,
-		wall:    c.Clock,
-		metrics: c.Metrics,
-		kinds:   map[string]int{},
+		adj:        c.Adjudicator,
+		wall:       c.Clock,
+		metrics:    c.Metrics,
+		router:     c.Router,
+		multiShard: c.Router != nil,
+		kinds:      map[string]int{},
+	}
+	p.reader = newReader(c.Journal, c.Storage, c.Adjudicator.LeaderTime, services{
+		v7:        c.Adjudicator.NewV7,
+		server:    c.Server,
+		sysLookup: p.systemLookup,
+	})
+	p.catalogs = catalogs
+	if p.router == nil {
+		p.router = singleShardRouter{shard: singleShard{reader: p.reader}}
 	}
 	if p.metrics == nil {
 		p.metrics = noMetrics{}
@@ -402,8 +431,9 @@ func newReader(journal Journal, storage Storage, now func() time.Time, lead exec
 // from v7, those of version 4 from the random bytes of the operating
 // system, and the state of the server.
 type services struct {
-	v7     func() uuid.UUID
-	server sysview.Server
+	v7        func() uuid.UUID
+	server    sysview.Server
+	sysLookup func(ctx context.Context, tn tenant.ID, localLook catalog.Scan) sysview.LookupFunc
 }
 
 func (s services) NewV7() uuid.UUID { return s.v7() }
@@ -411,6 +441,13 @@ func (s services) NewV7() uuid.UUID { return s.v7() }
 func (services) NewV4() uuid.UUID { return uuid.NewV4() }
 
 func (s services) Server() sysview.Server { return s.server }
+
+func (s services) SystemLookup(ctx context.Context, tn tenant.ID, localLook catalog.Scan) sysview.LookupFunc {
+	if s.sysLookup == nil {
+		return nil
+	}
+	return s.sysLookup(ctx, tn, localLook)
+}
 
 // snapshot is a view of the state at one LSN, its entry in the registry of
 // the live snapshots, and the decoded catalog of its catalog version, which

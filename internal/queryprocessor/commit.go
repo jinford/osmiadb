@@ -136,24 +136,29 @@ type send func(context.Context, commitrequest.Request) (commitrequest.Answer, er
 // The entry joins the group of the entries that the Journal makes durable
 // together, so the commits that arrive together share one sync.
 func (p *Processor) commit(ctx context.Context, tx *txn.Tx, send send) error {
+	_, _, err := p.commitCatalog(ctx, tx, send)
+	return err
+}
+
+func (p *Processor) commitCatalog(ctx context.Context, tx *txn.Tx, send send) (ver logentry.LSN, committed bool, err error) {
 	if err := tx.Failed(); err != nil {
-		return abort(tx, err)
+		return 0, false, abort(tx, err)
 	}
 	if tx.WroteNothing() {
-		return tx.Close()
+		return 0, false, tx.Close()
 	}
 	start := p.wall.Now()
 	req, failure, err := tx.Request()
 	if err != nil {
-		return abort(tx, err)
+		return 0, false, abort(tx, err)
 	}
 	if err := tx.Close(); err != nil {
-		return err
+		return 0, false, err
 	}
 	for {
 		ans, err := send(ctx, req)
 		if err != nil {
-			return err
+			return 0, false, err
 		}
 		switch ans.Kind {
 		case commitrequest.Aborted:
@@ -161,27 +166,31 @@ func (p *Processor) commit(ctx context.Context, tx *txn.Tx, send send) error {
 			if ans.Reason == commitrequest.Conflict {
 				c.read = tx.Conflicted(ans.Read)
 			}
-			return c
+			return 0, false, c
 		case commitrequest.BuildAgain:
 			if req, err = p.buildAgain(ctx, tx, req, ans.Catalog); err != nil {
-				return err
+				return 0, false, err
 			}
 			continue
 		case commitrequest.Unknown:
-			return ans.Err
+			return 0, false, ans.Err
 		case commitrequest.Committed:
 		}
 		if failure != nil {
-			return failure
+			return 0, false, failure
 		}
 		// Each entry keeps more old versions for the live snapshots, so the
 		// snapshots that passed their limit end here.
 		p.snapshots.expire()
 		if err := p.applied(ctx, ans.LSN); err != nil {
-			return err
+			return 0, false, err
 		}
 		p.metrics.TxCommitTook(p.wall.Now().Sub(start))
-		return nil
+		ver = req.Catalog
+		if req.ChangesCatalog {
+			ver = ans.LSN
+		}
+		return ver, true, nil
 	}
 }
 

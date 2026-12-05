@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
 	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
@@ -39,7 +40,17 @@ func (p *Processor) Query(ctx context.Context, tn tenant.ID, sql string, params 
 		return err
 	}
 	defer p.end(kindQuery)
-	return p.query(ctx, newRequest(ctx, tn), parsed, params, out)
+	req := newRequest(ctx, tn)
+	if p.multiShard {
+		if tn == (tenant.ID{}) {
+			return p.queryMulti(ctx, req, parsed, params, out)
+		}
+		return p.querySingleTenant(ctx, req, parsed, params, tn, out)
+	}
+	if err := p.catchUpCatalog(ctx, shardmap.GlobalID); err != nil {
+		return err
+	}
+	return p.query(ctx, req, parsed, params, out)
 }
 
 // query runs the parsed query of the request req with the values params of

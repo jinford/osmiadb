@@ -1,0 +1,1276 @@
+package queryprocessor
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/commitrequest"
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/format/shardmap"
+	"github.com/osmiadb/osmia/internal/gen/defs/keys"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/systemviews"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+)
+
+type minCatalogVersionKey struct{}
+
+// WithMinCatalogVersion attaches the requested minimum catalog version from
+// x-osmia-min-catalog-version to ctx so Processor waits for catalog catch-up
+// before opening snapshots.
+func WithMinCatalogVersion(ctx context.Context, v uint64) context.Context {
+	return context.WithValue(ctx, minCatalogVersionKey{}, logentry.LSN(v))
+}
+
+func minCatalogVersion(ctx context.Context) (logentry.LSN, bool) {
+	v, ok := ctx.Value(minCatalogVersionKey{}).(logentry.LSN)
+	return v, ok
+}
+
+// Shard is a single shard (Meta, Shard 0, or a tenant Data Shard) as the
+// Query Processor reads snapshots from it and accounts in-flight slots on it.
+type Shard interface {
+	// ID returns the canonical shard ID ("meta", "shard_0", or "shard_1"..).
+	ID() string
+	// Storage returns the State Machine view source of this shard.
+	Storage() Storage
+	// Journal returns the Journal of this shard.
+	Journal() Journal
+	// LeaderTime returns the current leader time on this shard.
+	LeaderTime() time.Time
+	// BeginInFlight acquires one in-flight query/transaction slot on this
+	// shard, returning a release function to call when done.
+	BeginInFlight() (release func(), err error)
+}
+
+// ShardRouter routes shard lookups and catalog catch-up across Meta, Shard 0,
+// and tenant Data Shards.
+type ShardRouter interface {
+	// Meta returns the Meta shard holding the catalog, auth, and ShardMap.
+	Meta() Shard
+	// Global returns Shard 0 ("shard_0") holding shared untenantable tables.
+	Global() Shard
+	// DataShards returns all tenant Data Shards ("shard_1".."shard_8").
+	DataShards() []Shard
+	// ShardForTenant returns the Data Shard that owns tenantID.
+	ShardForTenant(tenantID string) (Shard, error)
+	// MetaCatalogVersion returns Meta's current committed catalog version.
+	MetaCatalogVersion(ctx context.Context) (logentry.LSN, error)
+	// CatchUpCatalog validates minVersion against Meta's committed catalog
+	// version (returning INVALID_VALUE if minVersion is greater) and ensures
+	// the named shards have caught up to at least minVersion.
+	CatchUpCatalog(ctx context.Context, minVersion logentry.LSN, shardIDs ...string) error
+}
+
+// singleShard is the default 1-shard adapter backing Processor when Config.Router
+// is nil.
+type singleShard struct {
+	reader *reader
+}
+
+func (s singleShard) ID() string                     { return shardmap.GlobalID }
+func (s singleShard) Storage() Storage               { return s.reader.storage }
+func (s singleShard) Journal() Journal               { return s.reader.journal }
+func (s singleShard) LeaderTime() time.Time          { return s.reader.now() }
+func (s singleShard) BeginInFlight() (func(), error) { return func() {}, nil }
+
+type singleShardRouter struct {
+	shard singleShard
+}
+
+func (r singleShardRouter) Meta() Shard                            { return r.shard }
+func (r singleShardRouter) Global() Shard                          { return r.shard }
+func (r singleShardRouter) DataShards() []Shard                    { return []Shard{r.shard} }
+func (r singleShardRouter) ShardForTenant(string) (Shard, error)   { return r.shard, nil }
+
+func (r singleShardRouter) MetaCatalogVersion(ctx context.Context) (logentry.LSN, error) {
+	if err := r.shard.reader.waitApplied(ctx, r.shard.reader.journal.CommittedLSN()); err != nil {
+		return 0, err
+	}
+	v, err := r.shard.reader.storage.View()
+	if err != nil {
+		return 0, stateStopped()
+	}
+	ver := v.CatalogVersion()
+	if cerr := v.Close(); cerr != nil {
+		return 0, cerr
+	}
+	return ver, nil
+}
+
+func (r singleShardRouter) CatchUpCatalog(ctx context.Context, minVersion logentry.LSN, _ ...string) error {
+	committed, err := r.MetaCatalogVersion(ctx)
+	if err != nil {
+		return err
+	}
+	if minVersion > committed {
+		return futureCatalogVersionError(minVersion, committed)
+	}
+	return nil
+}
+
+func futureCatalogVersionError(requested, committed logentry.LSN) error {
+	return dberr.New(reasons.InvalidValue, fmt.Sprintf("the requested x-osmia-min-catalog-version %d exceeds the committed catalog version %d", requested, committed))
+}
+
+func (p *Processor) catchUpCatalog(ctx context.Context, shardIDs ...string) error {
+	minVer, set := minCatalogVersion(ctx)
+	if !set {
+		return nil
+	}
+	return p.router.CatchUpCatalog(ctx, minVer, shardIDs...)
+}
+
+// shardNeeds describes which shard groups a bound query plan accesses.
+type shardNeeds struct {
+	global     bool
+	dataShards bool
+}
+
+func planNeeds(p plan.Plan) shardNeeds {
+	if _, ok := p.(*plan.Explain); ok {
+		return shardNeeds{}
+	}
+	var needs shardNeeds
+	for _, s := range plan.Scans(p) {
+		if s.Table.Def.HasTenant() {
+			needs.dataShards = true
+		} else {
+			needs.global = true
+		}
+	}
+	for _, path := range plan.Paths(p) {
+		if path.Target.Def.HasTenant() {
+			needs.dataShards = true
+		} else {
+			needs.global = true
+		}
+	}
+	seen := map[plan.Node]bool{}
+	var walk func(n plan.Node)
+	walk = func(n plan.Node) {
+		if n == nil || seen[n] {
+			return
+		}
+		seen[n] = true
+		if sv, ok := n.(*plan.SystemView); ok && sv.View == systemviews.TableTenants {
+			needs.dataShards = true
+		}
+		for _, in := range n.Inputs() {
+			walk(in)
+		}
+	}
+	if sel, ok := p.(*plan.Select); ok {
+		walk(sel.Root)
+	}
+	for _, sub := range plan.Subqueries(p) {
+		walk(sub)
+	}
+	return needs
+}
+
+// shardSnap holds the open linearizable snapshot of a single shard inside
+// MultiView. Each shardSnap has its own mutex so scans across different shards
+// run concurrently without blocking one another.
+type shardSnap struct {
+	shard           Shard
+	view            View
+	taken           time.Time
+	releaseInFlight func()
+
+	mu       sync.Mutex
+	closed   bool
+	err      error
+	closeErr error
+	cursors  []*shardCursorEntry
+}
+
+type shardCursorEntry struct {
+	c      txn.Cursor
+	closed bool
+}
+
+func (s *shardSnap) read(fn func(v View) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return s.err
+	}
+	return fn(s.view)
+}
+
+func (s *shardSnap) closeLocked(err error) {
+	if s.closed {
+		return
+	}
+	var errs []error
+	for _, entry := range s.cursors {
+		if !entry.closed && entry.c != nil {
+			errs = append(errs, entry.c.Close())
+			entry.closed = true
+		}
+	}
+	s.cursors = nil
+	if s.view != nil {
+		errs = append(errs, s.view.Close())
+		s.view = nil
+	}
+	if s.releaseInFlight != nil {
+		s.releaseInFlight()
+		s.releaseInFlight = nil
+	}
+	s.closeErr = errors.Join(errs...)
+	s.closed = true
+	s.err = err
+}
+
+func (s *shardSnap) closeView(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeLocked(err)
+}
+
+func openShardSnapshot(ctx context.Context, sh Shard) (*shardSnap, error) {
+	release, err := sh.BeginInFlight()
+	if err != nil {
+		return nil, err
+	}
+	lsn := sh.Journal().CommittedLSN()
+	select {
+	case <-sh.Storage().Wait(lsn):
+	case <-ctx.Done():
+		release()
+		return nil, ctx.Err()
+	}
+	if _, err := sh.Storage().Applied(); err != nil {
+		release()
+		return nil, stateStopped()
+	}
+	view, err := sh.Storage().View()
+	if err != nil {
+		release()
+		return nil, stateStopped()
+	}
+	return &shardSnap{
+		shard:           sh,
+		view:            view,
+		taken:           sh.LeaderTime(),
+		releaseInFlight: release,
+	}, nil
+}
+
+// MultiView is the exec.Txn and sysview lookup implementation for CROSS TENANT
+// read-only Query execution (and multi-shard single-tenant Query execution)
+// over Meta, Shard 0, and Data Shards without SQL AST rewriting.
+type MultiView struct {
+	router ShardRouter
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	meta       *shardSnap
+	global     *shardSnap
+	dataShards []*shardSnap
+	byID       map[string]*shardSnap
+	all        []*shardSnap
+
+	snapshots   *Snapshots
+	snapEntry   *Snapshot
+	catalog     *catalog.Version
+	catalogs    *catalog.Versions
+	tableTenant map[catalog.ObjectID]bool
+
+	acct *account.Transaction
+
+	expMu      sync.Mutex
+	expiredErr error
+	writeMu    sync.Mutex
+	writeErr   error
+}
+
+var _ exec.Txn = (*MultiView)(nil)
+
+func (p *Processor) queryMulti(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, out exec.Rows) error {
+	return p.queryScatter(ctx, req, parsed, params, tenant.ID{}, out)
+}
+
+func (p *Processor) querySingleTenant(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, tn tenant.ID, out exec.Rows) error {
+	return p.queryScatter(ctx, req, parsed, params, tn, out)
+}
+
+func (p *Processor) queryScatter(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, singleTenant tenant.ID, out exec.Rows) error {
+	if minVer, set := minCatalogVersion(ctx); set {
+		committed, err := p.router.MetaCatalogVersion(ctx)
+		if err != nil {
+			return err
+		}
+		if minVer > committed {
+			return futureCatalogVersionError(minVer, committed)
+		}
+	}
+
+	metaSnap, err := openShardSnapshot(ctx, p.router.Meta())
+	if err != nil {
+		return err
+	}
+	catVer := p.catalogs.Take(metaSnap.view.CatalogVersion())
+	releaseMeta := func() {
+		p.catalogs.Release(catVer)
+		metaSnap.closeView(errQueryEnded)
+	}
+
+	qctx, qcancel := context.WithCancel(ctx)
+	mv := &MultiView{
+		router:      p.router,
+		ctx:         qctx,
+		cancel:      qcancel,
+		meta:        metaSnap,
+		byID:        map[string]*shardSnap{metaSnap.shard.ID(): metaSnap},
+		all:         []*shardSnap{metaSnap},
+		snapshots:   p.snapshots,
+		catalog:     catVer,
+		catalogs:    p.catalogs,
+		tableTenant: map[catalog.ObjectID]bool{},
+	}
+	mv.acct = req.Transaction(mv.checkExpired)
+
+	bindTx := &metaBindView{mv: mv}
+	pl, err := prepare(bindTx, parsed, params, true)
+	if err != nil {
+		qcancel()
+		releaseMeta()
+		return err
+	}
+
+	var targetShards []Shard
+	var tenantShard Shard
+	if id, ok := singleTenant.Get(); ok {
+		needs := planNeeds(pl)
+		if needs.dataShards {
+			sh, serr := p.router.ShardForTenant(id)
+			if serr != nil {
+				qcancel()
+				releaseMeta()
+				return serr
+			}
+			tenantShard = sh
+			targetShards = append(targetShards, sh)
+		}
+		if needs.global && p.router.Global().ID() != metaSnap.shard.ID() {
+			targetShards = append(targetShards, p.router.Global())
+		}
+	} else {
+		needs := planNeeds(pl)
+		if needs.global && p.router.Global().ID() != metaSnap.shard.ID() {
+			targetShards = append(targetShards, p.router.Global())
+		}
+		if needs.dataShards {
+			for _, sh := range p.router.DataShards() {
+				if sh.ID() != metaSnap.shard.ID() {
+					targetShards = append(targetShards, sh)
+				}
+			}
+		}
+	}
+
+	if minVer, set := minCatalogVersion(ctx); set {
+		ids := make([]string, len(targetShards))
+		for i, sh := range targetShards {
+			ids[i] = sh.ID()
+		}
+		if len(ids) == 0 {
+			ids = []string{shardmap.MetaID}
+		}
+		if err := p.router.CatchUpCatalog(ctx, minVer, ids...); err != nil {
+			qcancel()
+			releaseMeta()
+			return err
+		}
+	}
+
+	if len(targetShards) > 0 {
+		opened, oerr := openShardsParallel(ctx, targetShards)
+		if oerr != nil {
+			qcancel()
+			releaseMeta()
+			return oerr
+		}
+		for _, snap := range opened {
+			mv.byID[snap.shard.ID()] = snap
+			mv.all = append(mv.all, snap)
+		}
+	}
+	if global, ok := mv.byID[p.router.Global().ID()]; ok {
+		mv.global = global
+	}
+	if tenantShard != nil {
+		mv.dataShards = []*shardSnap{mv.byID[tenantShard.ID()]}
+	} else if needs := planNeeds(pl); needs.dataShards {
+		for _, sh := range p.router.DataShards() {
+			if snap, ok := mv.byID[sh.ID()]; ok {
+				mv.dataShards = append(mv.dataShards, snap)
+			}
+		}
+	}
+	for _, s := range plan.Scans(pl) {
+		mv.tableTenant[s.Table.Def.ID] = s.Table.Def.HasTenant()
+	}
+	for _, path := range plan.Paths(pl) {
+		mv.tableTenant[path.Target.Def.ID] = path.Target.Def.HasTenant()
+	}
+
+	mv.snapEntry = p.snapshots.add(metaSnap.view.LSN(), metaSnap.taken)
+	p.snapshots.watch(mv.snapEntry, holderQuery, mv.expire)
+
+	err = exec.Stream(mv, mv.acct.Statement(), pl, params, p.lead, out)
+	if werr := mv.wrote(); err == nil {
+		err = werr
+	}
+	if cerr := mv.close(); cerr != nil {
+		return errors.Join(err, cerr)
+	}
+	return err
+}
+
+func openShardsParallel(ctx context.Context, shards []Shard) ([]*shardSnap, error) {
+	openCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	snaps := make([]*shardSnap, len(shards))
+	errs := make([]error, len(shards))
+	var wg sync.WaitGroup
+	for i, sh := range shards {
+		wg.Add(1)
+		go func(idx int, s Shard) {
+			defer wg.Done()
+			sn, err := openShardSnapshot(openCtx, s)
+			if err != nil {
+				errs[idx] = err
+				cancel()
+				return
+			}
+			snaps[idx] = sn
+		}(i, sh)
+	}
+	wg.Wait()
+
+	var firstErr, cancelErr error
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+		if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			if cancelErr == nil {
+				cancelErr = err
+			}
+			continue
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr == nil {
+		firstErr = cancelErr
+	}
+	if firstErr != nil {
+		for _, sn := range snaps {
+			if sn != nil {
+				sn.closeView(firstErr)
+			}
+		}
+		return nil, firstErr
+	}
+	return snaps, nil
+}
+
+// metaBindView is a minimal statementTx used during bind/plan over Meta before
+// data shard snapshots are opened.
+type metaBindView struct {
+	mv *MultiView
+}
+
+func (b *metaBindView) Get(_ txn.Source, key []byte) ([]byte, bool, error) {
+	return b.mv.metaGet(key)
+}
+func (b *metaBindView) Lookup(key []byte) ([]byte, bool, error) { return b.mv.metaGet(key) }
+func (b *metaBindView) Catalog() catalog.Reader                { return b.mv.Catalog() }
+func (b *metaBindView) SnapshotCatalog() catalog.Reader        { return b.mv.Catalog() }
+func (b *metaBindView) Tenant() tenant.ID                      { return b.mv.Tenant() }
+func (b *metaBindView) Time() time.Time                        { return b.mv.Time() }
+func (b *metaBindView) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return b.mv.scanSingle(b.mv.meta, lower, upper, fn)
+}
+func (b *metaBindView) LookupRange(lower, upper []byte, fn func(key, value []byte) error) error {
+	return b.Scan(nil, lower, upper, fn)
+}
+func (b *metaBindView) Cursor() (txn.ReadCursor, error)                       { return b.mv.Cursor() }
+func (b *metaBindView) Put([]byte, []byte)                                    { b.mv.wroteOnce() }
+func (b *metaBindView) Delete([]byte)                                         { b.mv.wroteOnce() }
+func (b *metaBindView) PutRow([]byte, []byte, txn.Rows)                       { b.mv.wroteOnce() }
+func (b *metaBindView) DeleteRow([]byte, txn.Rows)                            { b.mv.wroteOnce() }
+func (b *metaBindView) DeleteRange([]byte, []byte)                            { b.mv.wroteOnce() }
+func (b *metaBindView) DeleteRanges(txn.Ranges) error                         { b.mv.wroteOnce(); return b.mv.wrote() }
+func (b *metaBindView) Wrote([]byte) bool                                     { return false }
+func (b *metaBindView) Require(txn.Precondition)                              { b.mv.wroteOnce() }
+func (b *metaBindView) Truncated(catalog.ObjectID, tenant.ID)                 { b.mv.wroteOnce() }
+func (b *metaBindView) HasTruncated(catalog.ObjectID, tenant.ID) bool         { return false }
+func (b *metaBindView) CatalogBytes() (int64, error)                          { b.mv.wroteOnce(); return 0, b.mv.wrote() }
+func (b *metaBindView) NewObjectID() (catalog.ObjectID, error)                { b.mv.wroteOnce(); return 0, b.mv.wrote() }
+func (b *metaBindView) TakeNumber(commitrequest.Mark, uint64) (uint64, error) { b.mv.wroteOnce(); return 0, b.mv.wrote() }
+func (b *metaBindView) RaiseCounter(commitrequest.Mark, uint64, uint64) error { b.mv.wroteOnce(); return b.mv.wrote() }
+func (b *metaBindView) Inserted(*catalog.Table, []types.Value)                { b.mv.wroteOnce() }
+func (b *metaBindView) LastInserted(catalog.ObjectID) (*catalog.Table, []types.Value, bool) {
+	return nil, nil, false
+}
+func (b *metaBindView) UseTable(catalog.ObjectID, string, string) {}
+
+func (mv *MultiView) checkExpired() error {
+	mv.expMu.Lock()
+	err := mv.expiredErr
+	mv.expMu.Unlock()
+	if err != nil {
+		return err
+	}
+	for _, sn := range mv.all {
+		if held := sn.shard.LeaderTime().Sub(sn.taken); held > snapshotHoldMax {
+			return snapshotExpired(holderQuery, held)
+		}
+	}
+	return nil
+}
+
+func (mv *MultiView) expire(err error) {
+	mv.expMu.Lock()
+	if mv.expiredErr == nil {
+		mv.expiredErr = err
+	}
+	mv.expMu.Unlock()
+	mv.cancel()
+	for _, sn := range mv.all {
+		if !sn.mu.TryLock() {
+			continue
+		}
+		sn.closeLocked(err)
+		sn.mu.Unlock()
+	}
+}
+
+func (mv *MultiView) close() error {
+	mv.cancel()
+	if mv.snapEntry != nil {
+		mv.snapshots.release(mv.snapEntry)
+	}
+	if mv.catalog != nil {
+		mv.catalogs.Release(mv.catalog)
+		mv.catalog = nil
+	}
+	var errs []error
+	for _, sn := range mv.all {
+		sn.closeView(errQueryEnded)
+		if sn.closeErr != nil {
+			errs = append(errs, sn.closeErr)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (mv *MultiView) metaGet(key []byte) (value []byte, found bool, err error) {
+	if err := mv.acct.Check(); err != nil {
+		return nil, false, err
+	}
+	err = mv.meta.read(func(v View) error {
+		value, found, err = v.Get(key)
+		return err
+	})
+	return value, found, err
+}
+
+func (mv *MultiView) tableHasTenant(id catalog.ObjectID) (bool, error) {
+	if has, ok := mv.tableTenant[id]; ok {
+		return has, nil
+	}
+	d, found, err := mv.Catalog().Descriptor(id)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, fmt.Errorf("missing table descriptor %d during shard routing", id)
+	}
+	t, ok := d.(*catalog.Table)
+	if !ok {
+		return false, fmt.Errorf("descriptor %d is not a table", id)
+	}
+	has := t.HasTenant()
+	mv.tableTenant[id] = has
+	return has, nil
+}
+
+func isMetaKind(k keys.Kind) bool {
+	if k.Catalog() {
+		return true
+	}
+	switch k {
+	case keys.ShardMap, keys.ClusterState, keys.Job:
+		return true
+	}
+	return false
+}
+
+func isTableDataKind(k keys.Kind) bool {
+	switch k {
+	case keys.TableRow, keys.IndexEntry, keys.UniqueEntry, keys.AutoIncrement:
+		return true
+	}
+	return false
+}
+
+// singleTenantRange checks whether [lower, upper) falls strictly within one
+// tenant's span of a TENANT BY table, returning that tenant ID in O(1).
+func singleTenantRange(k keys.Kind, lower, upper []byte) (string, bool) {
+	if upper == nil {
+		return "", false
+	}
+	var (
+		kt   keyspace.Tenant
+		span keyspace.Span
+		err  error
+	)
+	switch k {
+	case keys.TableRow:
+		var tableID uint64
+		tableID, kt, _, err = keyspace.DecodeTableRowPrefix(lower, true)
+		if err == nil && kt.HasTenant() {
+			span, err = keyspace.TableRowSpan(tableID, kt.Scope())
+		}
+	case keys.IndexEntry:
+		var tableID, indexID uint64
+		tableID, indexID, kt, _, err = keyspace.DecodeIndexEntryPrefix(lower, true)
+		if err == nil && kt.HasTenant() {
+			span, err = keyspace.IndexEntrySpan(tableID, indexID, kt.Scope())
+		}
+	case keys.UniqueEntry:
+		var tableID, constraintID uint64
+		tableID, constraintID, kt, _, err = keyspace.DecodeUniqueEntryPrefix(lower, true)
+		if err == nil && kt.HasTenant() {
+			span, err = keyspace.UniqueEntrySpan(tableID, constraintID, kt.Scope())
+		}
+	case keys.AutoIncrement:
+		var tableID, colID uint64
+		tableID, colID, kt, err = keyspace.DecodeAutoIncrementKey(lower, true)
+		if err == nil && kt.HasTenant() {
+			span, err = keyspace.AutoIncrementSpan(tableID, colID, kt.Scope())
+		}
+	default:
+		return "", false
+	}
+	if err != nil || !kt.HasTenant() {
+		return "", false
+	}
+	if bytes.Compare(lower, span.Start) >= 0 && bytes.Compare(upper, span.End) <= 0 {
+		id, _ := kt.ID()
+		return id, true
+	}
+	return "", false
+}
+
+func (mv *MultiView) shardForKey(key []byte) (*shardSnap, error) {
+	kind, ok := keys.KindOf(key)
+	if !ok || isMetaKind(kind) {
+		return mv.meta, nil
+	}
+	if !isTableDataKind(kind) {
+		if mv.global != nil {
+			return mv.global, nil
+		}
+		return mv.meta, nil
+	}
+	_, tableID, ok := keyspace.GroupID(key)
+	if !ok {
+		return nil, fmt.Errorf("cannot route malformed key of kind %s", kind.Name())
+	}
+	hasTenant, err := mv.tableHasTenant(catalog.ObjectID(tableID))
+	if err != nil {
+		return nil, err
+	}
+	if !hasTenant {
+		if mv.global == nil {
+			return nil, fmt.Errorf("shard %q snapshot was not opened for shared table %d", mv.router.Global().ID(), tableID)
+		}
+		return mv.global, nil
+	}
+	var kt keyspace.Tenant
+	switch kind {
+	case keys.TableRow:
+		_, kt, _, err = keyspace.DecodeTableRowPrefix(key, true)
+	case keys.IndexEntry:
+		_, _, kt, _, err = keyspace.DecodeIndexEntryPrefix(key, true)
+	case keys.UniqueEntry:
+		_, _, kt, _, err = keyspace.DecodeUniqueEntryPrefix(key, true)
+	case keys.AutoIncrement:
+		_, _, kt, err = keyspace.DecodeAutoIncrementKey(key, true)
+	}
+	if err != nil {
+		return nil, err
+	}
+	id, ok := kt.ID()
+	if !ok {
+		return nil, fmt.Errorf("table %d key has no tenant ID", tableID)
+	}
+	sh, err := mv.router.ShardForTenant(id)
+	if err != nil {
+		return nil, err
+	}
+	sn, ok := mv.byID[sh.ID()]
+	if !ok {
+		return nil, fmt.Errorf("shard %q snapshot was not opened for tenant %q", sh.ID(), id)
+	}
+	return sn, nil
+}
+
+// Get returns the value at key, routing in O(1) to the single owning shard.
+func (mv *MultiView) Get(_ txn.Source, key []byte) ([]byte, bool, error) {
+	return mv.get(key)
+}
+
+func (mv *MultiView) get(key []byte) (value []byte, found bool, err error) {
+	if err := mv.acct.Check(); err != nil {
+		return nil, false, err
+	}
+	sn, err := mv.shardForKey(key)
+	if err != nil {
+		return nil, false, err
+	}
+	err = sn.read(func(v View) error {
+		value, found, err = v.Get(key)
+		return err
+	})
+	return value, found, err
+}
+
+func (mv *MultiView) Lookup(key []byte) ([]byte, bool, error) { return mv.get(key) }
+
+func (mv *MultiView) Catalog() catalog.Reader { return mv.catalog.Reader(mv.metaGet) }
+
+func (mv *MultiView) SnapshotCatalog() catalog.Reader { return mv.Catalog() }
+
+func (mv *MultiView) LookupRange(lower, upper []byte, fn func(key, value []byte) error) error {
+	return mv.Scan(nil, lower, upper, fn)
+}
+
+func (mv *MultiView) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return mv.scanWith(lower, upper, fn, func(sn *shardSnap) (scanner, error) {
+		return sn.view, nil
+	})
+}
+
+func (mv *MultiView) scanWith(lower, upper []byte, fn func(key, value []byte) error, getScanner func(*shardSnap) (scanner, error)) error {
+	if err := mv.acct.Check(); err != nil {
+		return err
+	}
+	kind, ok := keys.KindOf(lower)
+	if !ok || isMetaKind(kind) {
+		return mv.scanSingleWith(mv.meta, lower, upper, fn, getScanner)
+	}
+	if !isTableDataKind(kind) {
+		if mv.global != nil {
+			return mv.scanSingleWith(mv.global, lower, upper, fn, getScanner)
+		}
+		return mv.scanSingleWith(mv.meta, lower, upper, fn, getScanner)
+	}
+	_, tableID, ok := keyspace.GroupID(lower)
+	if !ok {
+		return fmt.Errorf("cannot route scan range for kind %s", kind.Name())
+	}
+	hasTenant, err := mv.tableHasTenant(catalog.ObjectID(tableID))
+	if err != nil {
+		return err
+	}
+	if !hasTenant {
+		if mv.global == nil {
+			return fmt.Errorf("shard %q snapshot was not opened for shared table %d", mv.router.Global().ID(), tableID)
+		}
+		return mv.scanSingleWith(mv.global, lower, upper, fn, getScanner)
+	}
+	if tid, single := singleTenantRange(kind, lower, upper); single {
+		sh, err := mv.router.ShardForTenant(tid)
+		if err != nil {
+			return err
+		}
+		sn, ok := mv.byID[sh.ID()]
+		if !ok {
+			return fmt.Errorf("shard %q snapshot was not opened for tenant %q", sh.ID(), tid)
+		}
+		return mv.scanSingleWith(sn, lower, upper, fn, getScanner)
+	}
+	return mv.scanMerged(mv.dataShards, lower, upper, fn, getScanner)
+}
+
+func (mv *MultiView) scanSingle(sn *shardSnap, lower, upper []byte, fn func(key, value []byte) error) error {
+	return mv.scanSingleWith(sn, lower, upper, fn, func(s *shardSnap) (scanner, error) {
+		return s.view, nil
+	})
+}
+
+func (mv *MultiView) scanSingleWith(sn *shardSnap, lower, upper []byte, fn func(key, value []byte) error, getScanner func(*shardSnap) (scanner, error)) error {
+	return emitChunks(mv.ctx, mv.acct.Check, sn, lower, upper, getScanner, fn)
+}
+
+func emitChunks(ctx context.Context, check func() error, sn *shardSnap, lower, upper []byte, getScanner func(*shardSnap) (scanner, error), fn func(key, value []byte) error) error {
+	for {
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		chunk, err := scanChunkFromSnap(ctx, sn, lower, upper, getScanner)
+		if err != nil {
+			return err
+		}
+		start := 0
+		for i := 0; i < len(chunk.ends); i += 2 {
+			key := chunk.buf[start:chunk.ends[i]:chunk.ends[i]]
+			val := chunk.buf[chunk.ends[i]:chunk.ends[i+1]:chunk.ends[i+1]]
+			start = chunk.ends[i+1]
+			if err := fn(key, val); err != nil {
+				return err
+			}
+		}
+		if chunk.next == nil {
+			return nil
+		}
+		lower = chunk.next
+	}
+}
+
+type scanChunk struct {
+	buf  []byte
+	ends []int
+	next []byte
+	err  error
+}
+
+func scanChunkFromSnap(ctx context.Context, sn *shardSnap, lower, upper []byte, getScanner func(*shardSnap) (scanner, error)) (scanChunk, error) {
+	var chunk scanChunk
+	err := sn.read(func(View) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		sc, err := getScanner(sn)
+		if err != nil {
+			return err
+		}
+		err = sc.Scan(lower, upper, func(key, value []byte) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if len(chunk.ends) > 0 && (len(chunk.ends) == 2*queryChunkKeys || len(chunk.buf) >= queryChunkBytes) {
+				chunk.next = append([]byte(nil), key...)
+				return errChunkFull
+			}
+			chunk.buf = append(chunk.buf, key...)
+			chunk.ends = append(chunk.ends, len(chunk.buf))
+			chunk.buf = append(chunk.buf, value...)
+			chunk.ends = append(chunk.ends, len(chunk.buf))
+			return nil
+		})
+		if errors.Is(err, errChunkFull) {
+			return nil
+		}
+		return err
+	})
+	return chunk, err
+}
+
+// shardStream is one shard's cursor in the k-way key-ordered merge heap.
+type shardStream struct {
+	ch    <-chan scanChunk
+	chunk scanChunk
+	idx   int
+	start int
+}
+
+func (s *shardStream) key() []byte {
+	return s.chunk.buf[s.start:s.chunk.ends[s.idx]:s.chunk.ends[s.idx]]
+}
+
+func (s *shardStream) value() []byte {
+	return s.chunk.buf[s.chunk.ends[s.idx]:s.chunk.ends[s.idx+1]:s.chunk.ends[s.idx+1]]
+}
+
+func (s *shardStream) nextChunk(ctx context.Context) (bool, error) {
+	for {
+		var chunk scanChunk
+		var ok bool
+		select {
+		case chunk, ok = <-s.ch:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+		if !ok {
+			return false, nil
+		}
+		if chunk.err != nil {
+			return false, chunk.err
+		}
+		if len(chunk.ends) == 0 {
+			if chunk.next == nil {
+				return false, nil
+			}
+			continue
+		}
+		s.chunk, s.idx, s.start = chunk, 0, 0
+		return true, nil
+	}
+}
+
+func (s *shardStream) advance(ctx context.Context) (bool, error) {
+	s.start = s.chunk.ends[s.idx+1]
+	s.idx += 2
+	if s.idx < len(s.chunk.ends) {
+		return true, nil
+	}
+	if s.chunk.next == nil {
+		return false, nil
+	}
+	return s.nextChunk(ctx)
+}
+
+func siftDown(h []*shardStream, i int) {
+	for {
+		left := 2*i + 1
+		if left >= len(h) {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < len(h) && bytes.Compare(h[right].key(), h[left].key()) < 0 {
+			smallest = right
+		}
+		if bytes.Compare(h[i].key(), h[smallest].key()) <= 0 {
+			break
+		}
+		h[i], h[smallest] = h[smallest], h[i]
+		i = smallest
+	}
+}
+
+// scanMerged fans out bounded chunk scans in parallel across shards and merges
+// results in exact key order via a binary min-heap in O(N log S).
+func (mv *MultiView) scanMerged(shards []*shardSnap, lower, upper []byte, fn func(key, value []byte) error, getScanner func(*shardSnap) (scanner, error)) error {
+	if len(shards) == 0 {
+		return nil
+	}
+	if len(shards) == 1 {
+		return mv.scanSingleWith(shards[0], lower, upper, fn, getScanner)
+	}
+
+	scanCtx, cancelScan := context.WithCancel(mv.ctx)
+	var wg sync.WaitGroup
+	defer func() {
+		cancelScan()
+		wg.Wait()
+	}()
+
+	chs := make([]chan scanChunk, len(shards))
+	for i, sn := range shards {
+		ch := make(chan scanChunk, 1)
+		chs[i] = ch
+		wg.Add(1)
+		go func(s *shardSnap, out chan<- scanChunk) {
+			defer wg.Done()
+			defer close(out)
+			curLower := lower
+			for {
+				if scanCtx.Err() != nil {
+					return
+				}
+				chunk, err := scanChunkFromSnap(scanCtx, s, curLower, upper, getScanner)
+				if err != nil {
+					select {
+					case out <- scanChunk{err: err}:
+					case <-scanCtx.Done():
+					}
+					return
+				}
+				if len(chunk.ends) > 0 || chunk.next == nil {
+					select {
+					case out <- chunk:
+					case <-scanCtx.Done():
+						return
+					}
+				}
+				if chunk.next == nil {
+					return
+				}
+				curLower = chunk.next
+			}
+		}(sn, ch)
+	}
+
+	heap := make([]*shardStream, 0, len(shards))
+	for _, ch := range chs {
+		if err := mv.acct.Check(); err != nil {
+			return err
+		}
+		st := &shardStream{ch: ch}
+		ok, err := st.nextChunk(scanCtx)
+		if err != nil {
+			if aerr := mv.acct.Check(); aerr != nil {
+				return aerr
+			}
+			return err
+		}
+		if ok {
+			heap = append(heap, st)
+		}
+	}
+	for i := len(heap)/2 - 1; i >= 0; i-- {
+		siftDown(heap, i)
+	}
+
+	for len(heap) > 0 {
+		if err := mv.acct.Check(); err != nil {
+			return err
+		}
+		top := heap[0]
+		if err := fn(top.key(), top.value()); err != nil {
+			if aerr := mv.acct.Check(); aerr != nil {
+				return aerr
+			}
+			return err
+		}
+		ok, err := top.advance(scanCtx)
+		if err != nil {
+			if aerr := mv.acct.Check(); aerr != nil {
+				return aerr
+			}
+			return err
+		}
+		if ok {
+			siftDown(heap, 0)
+		} else {
+			last := len(heap) - 1
+			heap[0] = heap[last]
+			heap[last] = nil
+			heap = heap[:last]
+			if len(heap) > 0 {
+				siftDown(heap, 0)
+			}
+		}
+	}
+	return nil
+}
+
+// Cursor returns a multi-shard ReadCursor that lazily opens per-shard cursors
+// on demand and closes all of them on Close or snapshot expiry.
+func (mv *MultiView) Cursor() (txn.ReadCursor, error) {
+	if err := mv.acct.Check(); err != nil {
+		return nil, err
+	}
+	return &multiCursor{mv: mv, entries: map[*shardSnap]*shardCursorEntry{}}, nil
+}
+
+type multiCursor struct {
+	mv      *MultiView
+	mu      sync.Mutex
+	closed  bool
+	entries map[*shardSnap]*shardCursorEntry
+}
+
+func (mc *multiCursor) scannerFor(sn *shardSnap) (scanner, error) {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	if mc.closed {
+		return nil, errQueryEnded
+	}
+	if entry, ok := mc.entries[sn]; ok {
+		if entry.closed {
+			return nil, sn.err
+		}
+		return entry.c, nil
+	}
+	if sn.closed {
+		return nil, sn.err
+	}
+	vc, err := sn.view.Cursor()
+	if err != nil {
+		return nil, err
+	}
+	entry := &shardCursorEntry{c: vc}
+	sn.cursors = append(sn.cursors, entry)
+	mc.entries[sn] = entry
+	return vc, nil
+}
+
+func (mc *multiCursor) Scan(_ txn.Source, lower, upper []byte, fn func(key, value []byte) error) error {
+	return mc.mv.scanWith(lower, upper, fn, mc.scannerFor)
+}
+
+func (mc *multiCursor) Close() error {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	if mc.closed {
+		return nil
+	}
+	mc.closed = true
+	var errs []error
+	for sn, entry := range mc.entries {
+		sn.mu.Lock()
+		if !entry.closed && entry.c != nil {
+			errs = append(errs, entry.c.Close())
+			entry.closed = true
+		}
+		sn.mu.Unlock()
+	}
+	mc.entries = nil
+	return errors.Join(errs...)
+}
+
+// SystemLookup scans the data keys of t across the owning shards ("shard_0"
+// for shared tables, "shard_1".."shard_8" for TENANT BY tables) without
+// recording conflict reads.
+func (mv *MultiView) SystemLookup(t *catalog.Table, lower, upper []byte, fn func(key, value []byte) error) error {
+	if !t.HasTenant() {
+		if mv.global != nil {
+			return mv.scanSingle(mv.global, lower, upper, fn)
+		}
+		return scanTempShard(mv.ctx, mv.acct, mv.router.Global(), lower, upper, fn)
+	}
+	if len(mv.dataShards) == len(mv.router.DataShards()) {
+		for _, sn := range mv.dataShards {
+			if err := mv.scanSingle(sn, lower, upper, fn); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, sh := range mv.router.DataShards() {
+		if sn, ok := mv.byID[sh.ID()]; ok {
+			if err := mv.scanSingle(sn, lower, upper, fn); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := scanTempShard(mv.ctx, mv.acct, sh, lower, upper, fn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func scanTempShard(ctx context.Context, acct *account.Transaction, sh Shard, lower, upper []byte, fn func(key, value []byte) error) error {
+	var check func() error
+	if acct != nil {
+		check = acct.Check
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	sn, err := openTempShardSnapshot(ctx, sh)
+	if err != nil {
+		return err
+	}
+	defer sn.closeView(errQueryEnded)
+	return emitChunks(ctx, check, sn, lower, upper, func(s *shardSnap) (scanner, error) {
+		return s.view, nil
+	}, fn)
+}
+
+func openTempShardSnapshot(ctx context.Context, sh Shard) (*shardSnap, error) {
+	lsn := sh.Journal().CommittedLSN()
+	select {
+	case <-sh.Storage().Wait(lsn):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if _, err := sh.Storage().Applied(); err != nil {
+		return nil, stateStopped()
+	}
+	view, err := sh.Storage().View()
+	if err != nil {
+		return nil, stateStopped()
+	}
+	return &shardSnap{shard: sh, view: view, taken: sh.LeaderTime()}, nil
+}
+
+// systemLookup returns a sysview.LookupFunc for single-shard transactions and
+// queries so system.tables aggregates table sizes across all relevant shards
+// without recording conflict reads.
+func (p *Processor) systemLookup(ctx context.Context, tn tenant.ID, localLook catalog.Scan) sysview.LookupFunc {
+	localID := p.router.Global().ID()
+	if id, ok := tn.Get(); ok {
+		if sh, err := p.router.ShardForTenant(id); err == nil {
+			localID = sh.ID()
+		}
+	}
+	return func(t *catalog.Table, lower, upper []byte, fn func(key, value []byte) error) error {
+		var targets []Shard
+		if !t.HasTenant() {
+			targets = []Shard{p.router.Global()}
+		} else {
+			targets = p.router.DataShards()
+		}
+		for _, sh := range targets {
+			if sh.ID() == localID {
+				if err := localLook(lower, upper, fn); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := scanTempShard(ctx, nil, sh, lower, upper, fn); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+func (mv *MultiView) Put([]byte, []byte)                                    { mv.wroteOnce() }
+func (mv *MultiView) Delete([]byte)                                         { mv.wroteOnce() }
+func (mv *MultiView) PutRow([]byte, []byte, txn.Rows)                       { mv.wroteOnce() }
+func (mv *MultiView) DeleteRow([]byte, txn.Rows)                            { mv.wroteOnce() }
+func (mv *MultiView) DeleteRange([]byte, []byte)                            { mv.wroteOnce() }
+func (mv *MultiView) DeleteRanges(txn.Ranges) error                         { mv.wroteOnce(); return mv.wrote() }
+func (mv *MultiView) CatalogBytes() (int64, error)                          { mv.wroteOnce(); return 0, mv.wrote() }
+func (mv *MultiView) Wrote([]byte) bool                                     { return false }
+func (mv *MultiView) NewObjectID() (catalog.ObjectID, error)                { mv.wroteOnce(); return 0, mv.wrote() }
+func (mv *MultiView) TakeNumber(commitrequest.Mark, uint64) (uint64, error) { mv.wroteOnce(); return 0, mv.wrote() }
+func (mv *MultiView) RaiseCounter(commitrequest.Mark, uint64, uint64) error { mv.wroteOnce(); return mv.wrote() }
+func (mv *MultiView) Inserted(*catalog.Table, []types.Value)                { mv.wroteOnce() }
+func (mv *MultiView) LastInserted(catalog.ObjectID) (*catalog.Table, []types.Value, bool) {
+	return nil, nil, false
+}
+func (mv *MultiView) Require(txn.Precondition)              { mv.wroteOnce() }
+func (mv *MultiView) Truncated(catalog.ObjectID, tenant.ID) { mv.wroteOnce() }
+func (mv *MultiView) HasTruncated(catalog.ObjectID, tenant.ID) bool {
+	return false
+}
+func (mv *MultiView) Tenant() tenant.ID                     { return mv.acct.Request().Tenant() }
+func (mv *MultiView) Time() time.Time                       { return mv.meta.taken }
+func (mv *MultiView) UseTable(catalog.ObjectID, string, string) {}
+
+func (mv *MultiView) wroteOnce() {
+	mv.writeMu.Lock()
+	defer mv.writeMu.Unlock()
+	if mv.writeErr == nil {
+		mv.writeErr = errors.New("the executor wrote in a query, and a query only reads")
+	}
+}
+
+func (mv *MultiView) wrote() error {
+	mv.writeMu.Lock()
+	defer mv.writeMu.Unlock()
+	return mv.writeErr
+}

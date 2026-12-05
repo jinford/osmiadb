@@ -1,13 +1,16 @@
 package exec
 
 import (
+	"context"
 	"errors"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 func init() { register((*run).systemView) }
@@ -23,6 +26,15 @@ var errEnough = errors.New("the receiver of the rows of the view takes no more")
 // account.
 func (r *run) systemView(n *plan.SystemView, _ *bind.Env, _ []types.Value, out emit) error {
 	c := &sysview.Context{Catalog: r.tx.Catalog(), Look: r.tx.LookupRange, Tenant: r.tx.Tenant(), Acct: r.acct, Server: r.lead.Server()}
+	if sl, ok := r.tx.(interface {
+		SystemLookup(t *catalog.Table, lower, upper []byte, fn func(key, value []byte) error) error
+	}); ok {
+		c.SystemLookup = sl.SystemLookup
+	} else if sl, ok := r.lead.(interface {
+		SystemLookup(ctx context.Context, tn tenant.ID, localLook catalog.Scan) sysview.LookupFunc
+	}); ok {
+		c.SystemLookup = sl.SystemLookup(r.acct.Transaction().Request().Context(), r.tx.Tenant(), r.tx.LookupRange)
+	}
 	err := sysview.Read(n.View, c, func(row []types.Value) error {
 		size := access.ValuesSize(row)
 		if err := r.acct.Pass(size); err != nil {
