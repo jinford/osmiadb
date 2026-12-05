@@ -120,8 +120,8 @@ func TestIsNullAndIsDistinctFromSeeNullAsAValue(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE pairs (id INT64, p Nullable(Struct(a Nullable(INT64), b STRING)), q Array(Struct(a Nullable(INT64))), PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO pairs (id, p, q) VALUES (1, STRUCT(NULL, 'x'), ARRAY[STRUCT(NULL)]), (2, NULL, ARRAY[]), (3, STRUCT(1, 'x'), ARRAY[STRUCT(1)])"))
+			cl.execDDL(t, sqlStep("CREATE TABLE pairs (id INT64, p Nullable(Struct(a Nullable(INT64), b STRING)), q Array(Struct(a Nullable(INT64))), PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO pairs (id, p, q) VALUES (1, STRUCT(NULL, 'x'), ARRAY[STRUCT(NULL)]), (2, NULL, ARRAY[]), (3, STRUCT(1, 'x'), ARRAY[STRUCT(1)])"))
 			ids := []*osmiav1.Column{{Name: "id", Type: "INT64"}}
 			rows := func(ids ...int64) []*osmiav1.Row {
 				var out []*osmiav1.Row
@@ -185,20 +185,23 @@ func TestOrderByOfEachTypeIsTheOrderOfAPrimaryKey(t *testing.T) {
 				if returned == nil {
 					returned = kc.sent
 				}
-				steps := []*osmiav1.SqlStep{
+				ddlSteps := []*osmiav1.SqlStep{
 					sqlStep("CREATE TABLE " + keyed + " (k " + kc.typ + ", PRIMARY KEY (k))"),
 					sqlStep("CREATE TABLE " + sorted + " (id INT64, v Nullable(" + kc.typ + "), PRIMARY KEY (id))"),
+				}
+				dmlSteps := []*osmiav1.SqlStep{
 					sqlStep("INSERT INTO "+sorted+" (id, v) VALUES (?, NULL)", int64Value(int64(len(kc.sent)))),
 				}
 				// The rows go in from the middle out, so that neither the order
 				// of the inserts nor the order of the IDs is the order of the
 				// values.
 				for n, j := range outOfOrder(len(kc.sent)) {
-					steps = append(steps,
+					dmlSteps = append(dmlSteps,
 						sqlStep("INSERT INTO "+keyed+" (k) VALUES (?)", kc.sent[j]),
 						sqlStep("INSERT INTO "+sorted+" (id, v) VALUES (?, ?)", int64Value(int64(n)), kc.sent[j]))
 				}
-				cl.batch(t, steps...)
+				cl.execDDL(t, ddlSteps...)
+				cl.batch(t, dmlSteps...)
 				keyColumn := []*osmiav1.Column{{Name: "k", Type: kc.typ}}
 				var inKeyOrder []*osmiav1.Row
 				for _, v := range returned {

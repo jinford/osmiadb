@@ -80,7 +80,7 @@ func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
 	c := &txChecker{
 		ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]logentry.LSN{},
 		leaderTime: map[logentry.LSN]time.Time{}, genRows: map[logentry.LSN][]genRow{}, numbers: map[logentry.LSN]map[string][]Value{},
-		given: map[string]map[string]logentry.LSN{}, scenes: Scenes{SceneManagerAndReports: 0, SceneEqualNumbers: 0},
+		given: map[string]map[string]logentry.LSN{}, skipSerial: map[logentry.LSN]bool{}, scenes: Scenes{SceneManagerAndReports: 0, SceneEqualNumbers: 0},
 	}
 	if err := c.readRequests(); err != nil {
 		return nil, err
@@ -90,6 +90,7 @@ func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
 			return nil, err
 		}
 	}
+	c.assignMultiCommitOps()
 	c.checkOutcomes()
 	c.checkKeys(c.done())
 	if err := c.checkReads(); err != nil {
@@ -118,8 +119,9 @@ type txChecker struct {
 	byMarker map[int64]int
 	// committed holds the LSNs of the commits of the marker of each
 	// operation, and commitOp the operation of each commit with a marker.
-	committed map[int][]logentry.LSN
-	commitOp  map[logentry.LSN]int
+	committed  map[int][]logentry.LSN
+	commitOp   map[logentry.LSN]int
+	skipSerial map[logentry.LSN]bool
 	// lsns are the LSNs of the commits, in order, and leaderTime holds the
 	// leader time of each.
 	lsns       []logentry.LSN
@@ -184,6 +186,11 @@ func (c *txChecker) readRequests() error {
 			}
 			c.byMarker[m] = i
 		}
+		if c.marker[i] == 0 && op.Request.Tenant == "" {
+			if m, ok := parseDDLMarker(op.Request.Key); ok {
+				c.marker[i] = m
+			}
+		}
 		if op.Request.Method == MethodQuery && c.marker[i] != 0 {
 			return fmt.Errorf("operation %d is a Query with a marker", op.ID)
 		}
@@ -195,16 +202,24 @@ func (c *txChecker) readRequests() error {
 }
 
 // markerOf returns the marker that the statement s with the parameters
-// params inserts, and false when s does not insert into markerTable.
+// params inserts into markerTable or tenantMarkerTable, and false otherwise.
 func markerOf(s syntax.Statement, params []Value) (int64, bool, error) {
 	ins, ok := s.(*syntax.Insert)
-	if !ok || ins.Table.Name.Name != markerTable {
+	if !ok {
 		return 0, false, nil
 	}
-	if len(ins.Values) != 1 || len(ins.Values[0]) != 1 {
-		return 0, false, errors.New("the insert of a marker has not exactly one value")
+	name := ins.Table.Name.Name
+	if name != markerTable && name != tenantMarkerTable {
+		return 0, false, nil
 	}
-	p, ok := ins.Values[0][0].(*syntax.Param)
+	colIdx := 0
+	if name == tenantMarkerTable && len(ins.Columns) == 2 {
+		colIdx = 1
+	}
+	if len(ins.Values) != 1 || len(ins.Values[0]) <= colIdx {
+		return 0, false, errors.New("the insert of a marker has not the marker value")
+	}
+	p, ok := ins.Values[0][colIdx].(*syntax.Param)
 	if !ok || params[p.Index].Int64 == nil || *params[p.Index].Int64 <= 0 {
 		return 0, false, errors.New("the insert of a marker has no parameter with a positive INT64")
 	}
@@ -259,8 +274,16 @@ func (c *txChecker) apply(cm Commit) error {
 			c.committed[j] = append(c.committed[j], cm.LSN)
 		}
 		c.commitOp[cm.LSN] = i
-		if err := c.checkEntry(cm.LSN, i, ch); err != nil {
-			return err
+		_, isDDL := parseDDLMarker(c.ops[i].Request.Key)
+		if isDDL && ch.noDataOrCatalogEffects() && canBeNoOpDDL(c.statements[i]) {
+			// A conditional DDL batch that finds its precondition already met writes
+			// only its idempotency record with no read conflict checks, so it
+			// linearizes at its snapshot rather than its commit LSN.
+			c.skipSerial[cm.LSN] = true
+		} else {
+			if err := c.checkEntry(cm.LSN, i, ch); err != nil {
+				return err
+			}
 		}
 		c.checkTenantWrites(cm.LSN, i, ch)
 		if err := c.checkRecords(cm.LSN, i, ch); err != nil {
@@ -295,7 +318,7 @@ func (c *txChecker) checkOutcomes() {
 		at, g := c.committed[i], c.group[i]
 		switch {
 		case len(at) > 1 && g >= 0:
-			if !reported[g] {
+			if !reported[g] && c.committedWithoutPurge(op.Request.Tenant, at) {
 				c.add("TX-6", "the marker %d of the key %q of the tenant %q is committed %d times, at the LSNs %v", c.marker[i], op.Request.Key, op.Request.Tenant, len(at), at)
 			}
 			reported[g] = true
@@ -307,6 +330,130 @@ func (c *txChecker) checkOutcomes() {
 			c.add("TX-6", "operation %d got the first response of its key %q replayed, and its marker %d is not committed", op.ID, op.Request.Key, c.marker[i])
 		case op.Outcome == OK && len(at) == 0:
 			c.add("TX-1", "operation %d succeeded, and its marker %d is not committed", op.ID, c.marker[i])
+		}
+	}
+}
+
+// committedWithoutPurge reports whether at holds two commits that are not
+// separated by a committed PURGE TENANT of tn. For a non-empty tenant, a purge
+// removes both the idempotency record and tn_marker, so a subsequent resend
+// of the same key legitimately commits again.
+func (c *txChecker) committedWithoutPurge(tn string, at []logentry.LSN) bool {
+	if len(at) <= 1 {
+		return false
+	}
+	if tn == "" {
+		return true
+	}
+	for k := range len(at) - 1 {
+		purged := c.purgeAfter(tn, at[k])
+		if purged == 0 || purged >= at[k+1] {
+			return true
+		}
+	}
+	return false
+}
+
+// canBeNoOpDDL reports whether every statement in stmts is conditional DDL
+// (IF NOT EXISTS / IF EXISTS) that legitimately writes nothing when already met.
+func canBeNoOpDDL(stmts []syntax.Statement) bool {
+	if len(stmts) == 0 {
+		return false
+	}
+	for _, s := range stmts {
+		switch s := s.(type) {
+		case *syntax.CreateTable:
+			if !s.IfNotExists {
+				return false
+			}
+		case *syntax.DropTable:
+			if !s.IfExists {
+				return false
+			}
+		case *syntax.CreateIndex:
+			if !s.IfNotExists {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// noDataOrCatalogEffects reports whether ch made no catalog or data mutations
+// (at most idempotency record writes).
+func (ch *entryChanges) noDataOrCatalogEffects() bool {
+	return len(ch.names) == 0 && len(ch.tables) == 0 && !ch.counter && !ch.system &&
+		len(ch.puts) == 0 && len(ch.orphans) == 0 && len(ch.deletes) == 0 &&
+		len(ch.ranges) == 0 && len(ch.entries) == 0 && len(ch.counters) == 0 && len(ch.other) == 0
+}
+
+// assignMultiCommitOps matches each committed LSN of a key group that committed
+// multiple times across PURGE TENANT calls to the send in the group whose
+// execution window bounds that commit.
+func (c *txChecker) assignMultiCommitOps() {
+	for _, kg := range c.groups {
+		at := c.committed[kg.ops[0]]
+		if len(at) <= 1 || kg.tenant == "" || c.committedWithoutPurge(kg.tenant, at) {
+			continue
+		}
+		candidates := map[logentry.LSN][]int{}
+		for _, lsn := range at {
+			for _, i := range kg.ops {
+				op := c.ops[i]
+				if replayed(op) || !c.sentMarker(i) || (op.Outcome != OK && op.Outcome != Unknown) {
+					continue
+				}
+				var before, after logentry.LSN
+				for d, dop := range c.ops {
+					if c.group[d] >= 0 || len(c.committed[d]) != 1 || dop.Outcome != OK {
+						continue
+					}
+					dlsn := c.committed[d][0]
+					if dop.Ended >= 0 && dop.Ended < op.Invoked && dlsn > before {
+						before = dlsn
+					}
+					if op.Ended >= 0 && dop.Invoked > op.Ended && (after == 0 || dlsn < after) {
+						after = dlsn
+					}
+				}
+				if lsn > before && (after == 0 || lsn < after) {
+					candidates[lsn] = append(candidates[lsn], i)
+				}
+			}
+		}
+		claimed := map[int]bool{}
+		for _, lsn := range at {
+			if m := candidates[lsn]; len(m) == 1 {
+				c.commitOp[lsn] = m[0]
+				claimed[m[0]] = true
+			}
+		}
+		for _, lsn := range at {
+			if len(candidates[lsn]) == 1 {
+				continue
+			}
+			var rest []int
+			for _, i := range candidates[lsn] {
+				if !claimed[i] {
+					rest = append(rest, i)
+				}
+			}
+			if len(rest) == 0 {
+				continue
+			}
+			// Prefer an Unknown candidate when multiple unclaimed sends overlap,
+			// since at most one Unknown resend executed before being purged.
+			picked := rest[0]
+			for _, i := range rest {
+				if c.ops[i].Outcome == Unknown {
+					picked = i
+					break
+				}
+			}
+			c.commitOp[lsn] = picked
+			claimed[picked] = true
 		}
 	}
 }
@@ -338,6 +485,60 @@ func results(op Op) []StepResult {
 	return op.Response.Results
 }
 
+// entryResultsAt returns the read results to check against the commit at
+// lsn of operation i. When a tenant key group has multiple sends across
+// PURGE TENANT calls, an OK send whose execution window does not span lsn
+// committed a different LSN, not lsn.
+func (c *txChecker) entryResultsAt(lsn logentry.LSN, i int) []StepResult {
+	g := c.group[i]
+	if g < 0 {
+		return results(c.ops[i])
+	}
+	if e := c.executor(g); e >= 0 {
+		if c.endedBeforeLSN(e, lsn) || c.startedAfterLSN(e) {
+			return nil
+		}
+		return results(c.ops[e])
+	}
+	if len(c.committed[i]) > 1 {
+		return nil
+	}
+	return c.entryResults(i)
+}
+
+// endedBeforeLSN reports whether operation i ended before a committed non-keyed
+// OK operation whose commit LSN precedes lsn.
+func (c *txChecker) endedBeforeLSN(i int, lsn logentry.LSN) bool {
+	end := c.ops[i].Ended
+	if end < 0 {
+		return false
+	}
+	for d, dop := range c.ops {
+		if c.group[d] >= 0 || len(c.committed[d]) != 1 || dop.Outcome != OK {
+			continue
+		}
+		if dop.Invoked > end && c.committed[d][0] < lsn {
+			return true
+		}
+	}
+	return false
+}
+
+// startedAfterLSN reports whether a non-keyed marked OK operation that ended
+// before operation i was invoked has not yet committed at the current LSN.
+func (c *txChecker) startedAfterLSN(i int) bool {
+	inv := c.ops[i].Invoked
+	for d, dop := range c.ops {
+		if c.group[d] >= 0 || c.marker[d] == 0 || dop.Outcome != OK {
+			continue
+		}
+		if dop.Ended >= 0 && dop.Ended < inv && len(c.committed[d]) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // checkEntry checks the entry at lsn with the changes ch against the
 // statements of the batch of operation i, which run on the state before the
 // entry. The entry has exactly the writes of the statements: a write that
@@ -354,7 +555,7 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 	b := newBatchRun(c.model, ch, op.Request.Tenant)
 	b.ids = &recorded{rows: c.genRows[lsn], calls: map[types.Kind]int{}}
 	b.numbers = maps.Clone(c.numbers[lsn])
-	got := c.entryResults(i)
+	got := c.entryResultsAt(lsn, i)
 	for j, s := range c.statements[i] {
 		res, err := b.run(s, op.Request.Steps[j].Params)
 		if errors.Is(err, errNotRun) {
@@ -1274,23 +1475,49 @@ func rowTable(key []byte) (catalog.ObjectID, error) {
 	return catalog.ObjectID(id), nil
 }
 
-// markers returns the markers that the entry with the changes ch inserts on
-// the state of m.
+// markers returns the markers that the entry with the changes ch inserts or
+// records on the state of m.
 func (ch *entryChanges) markers(m *txModel) []int64 {
-	id, ok := ch.names[markerTable]
-	if !ok {
-		id, ok = m.names[markerTable]
-	}
-	if !ok {
-		return nil
-	}
 	var out []int64
-	for key, t := range ch.rowTables {
-		r, ok := ch.stored[key]
-		if t.ID != id || !ok || len(r.values) != 1 || r.values[0].Int64 == nil {
-			continue
+	add := func(v int64) {
+		if !slices.Contains(out, v) {
+			out = append(out, v)
 		}
-		out = append(out, *r.values[0].Int64)
+	}
+	tableID := func(name string) (catalog.ObjectID, bool) {
+		if id, ok := ch.names[name]; ok {
+			return id, true
+		}
+		id, ok := m.names[name]
+		return id, ok
+	}
+	if id, ok := tableID(markerTable); ok {
+		for key, t := range ch.rowTables {
+			r, ok := ch.stored[key]
+			if t.ID != id || !ok || len(r.values) != 1 || r.values[0].Int64 == nil {
+				continue
+			}
+			add(*r.values[0].Int64)
+		}
+	}
+	if id, ok := tableID(tenantMarkerTable); ok {
+		for key, t := range ch.rowTables {
+			r, ok := ch.stored[key]
+			if t.ID != id || !ok || len(r.values) != 2 || r.values[1].Int64 == nil {
+				continue
+			}
+			add(*r.values[1].Int64)
+		}
+	}
+	if prefix, err := keyspace.IdempotencyKeyPrefix(keyspace.NoTenant()); err == nil {
+		p := string(prefix)
+		for key := range ch.records {
+			if rest, ok := strings.CutPrefix(key, p); ok {
+				if v, ok := parseDDLMarker(rest); ok {
+					add(v)
+				}
+			}
+		}
 	}
 	slices.Sort(out)
 	return out

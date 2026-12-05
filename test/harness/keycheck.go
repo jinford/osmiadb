@@ -120,8 +120,14 @@ func (c *txChecker) sends(i int) []int {
 }
 
 // sentMarker reports whether operation i sent the statement that inserts its
-// marker. A Transaction that got the first response replayed sent none.
+// marker or carried its DDL marker key. A Transaction that got the first
+// response replayed sent none.
 func (c *txChecker) sentMarker(i int) bool {
+	if op := c.ops[i]; op.Request.Tenant == "" {
+		if m, ok := parseDDLMarker(op.Request.Key); ok && m == c.marker[i] {
+			return true
+		}
+	}
 	for j, s := range c.ops[i].Request.Steps {
 		if m, ok, err := markerOf(c.statements[i][j], s.Params); err == nil && ok && m == c.marker[i] {
 			return true

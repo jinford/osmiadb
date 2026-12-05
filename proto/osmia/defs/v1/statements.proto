@@ -41,14 +41,18 @@ enum Rpc {
   // Query
   // The RPC Query, which runs one query outside a transaction.
   RPC_QUERY = 1;
-  // ExecuteTx or Transaction
-  // The RPCs that run a transaction: ExecuteTx, which sends all its
-  // statements at once, and Transaction, which sends them one by one.
-  RPC_TRANSACTION = 2;
+  // ExecuteTx
+  // The RPC ExecuteTx, which runs a batch transaction that sends all its
+  // statements at once.
+  RPC_EXECUTE_TX = 2;
+  // Transaction
+  // The RPC Transaction, which runs an interactive transaction that sends its
+  // statements one by one.
+  RPC_TRANSACTION = 3;
   // Control
   // The RPC Control, which runs one statement of operational control
   // outside a transaction.
-  RPC_CONTROL = 3;
+  RPC_CONTROL = 4;
 }
 
 // Statement is one kind of statement of SQL.

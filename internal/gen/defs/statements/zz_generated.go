@@ -19,14 +19,18 @@ const (
 	// Query
 	// The RPC Query, which runs one query outside a transaction.
 	RpcQuery Rpc = 1
-	// ExecuteTx or Transaction
-	// The RPCs that run a transaction: ExecuteTx, which sends all its
-	// statements at once, and Transaction, which sends them one by one.
-	RpcTransaction Rpc = 2
+	// ExecuteTx
+	// The RPC ExecuteTx, which runs a batch transaction that sends all its
+	// statements at once.
+	RpcExecuteTx Rpc = 2
+	// Transaction
+	// The RPC Transaction, which runs an interactive transaction that sends its
+	// statements one by one.
+	RpcTransaction Rpc = 3
 	// Control
 	// The RPC Control, which runs one statement of operational control
 	// outside a transaction.
-	RpcControl Rpc = 3
+	RpcControl Rpc = 4
 )
 
 // String returns the name of the value in lower case, or "" for a number
@@ -35,6 +39,8 @@ func (v Rpc) String() string {
 	switch v {
 	case RpcQuery:
 		return "query"
+	case RpcExecuteTx:
+		return "execute_tx"
 	case RpcTransaction:
 		return "transaction"
 	case RpcControl:
@@ -49,8 +55,10 @@ func (v Rpc) Text() string {
 	switch v {
 	case RpcQuery:
 		return "Query"
+	case RpcExecuteTx:
+		return "ExecuteTx"
 	case RpcTransaction:
-		return "ExecuteTx or Transaction"
+		return "Transaction"
 	case RpcControl:
 		return "Control"
 	}
@@ -398,11 +406,11 @@ var kindTable = [...]kindEntry{
 // classTable holds the classes. Its first entry is the zero value of Class.
 var classTable = [...]classEntry{
 	{},
-	{title: "Query", rpcs: []Rpc{RpcQuery, RpcTransaction}, tenantID: true, explain: true},                      // query
-	{title: "Table DML", rpcs: []Rpc{RpcTransaction}, tenantID: true, explain: true},                            // table_dml
-	{title: "Stream and consumer operations (DML)", rpcs: []Rpc{RpcTransaction}, tenantID: true, explain: true}, // stream_dml
-	{title: "DDL", rpcs: []Rpc{RpcTransaction}, tenantID: false, explain: false},                                // ddl
-	{title: "Authentication and privileges", rpcs: []Rpc{RpcTransaction}, tenantID: false, explain: false},      // auth
-	{title: "Operational control", rpcs: []Rpc{RpcControl}, tenantID: false, explain: false},                    // control
-	{title: "Transaction control", rpcs: []Rpc{}, tenantID: false, explain: false},                              // tx_control
+	{title: "Query", rpcs: []Rpc{RpcQuery, RpcExecuteTx, RpcTransaction}, tenantID: true, explain: true},                      // query
+	{title: "Table DML", rpcs: []Rpc{RpcExecuteTx, RpcTransaction}, tenantID: true, explain: true},                            // table_dml
+	{title: "Stream and consumer operations (DML)", rpcs: []Rpc{RpcExecuteTx, RpcTransaction}, tenantID: true, explain: true}, // stream_dml
+	{title: "DDL", rpcs: []Rpc{RpcExecuteTx}, tenantID: false, explain: false},                                                // ddl
+	{title: "Authentication and privileges", rpcs: []Rpc{RpcExecuteTx}, tenantID: false, explain: false},                      // auth
+	{title: "Operational control", rpcs: []Rpc{RpcControl}, tenantID: false, explain: false},                                  // control
+	{title: "Transaction control", rpcs: []Rpc{}, tenantID: false, explain: false},                                            // tx_control
 }

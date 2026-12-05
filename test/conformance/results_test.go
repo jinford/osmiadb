@@ -60,29 +60,26 @@ func TestEachStatementOfABatchReturnsItsCountAndRows(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t, sqlStep(createAccounts))
 			steps := sqlSteps(
-				createAccounts,
 				"SELECT * FROM accounts",
 				"INSERT INTO accounts (id, owner, active) VALUES (?, ?, ?), (1, '"+markerSQLLiteral+"', ?)",
 				"SELECT * FROM accounts",
 				"INSERT INTO accounts (id, owner, active) VALUES (3, '"+markerSQLLiteral+"', FALSE)",
 				"SELECT * FROM accounts",
 			)
-			steps[2].Params = []*osmiav1.Value{int64Value(2), stringValue(markerParameter), boolValue(true), nullValue()}
+			steps[1].Params = []*osmiav1.Value{int64Value(2), stringValue(markerParameter), boolValue(true), nullValue()}
 			got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: steps})
 			if got.code != 0 || len(res.GetResults()) != len(steps) {
 				t.Fatalf("ExecuteTx = %v, want %d results", got, len(steps))
 			}
 			r := res.GetResults()
-			if !proto.Equal(r[0], &osmiav1.StepResult{}) {
-				t.Errorf("the result of CREATE TABLE is %v, want the count 0 and no rows", r[0])
-			}
-			for i, want := range map[int]uint64{2: 2, 4: 1} {
+			for i, want := range map[int]uint64{1: 2, 3: 1} {
 				if !proto.Equal(r[i], &osmiav1.StepResult{Count: want}) {
 					t.Errorf("the result of the INSERT at %d is %v, want the count %d and no rows", i, r[i], want)
 				}
 			}
-			for i, want := range map[int][]*osmiav1.Row{1: nil, 3: accountsRows, 5: append(accountsRows[:2:2], thirdAccount)} {
+			for i, want := range map[int][]*osmiav1.Row{0: nil, 2: accountsRows, 4: append(accountsRows[:2:2], thirdAccount)} {
 				if r[i].GetCount() != uint64(len(want)) {
 					t.Errorf("the result of the SELECT at %d has the count %d, want %d", i, r[i].GetCount(), len(want))
 				}
@@ -104,8 +101,8 @@ func TestUpdateAndDeleteCountTheirRows(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t, sqlStep(createAccounts))
 			steps := sqlSteps(
-				createAccounts,
 				"INSERT INTO accounts (id, owner, active) VALUES (1, '"+markerSQLLiteral+"', NULL), (2, '"+markerSQLLiteral+"', TRUE), (3, '"+markerSQLLiteral+"', FALSE)",
 				// The row 2 already has TRUE, and is counted.
 				"UPDATE accounts SET active = TRUE WHERE id >= 2",
@@ -116,12 +113,12 @@ func TestUpdateAndDeleteCountTheirRows(t *testing.T) {
 				"SELECT * FROM accounts",
 				"DELETE FROM accounts",
 			)
-			steps[4].Assert = countEq(0)
+			steps[3].Assert = countEq(0)
 			got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: steps})
 			if got.code != 0 || len(res.GetResults()) != len(steps) {
 				t.Fatalf("ExecuteTx = %v, want %d results", got, len(steps))
 			}
-			for i, want := range map[int]uint64{2: 2, 3: 1, 4: 0, 5: 1, 6: 0, 8: 2} {
+			for i, want := range map[int]uint64{1: 2, 2: 1, 3: 0, 4: 1, 5: 0, 7: 2} {
 				if r := res.GetResults()[i]; !proto.Equal(r, &osmiav1.StepResult{Count: want}) {
 					t.Errorf("the result of %q is %v, want the count %d and no rows", steps[i].GetSql(), r, want)
 				}
@@ -130,7 +127,7 @@ func TestUpdateAndDeleteCountTheirRows(t *testing.T) {
 				{Values: []*osmiav1.Value{int64Value(2), stringValue(markerSQLLiteral), boolValue(true)}},
 				{Values: []*osmiav1.Value{int64Value(3), stringValue(markerSQLLiteral), boolValue(true)}},
 			}
-			r := res.GetResults()[7]
+			r := res.GetResults()[6]
 			checkRows(t, "the SELECT after UPDATE and DELETE", r.GetRows().GetColumns(), r.GetRows().GetRows(), after)
 			got, rows := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM accounts"})
 			if got.code != 0 || len(rows.GetRows()) != 0 {
@@ -156,7 +153,8 @@ func TestABatchOfManyStatementsReturnsEachResult(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			steps := sqlSteps(createAccounts)
+			cl.execDDL(t, sqlStep(createAccounts))
+			var steps []*osmiav1.SqlStep
 			for i := range manyStatements {
 				steps = append(steps, &osmiav1.SqlStep{
 					Sql:    "INSERT INTO accounts (id, owner, active) VALUES (?, '" + markerSQLLiteral + "', NULL)",
@@ -168,9 +166,9 @@ func TestABatchOfManyStatementsReturnsEachResult(t *testing.T) {
 			if got.code != 0 || len(res.GetResults()) != len(steps) {
 				t.Fatalf("ExecuteTx of %d statements = %d results, %v, want %d results", len(steps), len(res.GetResults()), got.code, len(steps))
 			}
-			for i, r := range res.GetResults()[1 : len(steps)-1] {
+			for i, r := range res.GetResults()[:len(steps)-1] {
 				if !proto.Equal(r, &osmiav1.StepResult{Count: 1}) {
-					t.Fatalf("the result of the INSERT at %d is %v, want the count 1 and no rows", i+1, r)
+					t.Fatalf("the result of the INSERT at %d is %v, want the count 1 and no rows", i, r)
 				}
 			}
 			if n := res.GetResults()[len(steps)-1].GetCount(); n != manyStatements {
@@ -192,13 +190,14 @@ func TestAFailedBatchReturnsTheErrorAloneAndAppliesNothing(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			setup := sqlSteps(createAccounts, "INSERT INTO accounts (id, owner, active) VALUES (?, ?, ?), (1, '"+markerSQLLiteral+"', ?)")
-			setup[1].Params = []*osmiav1.Value{int64Value(2), stringValue(markerParameter), boolValue(true), nullValue()}
-			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: setup}); got.code != 0 {
-				t.Fatalf("ExecuteTx of the setup = %v, want a response", got)
-			}
+			cl.execDDL(t, sqlStep(createAccounts))
+			setup := sqlSteps("INSERT INTO accounts (id, owner, active) VALUES (?, ?, ?), (1, '" + markerSQLLiteral + "', ?)")
+			setup[0].Params = []*osmiav1.Value{int64Value(2), stringValue(markerParameter), boolValue(true), nullValue()}
+			cl.batch(t, setup...)
 			badValue := sqlSteps("SELECT * FROM accounts", "SELECT * FROM accounts", "INSERT INTO accounts (id, owner, active) VALUES (?, ?, ?)")
 			badValue[2].Params = []*osmiav1.Value{int64Value(4), {}, nullValue()}
+			cl.execDDLFails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "table", "objectName": "public.accounts"}},
+				sqlStep("CREATE TABLE others (id INT64, PRIMARY KEY (id))"), sqlStep(createAccounts))
 			for _, c := range []struct {
 				name   string
 				steps  []*osmiav1.SqlStep
@@ -209,13 +208,12 @@ func TestAFailedBatchReturnsTheErrorAloneAndAppliesNothing(t *testing.T) {
 				{
 					"a primary key that exists",
 					sqlSteps(
-						"CREATE TABLE others (id INT64, PRIMARY KEY (id))",
 						"INSERT INTO accounts (id, owner, active) VALUES (3, '"+markerSQLLiteral+"', FALSE)",
 						"SELECT * FROM accounts",
 						"INSERT INTO accounts (id, owner, active) VALUES (1, '"+markerSQLLiteral+"', NULL)",
 						"SELECT * FROM accounts",
 					),
-					connect.CodeAlreadyExists, "UNIQUE_VIOLATION", "3",
+					connect.CodeAlreadyExists, "UNIQUE_VIOLATION", "2",
 				},
 				{"a syntax error", sqlSteps("INSERT INTO accounts (id, owner, active) VALUES (3, '"+markerSQLLiteral+"', FALSE)", "SELEC * FROM accounts"), connect.CodeInvalidArgument, "SQL_SYNTAX", "1"},
 				{"a missing table", sqlSteps("INSERT INTO accounts (id, owner, active) VALUES (3, '"+markerSQLLiteral+"', FALSE)", "SELECT * FROM missing"), connect.CodeNotFound, "OBJECT_NOT_FOUND", "1"},
@@ -300,11 +298,8 @@ func TestAResponseOverTheSizeLimitFails(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			big := strings.Repeat("b", bigValueBytes)
-			setup := sqlSteps(createBig, createSmall, "INSERT INTO big (id, v) VALUES (1, ?)")
-			setup[2].Params = []*osmiav1.Value{stringValue(big)}
-			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: setup}); got.code != 0 {
-				t.Fatalf("ExecuteTx of the setup = %v, want a response", got)
-			}
+			cl.execDDL(t, sqlStep(createBig), sqlStep(createSmall))
+			cl.batch(t, &osmiav1.SqlStep{Sql: "INSERT INTO big (id, v) VALUES (1, ?)", Params: []*osmiav1.Value{stringValue(big)}})
 
 			over, _ := sizedResponse(t, big, responseMaxBytes+1)
 			got := cl.executeTx(t, over)

@@ -68,7 +68,7 @@ func TestDefaultsFillTheColumnsThatAnInsertDoesNotWrite(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createDefaultInvoices), sqlStep("CREATE TABLE fails (id INT64, n INT64 DEFAULT 1 / 0, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep(createDefaultInvoices), sqlStep("CREATE TABLE fails (id INT64, n INT64 DEFAULT 1 / 0, PRIMARY KEY (id))"))
 			advance := stopClock(t, c.configuration, cl, control)
 
 			paid := "paid"
@@ -175,15 +175,17 @@ func TestGeneratedColumnsHoldTheValuesOfTheirExpressions(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			r := cl.batch(t,
+			cl.execDDL(t,
 				sqlStep(createGeneratedOrders),
 				sqlStep("CREATE INDEX orders_by_customer ON orders (customer)"),
 				sqlStep("CREATE INDEX orders_by_tag ON orders (tags)"),
 				sqlStep("CREATE INDEX orders_by_city ON orders (city, color DESC)"),
+			)
+			r := cl.batch(t,
 				sqlStep(`INSERT INTO orders (id, body, addr, attrs, total, items) VALUES (1, '{"customer_id": "c1", "tags": ["a", "b"]}', STRUCT('Tokyo', NULL), MAP['color' => 'red'], 10, 2)`),
 				sqlStep(`INSERT INTO orders (items, total, attrs, addr, body, id) VALUES (3, 9, MAP[], STRUCT('Osaka', '530'), '{"customer_id": "c2"}', 2) RETURNING id, customer, tags, city, color, per`),
 			)
-			checkResult(t, "INSERT ... RETURNING", r[5], generatedOrderColumns, []*osmiav1.Row{generatedOrder(2, "c2", nil, "OSAKA", "", 3)}, true)
+			checkResult(t, "INSERT ... RETURNING", r[1], generatedOrderColumns, []*osmiav1.Row{generatedOrder(2, "c2", nil, "OSAKA", "", 3)}, true)
 			const read = "SELECT id, customer, tags, city, color, per FROM orders ORDER BY id"
 			cl.checkBoth(t, read, nil, generatedOrderColumns, []*osmiav1.Row{
 				generatedOrder(1, "c1", []string{"a", "b"}, "TOKYO", "red", 5),
@@ -237,15 +239,14 @@ func TestAUniqueConstraintCoversAGeneratedColumn(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
-				sqlStep(`CREATE TABLE users (
+			cl.execDDL(t, sqlStep(`CREATE TABLE users (
 					id INT64,
 					email STRING,
 					deleted_at Nullable(TIMESTAMP),
 					active_email Nullable(STRING) AS (CASE WHEN deleted_at IS NULL THEN email ELSE NULL END) STORED,
 					PRIMARY KEY (id),
-					UNIQUE (active_email))`),
-				sqlStep("INSERT INTO users (id, email) VALUES (1, 'a@x'), (2, 'b@x')"))
+					UNIQUE (active_email))`))
+			cl.batch(t, sqlStep("INSERT INTO users (id, email) VALUES (1, 'a@x'), (2, 'b@x')"))
 			duplicate := wantUniqueViolation("public.users", "_active_email_key")
 			cl.fails(t, duplicate, sqlStep("INSERT INTO users (id, email) VALUES (3, 'a@x')"))
 			cl.fails(t, duplicate, sqlStep("UPDATE users SET email = 'a@x' WHERE id = 2"))
@@ -272,9 +273,8 @@ func TestAStatementDoesNotWriteAGeneratedColumn(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
-				sqlStep("CREATE TABLE g (id INT64, a INT64, twice INT64 AS (a * 2) STORED, PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO g (id, a) VALUES (1, 4)"))
+			cl.execDDL(t, sqlStep("CREATE TABLE g (id INT64, a INT64, twice INT64 AS (a * 2) STORED, PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO g (id, a) VALUES (1, 4)"))
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
 			for _, sql := range []string{
 				"INSERT INTO g (id, a, twice) VALUES (2, 1, 2)",
@@ -357,15 +357,15 @@ func TestCreateTableChecksTheExpressionsOfItsColumns(t *testing.T) {
 				if at, ok := tc.want.metadata["sqlOffset"]; ok && tc.want.reason == "SQL_SYNTAX" {
 					tc.want.metadata = map[string]string{"sqlOffset": strconv.Itoa(strings.Index(tc.sql, at))}
 				}
-				cl.fails(t, tc.want, sqlStep(tc.sql, tc.params...))
+				cl.execDDLFails(t, tc.want, sqlStep(tc.sql, tc.params...))
 			}
 			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM bad"})
 			checkFailure(t, "Query of the table that the failed batches created", got, missingTable("bad"))
 
-			cl.batch(t, sqlStep("CREATE TABLE good (id INT64, a INT64 DEFAULT -abs(-3) + 1, b STRING DEFAULT lower('X') || 'y', "+
+			cl.execDDL(t, sqlStep("CREATE TABLE good (id INT64, a INT64 DEFAULT -abs(-3) + 1, b STRING DEFAULT lower('X') || 'y', "+
 				"at TIMESTAMP DEFAULT NOW() + INTERVAL '1 day', u STRING DEFAULT CAST(uuidv7() AS STRING), "+
-				"c INT64 AS (CASE WHEN a > 0 THEN a ELSE -a END) STORED, d STRING AS (b || CAST(a AS STRING)) STORED, PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO good (id) VALUES (1)"))
+				"c INT64 AS (CASE WHEN a > 0 THEN a ELSE -a END) STORED, d STRING AS (b || CAST(a AS STRING)) STORED, PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO good (id) VALUES (1)"))
 			cl.checkBoth(t, "SELECT a, b, c, d FROM good", nil,
 				[]*osmiav1.Column{{Name: "a", Type: "INT64"}, {Name: "b", Type: "STRING"}, {Name: "c", Type: "INT64"}, {Name: "d", Type: "STRING"}},
 				[]*osmiav1.Row{values(int64Value(-2), stringValue("xy"), int64Value(2), stringValue("xy-2"))}, true)

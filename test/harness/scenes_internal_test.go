@@ -153,26 +153,30 @@ func TestCountTxScenesCountsTheScenesOfTenants(t *testing.T) {
 			in("", []uint64{1, 1}, txOpOf(2, 0, 1, 2, OK, "", tenantUpdate, marker)),
 			in("b", []uint64{1, 1}, txOpOf(0, 0, 4, 5, OK, "", tenantUpdate, marker)),
 		}, Scenes{}},
-		{"a batch that writes a table with a tenant column and a table without one", []Op{
-			in("a", []uint64{1, 1, 1}, txOpOf(0, 0, 0, 1, OK, "", tenantUpdate, plainInsert, marker)),
-		}, Scenes{SceneTenantAndPlainTables: 1}},
+		{"a batch that mixes DDL and DML is rejected with INVALID_REQUEST", []Op{
+			txOpOf(0, 0, 0, 1, Fail, "INVALID_REQUEST", "CREATE TABLE d0 (k INT64, PRIMARY KEY (k))", plainInsert),
+		}, Scenes{SceneDDLDMLMixRejected: 1}},
+		{"a request with a tenant ID that accesses a shared table is rejected with INVALID_REQUEST", []Op{
+			in("a", nil, txOpOf(0, 0, 0, 1, Fail, "INVALID_REQUEST", plainInsert)),
+		}, Scenes{SceneTenantSharedRejected: 1}},
 		{"a purge that overlaps writes of its tenant", []Op{
-			purge(0, 0, 3, "a"),
+			in("a", nil, purge(0, 0, 3, "a")),
 			in("a", []uint64{1, 1}, txOpOf(1, 0, 1, 2, OK, "", tenantUpdate, marker)),
 		}, Scenes{ScenePurgeAndWrites: 1}},
 		{"no purge and writes of one tenant: another tenant, and one after the other", []Op{
-			purge(0, 0, 3, "b"),
-			in("a", []uint64{1, 1}, txOpOf(1, 0, 1, 2, OK, "", tenantUpdate, marker)),
-			in("b", []uint64{1, 1}, txOpOf(1, 0, 4, 5, OK, "", tenantUpdate, marker)),
+			in("b", nil, purge(0, 0, 3, "b")),
+			in("a", []uint64{1, 1}, txOpOf(1, 0, 4, 5, OK, "", tenantUpdate, marker)),
+			in("b", []uint64{1, 1}, txOpOf(1, 0, 6, 7, OK, "", tenantUpdate, marker)),
 		}, Scenes{}},
-		{"no write of both tables: no changed row, a failure, and only the marker", []Op{
-			in("a", []uint64{0, 1, 1}, txOpOf(0, 0, 0, 1, OK, "", tenantUpdate, plainInsert, marker)),
-			in("a", nil, txOpOf(0, 0, 2, 3, Fail, "UNIQUE_VIOLATION", tenantUpdate, plainInsert, marker)),
-			in("a", []uint64{1, 1}, txOpOf(0, 0, 4, 5, OK, "", tenantUpdate, marker)),
+		{"no scene: pure DDL, another failure reason, or tenant table in a tenant request", []Op{
+			txOpOf(0, 0, 0, 1, OK, "", "CREATE TABLE d0 (k INT64, PRIMARY KEY (k))"),
+			txOpOf(0, 0, 2, 3, Fail, "TX_CONFLICT", "CREATE TABLE d0 (k INT64, PRIMARY KEY (k))", plainInsert),
+			in("a", nil, txOpOf(0, 0, 4, 5, Fail, "TX_CONFLICT", plainInsert)),
+			in("a", nil, txOpOf(0, 0, 6, 7, Fail, "INVALID_REQUEST", tenantUpdate)),
 		}, Scenes{}},
 	} {
 		got := countTxScenes(tc.ops, 10)
-		for _, name := range []string{SceneTenantsOverlap, SceneTenantAndPlainTables, ScenePurgeAndWrites} {
+		for _, name := range []string{SceneTenantsOverlap, SceneDDLDMLMixRejected, SceneTenantSharedRejected, ScenePurgeAndWrites} {
 			if got[name] != tc.want[name] {
 				t.Errorf("%s: the scene %s has the count %d, want %d", tc.name, name, got[name], tc.want[name])
 			}

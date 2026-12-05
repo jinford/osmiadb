@@ -50,13 +50,14 @@ func TestSystemViewsListTheDefinitions(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
+			cl.execDDL(t,
 				sqlStep(createViewDocs),
 				sqlStep("CREATE INDEX by_total ON docs (total DESC, id)"),
 				sqlStep("CREATE INDEX by_tags ON docs (tags)"),
-				sqlStep("INSERT INTO docs (tenant_id, id, total, tags) VALUES ('a', 1, 2.50, ARRAY['x']), ('b', 2, NULL, ARRAY[])"),
 				sqlStep(createViewPlans),
 			)
+			cl.batchIn(t, "a", sqlStep("INSERT INTO docs (id, total, tags) VALUES (1, 2.50, ARRAY['x'])"))
+			cl.batchIn(t, "b", sqlStep("INSERT INTO docs (id, total, tags) VALUES (2, NULL, ARRAY[])"))
 			str, u64, null := stringValue, uint64Value, nullValue
 			cl.checkBoth(t, "SELECT * FROM system.schemas", nil, viewColumns(systemviews.Schemas), []*osmiav1.Row{
 				values(str("public"), boolValue(true)),
@@ -85,9 +86,13 @@ func TestSystemViewsListTheDefinitions(t *testing.T) {
 					values(str("public"), str("docs"), str("tenant_id"), boolValue(true), boolValue(true)),
 					values(str("public"), str("plans"), null(), boolValue(false), boolValue(false)),
 				}, false)
-			res := cl.batch(t, sqlStep("SELECT * FROM system.tables"), sqlStep("SELECT * FROM system.table_tenants"))
+			res := cl.batch(t, sqlStep("SELECT * FROM system.tables"))
 			checkRowSet(t, "the columns of system.tables", res[0].GetRows().GetColumns(), nil, viewColumns(systemviews.Tables), nil, false)
-			checkRowSet(t, "the columns of system.table_tenants", res[1].GetRows().GetColumns(), nil, viewColumns(systemviews.TableTenants), nil, false)
+			qgot, qres := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM system.table_tenants"})
+			if qgot.code != 0 {
+				t.Fatalf("Query of system.table_tenants = %v, want columns", qgot)
+			}
+			checkRowSet(t, "the columns of system.table_tenants", qres.GetColumns(), nil, viewColumns(systemviews.TableTenants), nil, false)
 		},
 	})
 }
@@ -104,7 +109,8 @@ func TestSystemTableTenantsShowsTheTenantsOfTheTransaction(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createViewDocs), sqlStep(createViewPlans), sqlStep("INSERT INTO plans (id, name) VALUES (1, 'p')"))
+			cl.execDDL(t, sqlStep(createViewDocs), sqlStep(createViewPlans))
+			cl.batch(t, sqlStep("INSERT INTO plans (id, name) VALUES (1, 'p')"))
 			cl.batchIn(t, "a", sqlStep("INSERT INTO docs (id, total, tags) VALUES (1, NULL, ARRAY[]), (2, 1, ARRAY['y'])"))
 			cl.batchIn(t, "b", sqlStep("INSERT INTO docs (id, total, tags) VALUES (3, NULL, ARRAY[])"))
 
@@ -114,7 +120,7 @@ func TestSystemTableTenantsShowsTheTenantsOfTheTransaction(t *testing.T) {
 			row := func(tn string) *osmiav1.Row {
 				return values(stringValue("public"), stringValue("docs"), stringValue(tn), boolValue(true), boolValue(true))
 			}
-			cl.checkBoth(t, tenants, nil, columns, []*osmiav1.Row{row("a"), row("b")}, false)
+			cl.checkQueryIn(t, "", tenants, columns, []*osmiav1.Row{row("a"), row("b")}, false)
 			cl.checkIn(t, "a", tenants, columns, []*osmiav1.Row{row("a")}, false)
 			cl.checkIn(t, "c", tenants, columns, nil, false)
 
@@ -140,14 +146,13 @@ func TestSystemViewsReadTheDefinitionsOfTheTransaction(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			const names = "SELECT table_name, column_name FROM system.columns"
 			columns := viewColumns(systemviews.Columns)[1:3]
-			res := cl.batch(t, sqlStep(names), sqlStep(createViewPlans), sqlStep(names))
-			checkResult(t, "system.columns before CREATE TABLE", res[0], columns, nil, false)
+			cl.checkBoth(t, names, nil, columns, nil, false)
+			cl.execDDL(t, sqlStep(createViewPlans))
 			plans := []*osmiav1.Row{values(stringValue("plans"), stringValue("id")), values(stringValue("plans"), stringValue("name"))}
-			checkResult(t, "system.columns after CREATE TABLE in the batch", res[2], columns, plans, false)
+			cl.checkBoth(t, names, nil, columns, plans, false)
 
-			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "table", "objectName": "public.plans"}},
+			cl.execDDLFails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "table", "objectName": "public.plans"}},
 				sqlStep("CREATE TABLE gone (id INT64, PRIMARY KEY (id))"),
-				sqlStep(names),
 				sqlStep(createViewPlans))
 			cl.checkBoth(t, names, nil, columns, plans, false)
 		},
@@ -176,6 +181,10 @@ func TestSystemViewsAreReadOnly(t *testing.T) {
 				"UPDATE system.tables SET row_count = 0",
 				"DELETE FROM system.columns",
 				"TRUNCATE TABLE system.indexes",
+			} {
+				cl.fails(t, readOnly, sqlStep(sql))
+			}
+			for _, sql := range []string{
 				"CREATE TABLE system.t (id INT64, PRIMARY KEY (id))",
 				"CREATE TABLE IF NOT EXISTS system.tables (id INT64, PRIMARY KEY (id))",
 				"CREATE INDEX by_name ON system.tables (table_name)",
@@ -185,13 +194,25 @@ func TestSystemViewsAreReadOnly(t *testing.T) {
 				"DROP SCHEMA system",
 				"DROP SCHEMA IF EXISTS system CASCADE",
 			} {
-				cl.fails(t, readOnly, sqlStep(sql))
+				cl.execDDLFails(t, readOnly, sqlStep(sql))
 			}
 			cl.fails(t, failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "table", "objectName": "system.nope"}}, sqlStep("SELECT * FROM system.nope"))
 			// LIMIT 0 reads the columns alone: the values of a view, such
 			// as the free space of the disk, differ between the runs.
 			for _, v := range systemviews.All() {
 				sql := "SELECT * FROM " + v.String() + " LIMIT 0"
+				if v == systemviews.TableTenants {
+					got, res := cl.query(t, &osmiav1.QueryRequest{Sql: sql})
+					if got.code == connect.CodeUnimplemented {
+						continue
+					}
+					if got.code != 0 {
+						t.Errorf("Query of %s = %v, want its rows or UNIMPLEMENTED", sql, got)
+						continue
+					}
+					checkRowSet(t, "the columns of "+v.String(), res.GetColumns(), nil, viewColumns(v), nil, false)
+					continue
+				}
 				got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep(sql)}})
 				if got.code == connect.CodeUnimplemented {
 					continue
@@ -253,15 +274,17 @@ func TestAReadOfASystemViewDecidesNoConflict(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep(createViewDocs), sqlStep(createViewPlans), sqlStep("INSERT INTO plans (id, name) VALUES (1, 'p')"))
+		cl.execDDL(t, sqlStep(createViewDocs), sqlStep(createViewPlans))
+		cl.batch(t, sqlStep("INSERT INTO plans (id, name) VALUES (1, 'p')"))
 
 		tx := cl.begin(t, &osmiav1.BeginTx{})
-		for _, v := range []string{"schemas", "tables", "table_tenants", "columns", "indexes", "constraints", "server"} {
+		for _, v := range []string{"schemas", "tables", "columns", "indexes", "constraints", "server"} {
 			tx.run(t, sqlStep("SELECT * FROM system."+v))
 		}
 		explain := tx.run(t, sqlStep("EXPLAIN SELECT * FROM system.tables WHERE EXISTS (SELECT 1 FROM system.columns)"))
 		checkResult(t, "EXPLAIN of a query of views", explain, explainColumns, nil, true)
-		cl.batch(t, sqlStep("CREATE TABLE later (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO plans (id, name) VALUES (2, 'q')"))
+		cl.execDDL(t, sqlStep("CREATE TABLE later (id INT64, PRIMARY KEY (id))"))
+		cl.batch(t, sqlStep("INSERT INTO plans (id, name) VALUES (2, 'q')"))
 		cl.batchIn(t, "a", sqlStep("INSERT INTO docs (id, total, tags) VALUES (1, NULL, ARRAY[])"))
 		tx.run(t, sqlStep("INSERT INTO plans (id, name) VALUES (3, 'r')"))
 		if got := tx.commit(t); got.code != 0 {

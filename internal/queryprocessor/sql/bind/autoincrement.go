@@ -108,6 +108,9 @@ func (b *binder) insertedColumn(e syntax.Expr) (*lastInsert, error) {
 		return nil, err
 	}
 	full := schema + "." + name.Name.Name
+	if err := b.checkTableAccess(t, full); err != nil {
+		return nil, err
+	}
 	column := parts[len(parts)-1].Name
 	pos, ok := t.ColumnIndexByName(column)
 	if !ok {

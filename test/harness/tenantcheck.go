@@ -178,14 +178,15 @@ type purge struct {
 	op     int
 }
 
-// purges returns the PURGE TENANT statements of the batches that are
-// committed once, in the order of the operations.
+// purges returns the committed PURGE TENANT statements in LSN order.
 func (c *txChecker) purges() []purge {
 	var out []purge
-	for i, op := range c.ops {
-		if len(c.committed[i]) != 1 {
+	for _, lsn := range c.lsns {
+		i, ok := c.commitOp[lsn]
+		if !ok {
 			continue
 		}
+		op := c.ops[i]
 		for j, s := range c.statements[i] {
 			p, ok := s.(*syntax.PurgeTenant)
 			if !ok {
@@ -194,7 +195,7 @@ func (c *txChecker) purges() []purge {
 			// The check of the entry reports a tenant ID that the batch
 			// cannot purge.
 			if tn, err := statementTenant(p.Tenant, op.Request.Steps[j].Params, op.Request.Tenant); err == nil {
-				out = append(out, purge{tenant: tn, lsn: c.committed[i][0], op: i})
+				out = append(out, purge{tenant: tn, lsn: lsn, op: i})
 			}
 		}
 	}

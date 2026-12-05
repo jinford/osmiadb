@@ -171,9 +171,10 @@ func TestTheClientSendsATransactionInItsSendMode(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO t (id) VALUES (1)"))
+			cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
 			batches, interactives := batchTxCounts(t, s).commits, interactiveCount(t, s, "osmia_tx_commits_total")
-			want := map[sendMode][2]float64{sendBatch: {1, 0}, sendInteractive: {0, 1}}[c.sendMode]
+			want := map[sendMode][2]float64{sendBatch: {2, 0}, sendInteractive: {1, 1}}[c.sendMode]
 			if batches != want[0] || interactives != want[1] {
 				t.Errorf("in the mode %s, the metrics count %v commits of BATCH_TX and %v of INTERACTIVE_TX, want %v and %v", c.sendMode, batches, interactives, want[0], want[1])
 			}

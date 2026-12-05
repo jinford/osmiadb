@@ -126,7 +126,8 @@ func TestAValueOfEachTypeComesBackFromItsParameter(t *testing.T) {
 			g := newGenerator(t)
 			types := append(withNullable(g.scalarTypes()), g.compositeTypes(40, false)...)
 			tt := newTypeTable(g, "sent", types)
-			cl.batch(t, tt.create(), tt.insert())
+			cl.execDDL(t, tt.create())
+			cl.batch(t, tt.insert())
 			columns, rows := tt.result(func(_ *sqlType, v genValue) *osmiav1.Value { return v.want })
 			cl.checkValues(t, "SELECT * FROM sent ORDER BY id", nil, columns, rows)
 		},
@@ -157,7 +158,8 @@ func TestAValueOfEachTypeReadsBackFromItsText(t *testing.T) {
 			}
 			types = append(types, g.compositeTypes(40, true)...)
 			tt := newTypeTable(g, "texts", types)
-			cl.batch(t, tt.create(), tt.insert())
+			cl.execDDL(t, tt.create())
+			cl.batch(t, tt.insert())
 			items := []string{"id"}
 			for i, typ := range types {
 				expr := "CAST(" + column(i) + " AS STRING)"
@@ -242,7 +244,7 @@ func TestTheComparisonsOfEachTypeAgreeWithTheOrderOfAPrimaryKey(t *testing.T) {
 				types = append(types, &sqlType{kind: kindDecimal, precision: ps[0], scale: ps[1]})
 			}
 			types = append(types, &sqlType{kind: kindTimestamp}, g.keyType(kindTimestamp))
-			var steps []*osmiav1.SqlStep
+			var ddlSteps, dmlSteps []*osmiav1.SqlStep
 			keys := make([][]genValue, len(types))
 			for i, typ := range types {
 				table := "k" + strconv.Itoa(i)
@@ -257,11 +259,11 @@ func TestTheComparisonsOfEachTypeAgreeWithTheOrderOfAPrimaryKey(t *testing.T) {
 				for _, v := range keys[i] {
 					params = append(params, v.sent)
 				}
-				steps = append(steps,
-					sqlStep("CREATE TABLE "+table+" (k "+typ.String()+", PRIMARY KEY (k))"),
-					sqlStep("INSERT INTO "+table+" (k) VALUES "+strings.TrimSuffix(strings.Repeat("(?), ", len(params)), ", "), params...))
+				ddlSteps = append(ddlSteps, sqlStep("CREATE TABLE "+table+" (k "+typ.String()+", PRIMARY KEY (k))"))
+				dmlSteps = append(dmlSteps, sqlStep("INSERT INTO "+table+" (k) VALUES "+strings.TrimSuffix(strings.Repeat("(?), ", len(params)), ", "), params...))
 			}
-			cl.batch(t, steps...)
+			cl.execDDL(t, ddlSteps...)
+			cl.batch(t, dmlSteps...)
 			for i, typ := range types {
 				checkKeyOrder(t, cl, "k"+strconv.Itoa(i), typ, keys[i])
 			}

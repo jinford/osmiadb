@@ -92,7 +92,11 @@ func TestTransformedFormsOfGeneratedQueriesGiveTheSameRows(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			g := querygen.New(newGenerator(t).r)
-			cl.batch(t, sqlSteps(g.Schema().Statements()...)...)
+			sc := g.Schema()
+			cl.batch(t, sqlSteps(sc.Create()...)...)
+			if inserts := sc.Insert(); len(inserts) > 0 {
+				cl.batch(t, sqlSteps(inserts...)...)
+			}
 			tallies := map[string]*transformTally{}
 			for _, name := range querygen.Transformations() {
 				tallies[name] = &transformTally{}

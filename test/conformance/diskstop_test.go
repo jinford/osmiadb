@@ -190,9 +190,7 @@ func TestARequestInProgressEndsWithItsConnectionWhenTheServerStopsItself(t *test
 			ask(`{"op":"resume"}`)
 			s := awaitServer(t, p)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch("CREATE TABLE t (id INT64, body STRING, PRIMARY KEY (id))")); got.code != 0 {
-				t.Fatalf("the batch that creates the table = %v, want its results", got)
-			}
+			cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, body STRING, PRIMARY KEY (id))"))
 
 			ask(`{"op":"fault","kind":"disk","name":"` + faultBatchHold + `","on":true}`)
 			var err error

@@ -76,7 +76,7 @@ func TestALiteralTakesTheTypeOfItsPlace(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE placed (id INT64, u UINT64, d DECIMAL(12, 2), f FLOAT64, uu UUID, tz TIMESTAMP('Asia/Tokyo'), dt DATE, iv INTERVAL, j JSON, "+
+			cl.execDDL(t, sqlStep("CREATE TABLE placed (id INT64, u UINT64, d DECIMAL(12, 2), f FLOAT64, uu UUID, tz TIMESTAMP('Asia/Tokyo'), dt DATE, iv INTERVAL, j JSON, "+
 				"a Array(DECIMAL(12, 2)), r Nullable(Struct(x INT64, y Nullable(STRING))), m Map(STRING, Array(UINT64)), PRIMARY KEY (u))"))
 			cl.batch(t, sqlStep("INSERT INTO placed (id, u, d, f, uu, tz, dt, iv, j, a, r, m) VALUES (1, 18446744073709551615, 0.5, 0.1, '0193a4b2-7c1e-7d3f-9a2b-4c5d6e7f8091', '2026-01-15T09:00:00', '2026-01-15', '30 minutes', "+
 				"'{\"a\": 1}', ARRAY[1, 2.5, 1e1], STRUCT(1, NULL), MAP['k' => ARRAY[1]])"),
@@ -180,8 +180,8 @@ func TestTheRangeOfIntervalHoldsBothEnds(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE spans (k INTERVAL, PRIMARY KEY (k))"),
-				sqlStep("INSERT INTO spans (k) VALUES (?), (?), (INTERVAL '-3652499 days'), ('3652499 days')", intervalValue(315576000000, 0), intervalValue(-315576000000, 0)))
+			cl.execDDL(t, sqlStep("CREATE TABLE spans (k INTERVAL, PRIMARY KEY (k))"))
+			cl.batch(t, sqlStep("INSERT INTO spans (k) VALUES (?), (?), (INTERVAL '-3652499 days'), ('3652499 days')", intervalValue(315576000000, 0), intervalValue(-315576000000, 0)))
 			column := []*osmiav1.Column{{Name: "k", Type: "INTERVAL"}}
 			cl.checkBoth(t, "SELECT k FROM spans ORDER BY k", nil, column, []*osmiav1.Row{
 				values(intervalValue(-315576000000, 0)), values(intervalValue(-315575913600, 0)),

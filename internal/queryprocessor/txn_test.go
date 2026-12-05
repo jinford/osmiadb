@@ -284,18 +284,18 @@ var tColumns = []exec.Column{
 // the committed rows.
 func TestABatchReadsItsOwnWritesAndLaterReadersReadTheCommit(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
+	ddlRes := batch(t, l, step(createT))
+	if r := ddlRes[0]; r.Count != 0 || r.Columns != nil {
+		t.Errorf("the result of CREATE TABLE = %+v, want no count and no rows", r)
+	}
 	res := batch(t, l,
-		step(createT),
 		step("INSERT INTO t (id, name, ok) VALUES (?, ?, ?), (1, 'a', NULL)", i64(2), str("b"), types.BoolValue(true)),
 		step("SELECT * FROM t"))
 	want := [][]types.Value{row(i64(1), str("a"), types.Null()), row(i64(2), str("b"), types.BoolValue(true))}
-	if r := res[0]; r.Count != 0 || r.Columns != nil {
-		t.Errorf("the result of CREATE TABLE = %+v, want no count and no rows", r)
-	}
-	if r := res[1]; r.Count != 2 || r.Columns != nil {
+	if r := res[0]; r.Count != 2 || r.Columns != nil {
 		t.Errorf("the result of INSERT = %+v, want the count 2 and no rows", r)
 	}
-	checkRows(t, "SELECT in the batch", res[2], want)
+	checkRows(t, "SELECT in the batch", res[1], want)
 	checkRows(t, "SELECT in a later batch", batch(t, l, step("SELECT * FROM t"))[0], want)
 	checkRows(t, "Query", query(t, l, "SELECT * FROM t"), want)
 	if n := l.Snapshots().Len(); n != 0 {
@@ -492,7 +492,8 @@ func TestTheLeaderTimeDoesNotGoBackFromTheLastEntry(t *testing.T) {
 func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 	e := newEnv(t, true)
 	l := e.start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	for _, c := range []struct {
 		name  string
 		steps []Step
@@ -505,7 +506,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"an upsert that changes its row twice", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL), (2, 'c', NULL) ON CONFLICT (id) DO UPDATE SET name = excluded.name")}, reasons.InvalidRequest},
 		{"UPDATE IN BACKGROUND", []Step{step("UPDATE t SET name = 'b' IN BACKGROUND")}, reasons.Unimplemented},
 		{"a RETURNING that fails", []Step{step("DELETE FROM t RETURNING 1 / (id - 1)")}, reasons.DivisionByZero},
-		{"a read of a table that the batch dropped", []Step{step("DROP TABLE t"), step("SELECT * FROM t")}, reasons.ObjectNotFound},
+		{"a read of a table that the batch dropped", []Step{step("DROP TABLE t"), step("SELECT * FROM t")}, reasons.InvalidRequest},
 		{"ALTER TABLE", []Step{step("ALTER TABLE t ADD COLUMN c INT64")}, reasons.Unimplemented},
 		{"an aggregate function in WHERE", []Step{step("SELECT id FROM t WHERE count(*) > 0")}, reasons.InvalidRequest},
 		{"a missing table", []Step{step("SELECT * FROM missing")}, reasons.ObjectNotFound},
@@ -526,7 +527,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"a row with too few values", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'a')")}, reasons.InvalidRequest},
 		{"a primary key that exists", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'a', NULL)"), step("INSERT INTO t (id, name, ok) VALUES (1, 'b', NULL)")}, reasons.UniqueViolation},
 		{"a primary key twice in one statement", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'a', NULL), (2, 'b', NULL)")}, reasons.UniqueViolation},
-		{"a failure after DDL", []Step{step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO u (id) VALUES (NULL)")}, reasons.NotNullViolation},
+		{"a failure after DDL", []Step{step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))")}, reasons.ObjectAlreadyExists},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := e.log.CommittedLSN()

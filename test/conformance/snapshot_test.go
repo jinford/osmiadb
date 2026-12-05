@@ -70,7 +70,7 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired(t *testing.T)
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 			advance := stopClock(t, c.configuration, cl, control)
 			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO t (id) VALUES (1)"), func() { advance(snapshotHoldMax) })
 			if got.code != 0 {
@@ -105,7 +105,7 @@ func TestTheMetricOfTheOldestSnapshotShowsItsAge(t *testing.T) {
 			const name = "osmia_snapshot_oldest_age_seconds"
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 			if age := gauge(t, s, name); age != 0 {
 				t.Fatalf("with no live snapshot, %s = %v, want 0", name, age)
 			}
@@ -146,12 +146,12 @@ func TestTheMetricOfTheCatalogVersionsCountsTheKeptVersions(t *testing.T) {
 			const name = "osmia_catalog_versions"
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 			if n := gauge(t, s, name); n != 1 {
 				t.Fatalf("after a batch, %s = %v, want 1: the newest version", name, n)
 			}
 			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO t (id) VALUES (1)"), func() {
-				cl.batch(t, sqlStep("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
+				cl.execDDL(t, sqlStep("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
 				if q, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM u"}); q.code != 0 {
 					t.Fatalf("a query of u = %v, want its rows", q)
 				}
@@ -186,7 +186,7 @@ func bigRow(id int64) string { return strings.Repeat(string(rune('a'+id%26)), bi
 // ids from 1 up to bigRows.
 func fillBig(t *testing.T, cl *client) {
 	t.Helper()
-	cl.batch(t, sqlStep("CREATE TABLE t (id INT64, s STRING, PRIMARY KEY (id))"))
+	cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, s STRING, PRIMARY KEY (id))"))
 	for first := int64(1); first <= bigRows; first += bigRowsBatch {
 		var steps []*osmiav1.SqlStep
 		for id := first; id < first+bigRowsBatch && id <= bigRows; id++ {

@@ -74,9 +74,9 @@ func (v countingView) Get(key []byte) ([]byte, bool, error) {
 // version, whose first statement on the table decodes the definition again.
 func TestAStatementOnAnUnchangedTableDecodesNoDefinition(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT))
 	s := countCatalog(l)
-	query(t, l, "SELECT * FROM t")
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	if n := s.reads(); n == 0 {
 		t.Fatal("the first statement on t in the catalog version read no key of the catalog")
 	}
@@ -122,7 +122,8 @@ func TestAStatementOnAnUnchangedTableDecodesNoDefinition(t *testing.T) {
 func TestAStatementReadsTheDefinitionsOfItsOwnSnapshot(t *testing.T) {
 	e := newEnv(t, true)
 	l := e.start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	query(t, l, "SELECT * FROM t")
 	before := begin(t, l)
 	s := countCatalog(l)
@@ -140,7 +141,8 @@ func TestAStatementReadsTheDefinitionsOfItsOwnSnapshot(t *testing.T) {
 		}
 	})
 
-	batch(t, l, step("DROP TABLE t"), step("CREATE TABLE t (id INT64, n INT64, PRIMARY KEY (id))"), step("INSERT INTO t (id, n) VALUES (1, 5)"))
+	batch(t, l, step("DROP TABLE t"), step("CREATE TABLE t (id INT64, n INT64, PRIMARY KEY (id))"))
+	batch(t, l, step("INSERT INTO t (id, n) VALUES (1, 5)"))
 	checkNew := func(what string, res exec.Result) {
 		t.Helper()
 		columns := []exec.Column{{Name: "id", Type: types.Of(types.Int64)}, {Name: "n", Type: types.Of(types.Int64)}}

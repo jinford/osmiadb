@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"time"
 
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
@@ -44,12 +45,25 @@ const (
 	rollbackOneIn         = 6
 )
 
+// isDDLOp reports whether op contains any DDL step.
+func isDDLOp(op txOp) bool {
+	if _, ok := parseDDLMarker(op.key); ok {
+		return true
+	}
+	for _, s := range op.steps {
+		if strings.HasPrefix(s.SQL, "CREATE ") || strings.HasPrefix(s.SQL, "DROP ") {
+			return true
+		}
+	}
+	return false
+}
+
 // sendMode returns the request that the load sends for op, with the random
-// numbers of rng. A Query stays as it is. A batch stays as it is, goes as a
-// Transaction with its statements, or gives its place to a Transaction that
-// decides its writes from its reads (readThenWrite).
+// numbers of rng. A Query or DDL batch stays as it is. Another batch stays
+// as it is, goes as a Transaction with its statements, or gives its place to
+// a Transaction that decides its writes from its reads (readThenWrite).
 func (p *planner) sendMode(rng *rand.Rand, op txOp) txOp {
-	if op.method != MethodExecuteTx {
+	if op.method != MethodExecuteTx || isDDLOp(op) || op.probe {
 		return op
 	}
 	switch k := rng.IntN(100); {
@@ -61,19 +75,11 @@ func (p *planner) sendMode(rng *rand.Rand, op txOp) txOp {
 	return op
 }
 
-// ownTable returns a table of the data that no batch drops, whose rows at
-// one key are one row for a transaction with the tenant ID tn, or with none
-// when tn is "": a table without a tenant column, or, with a tenant ID, any
-// such table. In a contended load, it is the first table.
+// ownTable returns a table of the data that no batch drops, scoped to tn:
+// a tenant table when tn is non-empty, or a shared table when tn is "".
+// In a contended load, it is the first table of that scope.
 func (p *planner) ownTable(rng *rand.Rand, tn string) string {
-	if p.contended {
-		return p.tables[0]
-	}
-	names := p.tables
-	if tn != "" {
-		names = slices.Concat(p.tables, p.tenantTables)
-	}
-	return names[rng.IntN(len(names))]
+	return p.tableFor(rng, tn)
 }
 
 // pointRead returns the statement that reads the row at the key k of the
@@ -133,7 +139,7 @@ func (p *planner) readThenWrite(rng *rand.Rand, tn string) txOp {
 			}
 			writes = []Step{set(keys[0], from-amount), set(keys[1], to+amount)}
 		}
-		return append(writes, markerStep(m)), false
+		return append(writes, markerStepIn(tn, m)), false
 	}
 	return txOp{method: MethodTransaction, tenant: tn, steps: reads, decide: decide}
 }

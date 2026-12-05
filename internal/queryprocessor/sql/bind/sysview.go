@@ -1,6 +1,8 @@
 package bind
 
 import (
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/gen/defs/systemviews"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
@@ -29,6 +31,11 @@ func (b *binder) systemView(name *syntax.TableName, sc *scope) (Source, error) {
 	}
 	if !sysview.Built(v) {
 		return nil, notBuilt("this server does not build the view " + v.String())
+	}
+	if v == systemviews.TableTenants {
+		if _, ok := b.tenant.Get(); !ok && !b.query {
+			return nil, dberr.New(reasons.InvalidRequest, "a transaction without a tenant ID cannot read system.table_tenants; specify a tenant ID on the request or read it with Query")
+		}
 	}
 	r := &relation{name: object, columns: ListColumns(v.Columns())}
 	if name.Alias != nil {

@@ -20,6 +20,8 @@ func TestTheEntryOfADropOfANamespaceDeletesTheRangesOfItsTables(t *testing.T) {
 		step("CREATE SCHEMA s"),
 		step("CREATE TABLE s.a (id INT64, PRIMARY KEY (id))"),
 		step("CREATE TABLE s.b (id INT64, PRIMARY KEY (id))"),
+	)
+	batch(t, l,
 		step("INSERT INTO s.a (id) VALUES (1), (2), (3)"),
 		step("INSERT INTO s.b (id) VALUES (1), (2), (3)"),
 	)

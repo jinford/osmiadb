@@ -43,16 +43,18 @@ func TestAutoIncrementNumbersTheRowsOfATableAndOfEachTenant(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			r := cl.batch(t,
+			cl.execDDL(t,
 				sqlStep(createNumberedOrders),
 				sqlStep(createNumberedLines),
 				sqlStep(createNumberedNotes),
+			)
+			r := cl.batch(t,
 				sqlStep("INSERT INTO orders (item) VALUES ('a'), ('b') RETURNING id"),
 				sqlStep("INSERT INTO lines (order_id, item) VALUES (last_insert_value(orders.id), last_insert_value(orders.item))"),
 				sqlStep("SELECT last_insert_value(lines.id) AS line, last_insert_value(lines.order_id) AS order_id, last_insert_value(lines.item) AS item"),
 			)
-			checkResult(t, "INSERT ... RETURNING id", r[3], idColumn, int64Rows(1, 2), true)
-			checkResult(t, "last_insert_value()", r[5],
+			checkResult(t, "INSERT ... RETURNING id", r[0], idColumn, int64Rows(1, 2), true)
+			checkResult(t, "last_insert_value()", r[2],
 				[]*osmiav1.Column{{Name: "line", Type: "INT64"}, {Name: "order_id", Type: "INT64"}, {Name: "item", Type: "STRING"}},
 				[]*osmiav1.Row{values(int64Value(1), int64Value(2), stringValue("b"))}, true)
 
@@ -84,8 +86,8 @@ func TestAutoIncrementNumbersTheRowsOfATableAndOfEachTenant(t *testing.T) {
 			cl.batch(t, sqlStep("INSERT INTO orders (id, item) VALUES (?, 'last')", int64Value(math.MaxInt64)))
 			cl.fails(t, failure{code: connect.CodeOutOfRange, reason: "VALUE_OUT_OF_RANGE"}, sqlStep("INSERT INTO orders (item) VALUES ('over')"))
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
-			cl.fails(t, invalid, sqlStep("CREATE TABLE bad (id STRING AUTO_INCREMENT, PRIMARY KEY (id))"))
-			cl.fails(t, invalid, sqlStep("CREATE TABLE bad (id INT64, n Nullable(INT64) AUTO_INCREMENT, PRIMARY KEY (id))"))
+			cl.execDDLFails(t, invalid, sqlStep("CREATE TABLE bad (id STRING AUTO_INCREMENT, PRIMARY KEY (id))"))
+			cl.execDDLFails(t, invalid, sqlStep("CREATE TABLE bad (id INT64, n Nullable(INT64) AUTO_INCREMENT, PRIMARY KEY (id))"))
 		},
 	})
 }
@@ -99,7 +101,7 @@ func TestConcurrentInsertsTakeDifferentNumbers(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep(createNumberedOrders))
+		cl.execDDL(t, sqlStep(createNumberedOrders))
 		first := cl.begin(t, &osmiav1.BeginTx{})
 		second := cl.begin(t, &osmiav1.BeginTx{})
 		checkResult(t, "the INSERT of the first transaction", first.run(t, sqlStep("INSERT INTO orders (item) VALUES ('first') RETURNING id")), idColumn, int64Rows(1), true)
@@ -132,7 +134,8 @@ func TestNoNumberIsGivenAgainAfterTheServerStops(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep(createNumberedOrders), sqlStep("INSERT INTO orders (item) VALUES ('a'), ('b')"))
+		cl.execDDL(t, sqlStep(createNumberedOrders))
+		cl.batch(t, sqlStep("INSERT INTO orders (item) VALUES ('a'), ('b')"))
 		shown := cl.begin(t, &osmiav1.BeginTx{})
 		checkResult(t, "the INSERT of the transaction that rolls back", shown.run(t, sqlStep("INSERT INTO orders (item) VALUES ('shown') RETURNING id")), idColumn, int64Rows(3), true)
 		if got, _ := shown.call(t, "RollbackTx", rollbackMessage); got.code != 0 {

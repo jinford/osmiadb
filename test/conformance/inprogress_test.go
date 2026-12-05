@@ -47,7 +47,7 @@ func TestTheTransactionsInProgressHaveALimit(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 			// The held batches go through gRPC, whose connections carry many
 			// calls at the same time. They are batches in each send mode,
 			// because the hold point is on the path of a batch.

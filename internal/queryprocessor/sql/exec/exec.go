@@ -174,12 +174,37 @@ func notSendable(kind statements.Kind, rpc statements.Rpc) error {
 	for _, r := range class.Rpcs() {
 		can = append(can, r.Text())
 	}
-	why := "; the server runs no statement of the class: the statements of one " + statements.RpcTransaction.Text() + " are one transaction"
+	why := "; the server runs no statement of the class: the statements of one " + statements.RpcExecuteTx.Text() + " or " + statements.RpcTransaction.Text() + " are one transaction"
 	if len(can) > 0 {
 		why = "; send it with " + strings.Join(can, ", or ")
 	}
 	//msgcheck:allow the names of the kind, of its class, and of the RPCs are constants of the list of the statements, such as INSERT, Table DML, and Query
 	return dberr.New(reasons.InvalidRequest, rpc.Text()+" cannot send "+kind.Name()+", which is a statement of the class "+class.Title()+why)
+}
+
+// isDDLOrAuth reports whether class is DDL or authentication and privileges.
+func isDDLOrAuth(c statements.Class) bool {
+	return c == statements.CreateTable.Class() || c == statements.CreateRole.Class()
+}
+
+// CheckBatchMix enforces that an ExecuteTx batch does not mix DDL or
+// authentication statements with query or DML statements. hasDDL and hasData
+// track the classes seen so far across the steps of the batch.
+func CheckBatchMix(kind statements.Kind, hasDDL, hasData *bool) error {
+	if isDDLOrAuth(kind.Class()) {
+		if *hasData {
+			//msgcheck:allow kind.Name() is a constant statement name from the statement list
+			return dberr.New(reasons.InvalidRequest, "cannot mix "+kind.Name()+" with query or DML statements in one ExecuteTx; run DDL and authentication statements in a separate ExecuteTx")
+		}
+		*hasDDL = true
+		return nil
+	}
+	if *hasDDL {
+		//msgcheck:allow kind.Name() is a constant statement name from the statement list
+		return dberr.New(reasons.InvalidRequest, "cannot mix "+kind.Name()+" with DDL or authentication statements in one ExecuteTx; run DDL and authentication statements in a separate ExecuteTx")
+	}
+	*hasData = true
+	return nil
 }
 
 // statement is one statement as it runs: what the runs of the statement

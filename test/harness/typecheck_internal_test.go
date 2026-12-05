@@ -16,7 +16,8 @@ import (
 
 // The operations of typeScriptRequests, by their numbers in the history.
 const (
-	typeOpSetup = iota
+	typeOpDDL = iota
+	typeOpSetup
 	typeOpOrderedRead
 	typeOpRead
 	typeOpUpdate
@@ -38,10 +39,16 @@ func typeScriptRequests() []txOp {
 		return txOp{method: MethodQuery, steps: []Step{{SQL: sql, Params: params}}}
 	}
 	return []txOp{
+		typeOpDDL: {
+			method: MethodExecuteTx,
+			steps: []Step{
+				{SQL: createMarkerTable},
+				{SQL: "CREATE TABLE kf (k FLOAT64, v INT64, PRIMARY KEY (k))"},
+				{SQL: "CREATE TABLE tv (k INT64, d DECIMAL(10, 2), s Struct(a INT64, b Nullable(STRING)), m Map(FLOAT64, STRING), ts TIMESTAMP, PRIMARY KEY (k))"},
+			},
+			key: ddlMarkerKey(10),
+		},
 		typeOpSetup: batch(
-			Step{SQL: createMarkerTable},
-			Step{SQL: "CREATE TABLE kf (k FLOAT64, v INT64, PRIMARY KEY (k))"},
-			Step{SQL: "CREATE TABLE tv (k INT64, d DECIMAL(10, 2), s Struct(a INT64, b Nullable(STRING)), m Map(FLOAT64, STRING), ts TIMESTAMP, PRIMARY KEY (k))"},
 			Step{SQL: "INSERT INTO kf (k, v) VALUES (?, ?), (?, ?), (?, ?)", Params: []Value{Float64Value(2.5), Int64Value(1), negZero, Int64Value(2), Float64Value(-1.5), Int64Value(3)}},
 			Step{SQL: "INSERT INTO tv (k, d, s, m, ts) VALUES (?, ?, ?, ?, ?)", Params: []Value{
 				Int64Value(1), DecimalValue("1.5"), StructValue(Int64Value(7), NullValue()),
@@ -102,7 +109,7 @@ func TestCheckTransactionsReportsARowOutOfTheOrderOfOrderBy(t *testing.T) {
 	res.Rows[0], res.Rows[1] = res.Rows[1], res.Rows[0]
 	q.Response = &Response{Results: []StepResult{res}}
 	ops[typeOpOrderedRead] = q
-	checkReports(t, ops, commits, "TX-3", "operation 1 returned its rows out of the order of its ORDER BY", `the row 0 with [{"float64":0}] comes before the row 1 with [{"float64":-1.5}]`)
+	checkReports(t, ops, commits, "TX-3", "operation 2 returned its rows out of the order of its ORDER BY", `the row 0 with [{"float64":0}] comes before the row 1 with [{"float64":-1.5}]`)
 }
 
 // A read that returns a value in another form than the rules of its type
@@ -129,7 +136,7 @@ func TestCheckTransactionsReportsAReadOfAValueInAnotherForm(t *testing.T) {
 			res.Rows = [][]Value{row}
 			q.Response = &Response{Results: []StepResult{res}}
 			ops[typeOpRead] = q
-			checkReports(t, ops, commits, "TX-4", "the reads of operation 2 see no committed state")
+			checkReports(t, ops, commits, "TX-4", "the reads of operation 3 see no committed state")
 		})
 	}
 }
@@ -161,7 +168,7 @@ func TestCheckTransactionsReportsAnEntryThatWritesAnotherDecimal(t *testing.T) {
 		}
 		return mutations
 	})
-	checkReports(t, ops, commits, "TX-3", "operation 3", `writes the row [{"int64":1}]`, `{"decimal":"2.49"}`, `{"decimal":"2.50"}`, "on the state before the entry")
+	checkReports(t, ops, commits, "TX-3", "operation 4", `writes the row [{"int64":1}]`, `{"decimal":"2.49"}`, `{"decimal":"2.50"}`, "on the state before the entry")
 }
 
 // The row of a Struct with NULL in a field that does not allow NULL does not

@@ -115,18 +115,20 @@ func newRuleLoad(r *rand.Rand, contended bool) *ruleLoad {
 	return l
 }
 
-// ruleSetup returns the statements of the setup of the load of the rules:
-// the creation of its tables and indexes, and the insert of its first rows.
-// The rows of npTable at its hot keys have the values of u of their keys,
-// and the rows at the even keys have a child. Each tenant has hot rows in
-// apTable, numbered from 1, and the rows with a smaller amount have a child.
-// Each tenant has emRows rows in emTable.
-func (p *planner) ruleSetup() []Step {
-	l := p.rules
-	steps := make([]Step, 0, len(createRuleTables)+5)
+// ruleCreateSteps returns the DDL statements that create the tables and
+// indexes of the load of the rules.
+func ruleCreateSteps() []Step {
+	steps := make([]Step, 0, len(createRuleTables))
 	for _, sql := range createRuleTables {
 		steps = append(steps, Step{SQL: sql})
 	}
+	return steps
+}
+
+// ruleSharedSetup returns the DML statements that populate the shared tables
+// of the load of the rules.
+func (p *planner) ruleSharedSetup() []Step {
+	l := p.rules
 	var np, nc tuples
 	for i := range l.hot {
 		np.add(Int64Value(int64(i)), Int64Value(int64(i)), Int64Value(int64(i%2)), p.writer())
@@ -134,26 +136,35 @@ func (p *planner) ruleSetup() []Step {
 			nc.add(Int64Value(int64(i)), Int64Value(int64(i)), p.writer())
 		}
 	}
-	var ap, em tuples
-	for _, tn := range p.tenants {
-		for i := range l.hot {
-			ap.add(StringValue(tn), Int64Value(int64(startAmount-10*(i%2))), p.writer())
-		}
-		for i := range emRows {
-			m := NullValue()
-			if i > 0 {
-				m = Int64Value(int64((i - 1) / 2))
-			}
-			em.add(StringValue(tn), Int64Value(int64(i)), m, p.writer())
+	return []Step{
+		np.step("INSERT INTO " + npTable + " (id, u, c, w)"),
+		nc.step("INSERT INTO " + ncTable + " (id, p, w)"),
+	}
+}
+
+// ruleTenantSetup returns the DML statements that populate the tenant-owned
+// rule tables for tn.
+func (p *planner) ruleTenantSetup(_ string) []Step {
+	l := p.rules
+	var ap, ac, em tuples
+	for i := range l.hot {
+		ap.add(Int64Value(int64(startAmount-10*(i%2))), p.writer())
+		if i%2 == 1 {
+			ac.add(Int64Value(int64(i+1)), Int64Value(0), p.writer())
 		}
 	}
-	return append(steps,
-		np.step("INSERT INTO "+npTable+" (id, u, c, w)"),
-		nc.step("INSERT INTO "+ncTable+" (id, p, w)"),
-		ap.step("INSERT INTO "+apTable+" (g, n, w)"),
-		Step{SQL: "INSERT INTO " + acTable + " (g, p, k, w) SELECT x.g, x.id, 0, ? FROM " + apTable + " AS x WHERE x.n < ?", Params: []Value{p.writer(), Int64Value(startAmount)}},
-		em.step("INSERT INTO "+emTable+" (g, id, m, w)"),
-	)
+	for i := range emRows {
+		m := NullValue()
+		if i > 0 {
+			m = Int64Value(int64((i - 1) / 2))
+		}
+		em.add(Int64Value(int64(i)), m, p.writer())
+	}
+	return []Step{
+		ap.step("INSERT INTO " + apTable + " (n, w)"),
+		ac.step("INSERT INTO " + acTable + " (p, k, w)"),
+		em.step("INSERT INTO " + emTable + " (id, m, w)"),
+	}
 }
 
 // tuples are the rows of an INSERT ... VALUES whose values are parameters.
@@ -185,14 +196,14 @@ func (p *planner) ruleOp(rng *rand.Rand) txOp {
 	var op txOp
 	switch k := rng.IntN(100); {
 	case k < 25:
-		return txOp{method: MethodQuery, tenant: tn, steps: []Step{p.ruleRead(rng)}}
+		return txOp{method: MethodQuery, tenant: tn, steps: []Step{p.ruleRead(rng, tn, tn == "")}}
 	case k < 35:
-		steps := []Step{p.ruleRead(rng)}
+		steps := []Step{p.ruleRead(rng, tn, false)}
 		if rng.IntN(2) == 0 {
-			steps = append(steps, p.ruleRead(rng))
+			steps = append(steps, p.ruleRead(rng, tn, false))
 		}
 		if rng.IntN(3) > 0 {
-			steps = p.marked(steps)
+			steps = p.markedIn(tn, steps)
 		}
 		op = txOp{method: MethodExecuteTx, tenant: tn, steps: steps}
 	default:
@@ -202,7 +213,7 @@ func (p *planner) ruleOp(rng *rand.Rand) txOp {
 			ws, n := p.ruleWrite(rng, tn, row)
 			steps, row = append(steps, ws...), row+n
 		}
-		op = txOp{method: MethodExecuteTx, tenant: tn, steps: p.marked(steps)}
+		op = txOp{method: MethodExecuteTx, tenant: tn, steps: p.markedIn(tn, steps)}
 	}
 	if rng.IntN(100) < sameStatementsPercent {
 		op.method, op.rollback = MethodTransaction, rng.IntN(rollbackOneIn) == 0
@@ -263,7 +274,11 @@ func (p *planner) ruleWrite(rng *rand.Rand, tn string, row int) ([]Step, int) {
 		}
 		return ts.step("INSERT INTO " + name + " (" + columns + ")")
 	}
-	switch k := rng.IntN(100); {
+	choice := rng.IntN(46)
+	if tn != "" {
+		choice = 46 + rng.IntN(54)
+	}
+	switch k := choice; {
 	case k < 14:
 		id := p.newKey(row)
 		if rng.IntN(4) == 0 {
@@ -335,15 +350,22 @@ func (p *planner) ruleWrite(rng *rand.Rand, tn string, row int) ([]Step, int) {
 // links with paths, reads the children of each row with ARRAY(<query>) or
 // counts them, narrows its rows with IN (<query>), or narrows them with an
 // index or a unique constraint.
-func (p *planner) ruleRead(rng *rand.Rand) Step {
-	g := &queryGen{p: p, r: rng}
+func (p *planner) ruleRead(rng *rand.Rand, tn string, queryOnly bool) Step {
+	g := &queryGen{p: p, r: rng, tn: tn, queryOnly: queryOnly}
 	where := func(cond string, v Value) {
 		if rng.IntN(2) == 0 {
 			g.w(" WHERE ", cond)
 			g.v(v)
 		}
 	}
-	switch rng.IntN(10) {
+	choice := rng.IntN(10)
+	switch {
+	case tn != "":
+		choice = 4 + rng.IntN(6)
+	case !queryOnly:
+		choice = rng.IntN(4)
+	}
+	switch choice {
 	case 0:
 		g.w("SELECT c.id, c.p, c.p.u, c.p.c FROM ", ncTable, " AS c")
 		where("c.p = ", p.npHot(rng))

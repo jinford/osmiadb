@@ -110,24 +110,24 @@ func TestBatchesAndQueriesReadTheCommittedRows(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
+			resDDL := cl.execDDL(t, sqlStep(createAccounts))
+			if r := resDDL[0]; !proto.Equal(r, &osmiav1.StepResult{}) {
+				t.Errorf("the result of CREATE TABLE is %v, want the count 0 and no rows", r)
+			}
 			got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{
-				{Sql: createAccounts},
 				{
 					Sql:    "INSERT INTO accounts (id, owner, active) VALUES (?, ?, ?), (1, '" + markerSQLLiteral + "', ?)",
 					Params: []*osmiav1.Value{int64Value(2), stringValue(markerParameter), boolValue(true), nullValue()},
 				},
 				{Sql: "SELECT * FROM accounts"},
 			}})
-			if got.code != 0 || len(res.GetResults()) != 3 {
-				t.Fatalf("ExecuteTx = %v, want three results", got)
+			if got.code != 0 || len(res.GetResults()) != 2 {
+				t.Fatalf("ExecuteTx = %v, want two results", got)
 			}
-			if r := res.GetResults()[0]; !proto.Equal(r, &osmiav1.StepResult{}) {
-				t.Errorf("the result of CREATE TABLE is %v, want the count 0 and no rows", r)
-			}
-			if r := res.GetResults()[1]; !proto.Equal(r, &osmiav1.StepResult{Count: 2}) {
+			if r := res.GetResults()[0]; !proto.Equal(r, &osmiav1.StepResult{Count: 2}) {
 				t.Errorf("the result of INSERT is %v, want the count 2 and no rows", r)
 			}
-			r := res.GetResults()[2]
+			r := res.GetResults()[1]
 			if r.GetCount() != 2 {
 				t.Errorf("the result of SELECT has the count %d, want 2", r.GetCount())
 			}

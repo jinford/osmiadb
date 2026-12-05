@@ -5,6 +5,7 @@ classes {
   name: "query"
   title: "Query"
   rpcs: RPC_QUERY
+  rpcs: RPC_EXECUTE_TX
   rpcs: RPC_TRANSACTION
   tenant_id: true
   explain: true
@@ -12,6 +13,7 @@ classes {
 classes {
   name: "table_dml"
   title: "Table DML"
+  rpcs: RPC_EXECUTE_TX
   rpcs: RPC_TRANSACTION
   tenant_id: true
   explain: true
@@ -19,6 +21,7 @@ classes {
 classes {
   name: "stream_dml"
   title: "Stream and consumer operations (DML)"
+  rpcs: RPC_EXECUTE_TX
   rpcs: RPC_TRANSACTION
   tenant_id: true
   explain: true
@@ -26,12 +29,12 @@ classes {
 classes {
   name: "ddl"
   title: "DDL"
-  rpcs: RPC_TRANSACTION
+  rpcs: RPC_EXECUTE_TX
 }
 classes {
   name: "auth"
   title: "Authentication and privileges"
-  rpcs: RPC_TRANSACTION
+  rpcs: RPC_EXECUTE_TX
 }
 classes {
   name: "control"

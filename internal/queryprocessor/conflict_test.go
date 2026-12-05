@@ -48,7 +48,7 @@ func parseSteps(t testing.TB, steps []Step) []*syntax.Parsed {
 	t.Helper()
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
-		p, err := parse(s.SQL, len(s.Params), statements.RpcTransaction, tenant.ID{})
+		p, err := parse(s.SQL, len(s.Params), statements.RpcExecuteTx, tenant.ID{})
 		if err != nil {
 			t.Fatalf("parse %q: %v", s.SQL, err)
 		}
@@ -182,7 +182,8 @@ func TestAConflictNeedsAWriteIntoARangeThatTheTransactionRead(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l := newEnv(t, true).start(t, &fixedClock{t0})
-			batch(t, l, step("CREATE TABLE t (id INT64, name STRING, PRIMARY KEY (id))"), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO t (id, name) VALUES (1, 'a')"))
+			batch(t, l, step("CREATE TABLE t (id INT64, name STRING, PRIMARY KEY (id))"), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
+			batch(t, l, step("INSERT INTO t (id, name) VALUES (1, 'a')"))
 			a := begin(t, l)
 			runIn(t, a, c.a...)
 			batch(t, l, c.b...)
@@ -205,7 +206,8 @@ func TestAConflictNeedsAWriteIntoARangeThatTheTransactionRead(t *testing.T) {
 // again alone, on the state with the commit, and commits.
 func TestAConflictingBatchRunsAgainAlone(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	steps := []Step{step("SELECT * FROM t"), step("INSERT INTO u (id) VALUES (1)")}
 	a := begin(t, l)
 	if res := runIn(t, a, steps...); len(res[0].Rows) != 1 {
@@ -346,11 +348,12 @@ func TestACommitAfterAChangeOfTheCatalogIsBuiltAgain(t *testing.T) {
 		conflict bool
 	}{
 		{"a write of rows", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)")}, false},
-		{"a write of rows and a read of the name", []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)"), step("DROP TABLE IF EXISTS u")}, true},
+		{"a create of a table and a read of the name", []Step{step("CREATE TABLE v (id INT64, PRIMARY KEY (id))"), step("DROP TABLE IF EXISTS u")}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l := newEnv(t, true).start(t, &fixedClock{t0})
-			batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+			batch(t, l, step(createT))
+			batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 			a := begin(t, l)
 			runIn(t, a, c.steps...)
 			batch(t, l, step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
@@ -394,7 +397,8 @@ func TestACommitAfterAChangeOfTheCatalogIsBuiltAgain(t *testing.T) {
 func TestAQueryRunsWithoutTheAdjudicator(t *testing.T) {
 	e := newEnv(t, true)
 	l := e.start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	r := newReader(e.log, stateViews{e.machine.Views()}, (&fixedClock{t0}).Now, nil)
 	parsed, err := parse("SELECT * FROM t", 0, statements.RpcQuery, tenant.ID{})
 	if err != nil {

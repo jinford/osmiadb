@@ -199,28 +199,41 @@ func (m *purgeCostRun) fill() error {
 		return err
 	}
 	r := rand.New(rand.NewPCG(7, 8))
-	var steps []queryprocessor.Step
-	insert := func(g string, rows int) {
-		for k := range rows {
-			v := make([]byte, purgeCostValue)
-			for i := range v {
-				v[i] = byte('a' + r.IntN(26))
-			}
-			steps = append(steps, queryprocessor.Step{SQL: "INSERT INTO t (g, k, v) VALUES (?, ?, ?)", Params: []types.Value{types.StringValue(g), types.Int64Value(int64(k)), types.StringValue(string(v))}})
+	insert := func(g string, rows int) error {
+		tn, err := tenant.Parse(g, "the tenant")
+		if err != nil {
+			return err
 		}
+		const maxBatchRows = 200
+		for start := 0; start < rows; start += maxBatchRows {
+			end := min(start+maxBatchRows, rows)
+			steps := make([]queryprocessor.Step, 0, end-start)
+			for k := start; k < end; k++ {
+				v := make([]byte, purgeCostValue)
+				for i := range v {
+					v[i] = byte('a' + r.IntN(26))
+				}
+				steps = append(steps, queryprocessor.Step{SQL: "INSERT INTO t (k, v) VALUES (?, ?)", Params: []types.Value{types.Int64Value(int64(k)), types.StringValue(string(v))}})
+			}
+			if _, err := m.p.ExecuteTx(m.ctx, tn, steps, nil, nil); err != nil {
+				return fmt.Errorf("insert the rows of tenant %s: %w", g, err)
+			}
+		}
+		return nil
 	}
 	for i := 0; i <= purgeCostGaps; i++ {
 		if i > 0 {
-			insert(purgeGap(i), 1)
+			if err := insert(purgeGap(i), 1); err != nil {
+				return err
+			}
 		}
 		rows := purgeCostLargeRows
 		if i > purgeCostGaps/2 {
 			rows = purgeCostSmallRows
 		}
-		insert(purgeKept(i), rows)
-	}
-	if _, err := m.p.ExecuteTx(m.ctx, tenant.ID{}, steps, nil, nil); err != nil {
-		return fmt.Errorf("insert the rows: %w", err)
+		if err := insert(purgeKept(i), rows); err != nil {
+			return err
+		}
 	}
 	if err := m.flush(); err != nil {
 		return err
@@ -271,8 +284,12 @@ func (m *purgeCostRun) waitMerged() error {
 // purge runs PURGE TENANT for the tenant name, and waits until the storage
 // engine flushed the deletion.
 func (m *purgeCostRun) purge(name string) error {
-	if err := m.run("PURGE TENANT ?", types.StringValue(name)); err != nil {
+	tn, err := tenant.Parse(name, "the tenant")
+	if err != nil {
 		return err
+	}
+	if _, err := m.p.ExecuteTx(m.ctx, tn, []queryprocessor.Step{{SQL: "PURGE TENANT ?", Params: []types.Value{types.StringValue(name)}}}, nil, nil); err != nil {
+		return fmt.Errorf("PURGE TENANT %s: %w", name, err)
 	}
 	return m.flush()
 }

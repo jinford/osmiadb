@@ -22,7 +22,7 @@ func TestGeneratesAHandlerForEachStatement(t *testing.T) {
 		"= Kind{48} // KILL SESSION\n",
 		"\t{name: \"KILL SESSION\", class: Class{6}, hasCount: false},\n",
 		"\t{name: \"INSERT\", class: Class{2}, hasCount: true},\n",
-		"\t{title: \"Query\", rpcs: []Rpc{RpcQuery, RpcTransaction}, tenantID: true, explain: true},",
+		"\t{title: \"Query\", rpcs: []Rpc{RpcQuery, RpcExecuteTx, RpcTransaction}, tenantID: true, explain: true},",
 		"\t{title: \"Transaction control\", rpcs: []Rpc{}, tenantID: false, explain: false},",
 	} {
 		if !strings.Contains(src, line) {

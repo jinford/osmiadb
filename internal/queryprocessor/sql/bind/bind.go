@@ -78,6 +78,8 @@
 package bind
 
 import (
+	"fmt"
+
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
@@ -119,6 +121,9 @@ type Request struct {
 	// Tenant is the tenant ID of the transaction, or the zero ID when it
 	// has none.
 	Tenant tenant.ID
+	// Query is true for the Query RPC (read-only) and false for ExecuteTx
+	// and Transaction.
+	Query bool
 }
 
 // Statement is a statement after bind: *Select, *Explain, *Insert,
@@ -284,6 +289,7 @@ type binder struct {
 	catalog Catalog
 	params  []types.Type
 	tenant  tenant.ID
+	query   bool
 	// subqueries holds the subqueries of the statement so far, and paths
 	// its paths.
 	subqueries []*Subquery
@@ -300,7 +306,7 @@ type binder struct {
 // gives a type for each parameter of p. A statement of a kind that this
 // server does not run fails with UNIMPLEMENTED.
 func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
-	b := &binder{catalog: c, params: req.Params, tenant: req.Tenant}
+	b := &binder{catalog: c, params: req.Params, tenant: req.Tenant, query: req.Query}
 	return b.statement(p.Statement)
 }
 
@@ -330,16 +336,39 @@ func (b *binder) useTable(name *syntax.ObjectName) (Table, error) {
 	if err != nil {
 		return Table{}, err
 	}
+	full := schema + "." + name.Name.Name
+	if err := b.checkTableAccess(t, full); err != nil {
+		return Table{}, err
+	}
 	tn := b.tenant
 	if testport.Enabled && testport.Defect(defectIgnoresTenant) {
 		tn = tenant.ID{}
 	}
 	return Table{
-		Table:  access.Table{Def: t, Name: schema + "." + name.Name.Name, Tenant: tn}.Prepare(),
+		Table:  access.Table{Def: t, Name: full, Tenant: tn}.Prepare(),
 		Schema: schema,
 		Object: name.Name.Name,
 		As:     name.Name.Name,
 	}, nil
+}
+
+// checkTableAccess enforces single-shard table boundaries for non-DDL
+// statements: a request with a tenant ID accesses only TENANT BY tables, and
+// a transaction without a tenant ID accesses only shared tables. A Query
+// without a tenant ID reads both.
+func (b *binder) checkTableAccess(t *catalog.Table, full string) error {
+	if _, ok := b.tenant.Get(); ok {
+		if !t.HasTenant() {
+			//msgcheck:allow full is the qualified name of the table
+			return dberr.New(reasons.InvalidRequest, fmt.Sprintf("a request with a tenant ID cannot access the shared table %s; send it without a tenant ID", full))
+		}
+		return nil
+	}
+	if !b.query && t.HasTenant() {
+		//msgcheck:allow full is the qualified name of the table
+		return dberr.New(reasons.InvalidRequest, fmt.Sprintf("a transaction without a tenant ID cannot access the TENANT BY table %s; specify a tenant ID on the request or read it with Query", full))
+	}
+	return nil
 }
 
 // notBuilt returns the UNIMPLEMENTED error for a request that uses a feature

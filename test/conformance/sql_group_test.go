@@ -32,7 +32,8 @@ const (
 // DECIMAL(38, 0) in the row 1, and 1 in the row 2.
 func extremesTable(t *testing.T, cl *client) {
 	t.Helper()
-	cl.batch(t, sqlStep(createExtremes), sqlStep(insertExtremes, uint64Value(18446744073709551615), decimalValue(strings.Repeat("9", 38))))
+	cl.execDDL(t, sqlStep(createExtremes))
+	cl.batch(t, sqlStep(insertExtremes, uint64Value(18446744073709551615), decimalValue(strings.Repeat("9", 38))))
 }
 
 // queryCase is a query, the values of its parameters, and the columns and
@@ -69,7 +70,8 @@ func TestGroupByMakesOneRowForEachGroup(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createSales), sqlStep(insertSales))
+			cl.execDDL(t, sqlStep(createSales))
+			cl.batch(t, sqlStep(insertSales))
 			extremesTable(t, cl)
 			i, str, dec, f, null := int64Value, stringValue, decimalValue, float64Value, nullValue()
 			for _, q := range []queryCase{
@@ -210,7 +212,8 @@ func TestDistinctGivesEachRowOnce(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createSales), sqlStep(insertSales))
+			cl.execDDL(t, sqlStep(createSales))
+			cl.batch(t, sqlStep(insertSales))
 			i, str, b, null := int64Value, stringValue, boolValue, nullValue()
 			for _, q := range []queryCase{
 				{
@@ -295,7 +298,8 @@ func TestAGroupedQueryThatBreaksItsRulesFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createSales), sqlStep(insertSales))
+			cl.execDDL(t, sqlStep(createSales))
+			cl.batch(t, sqlStep(insertSales))
 			extremesTable(t, cl)
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
 			at := func(reason, sql, part string) failure {
@@ -370,7 +374,7 @@ func TestAGroupOverTheWorkingMemoryLimitFails(t *testing.T) {
 			bodies := []string{strings.Repeat("a", 30<<20), strings.Repeat("b", 30<<20), strings.Repeat("c", 30<<20)}
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createBlobs))
+			cl.execDDL(t, sqlStep(createBlobs))
 			for k, body := range bodies {
 				cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (?, ?)", int64Value(int64(k+1)), stringValue(body)))
 			}

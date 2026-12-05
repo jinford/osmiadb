@@ -119,9 +119,8 @@ func (g *Gen) Schema() *Schema {
 	return s
 }
 
-// Statements returns the statements that create the tables of s and insert
-// their rows.
-func (s *Schema) Statements() []string {
+// Create returns the DDL statements that create the tables of s.
+func (s *Schema) Create() []string {
 	var out []string
 	for _, tb := range s.tables {
 		defs := []string{"id INT64"}
@@ -133,6 +132,12 @@ func (s *Schema) Statements() []string {
 		}
 		out = append(out, "CREATE TABLE "+tb.name+" ("+strings.Join(defs, ", ")+", PRIMARY KEY (id))")
 	}
+	return out
+}
+
+// Insert returns the DML statements that insert the rows of s.
+func (s *Schema) Insert() []string {
+	var out []string
 	for _, tb := range s.tables {
 		if len(tb.rows) == 0 {
 			continue

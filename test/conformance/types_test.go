@@ -130,7 +130,8 @@ func TestAColumnOfEachTypeReturnsTheValuesOfItsParameters(t *testing.T) {
 				mapValue(),
 				nullValue(),
 			}
-			cl.batch(t, sqlStep(createEvery), sqlStep(insert, first...), sqlStep(insert, second...))
+			cl.execDDL(t, sqlStep(createEvery))
+			cl.batch(t, sqlStep(insert, first...), sqlStep(insert, second...))
 			want := []*osmiav1.Row{
 				values(
 					int64Value(1),
@@ -220,7 +221,8 @@ func TestAPrimaryKeyOfEachTypeKeepsTheOrderOfItsValues(t *testing.T) {
 				if returned == nil {
 					returned = kc.sent
 				}
-				steps := []*osmiav1.SqlStep{sqlStep("CREATE TABLE " + table + " (k " + kc.typ + ", n INT64, PRIMARY KEY (k))")}
+				cl.execDDL(t, sqlStep("CREATE TABLE "+table+" (k "+kc.typ+", n INT64, PRIMARY KEY (k))"))
+				var steps []*osmiav1.SqlStep
 				// The rows go in from the middle out, so that no order of the
 				// inserts is the order of the keys.
 				for _, j := range outOfOrder(len(kc.sent)) {
@@ -311,13 +313,13 @@ func TestTheLimitsAndTheRulesOfTheTypes(t *testing.T) {
 			} {
 				create := "CREATE TABLE limited (id INT64, c " + cs.typ + ", PRIMARY KEY (id))"
 				if cs.reason == "" {
-					cl.batch(t, sqlStep(create), sqlStep("DROP TABLE limited"))
+					cl.execDDL(t, sqlStep(create), sqlStep("DROP TABLE limited"))
 					continue
 				}
-				cl.fails(t, failure{code: cs.code, reason: cs.reason}, sqlStep(create))
+				cl.execDDLFails(t, failure{code: cs.code, reason: cs.reason}, sqlStep(create))
 			}
 			for _, typ := range []string{"JSON", "Array(INT64)", "Struct(a INT64)", "Map(STRING, INT64)"} {
-				cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}, sqlStep("CREATE TABLE keyed (k "+typ+", PRIMARY KEY (k))"))
+				cl.execDDLFails(t, failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}, sqlStep("CREATE TABLE keyed (k "+typ+", PRIMARY KEY (k))"))
 			}
 		},
 	})
@@ -352,7 +354,7 @@ func TestAParameterThatBreaksTheCheckOfItsTypeFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createEvery))
+			cl.execDDL(t, sqlStep(createEvery))
 			cl.batch(t, sqlStep(insertEvery, validEvery()...), sqlStep("DELETE FROM every"))
 			const invalid, outOfRange, mismatch = "INVALID_VALUE", "VALUE_OUT_OF_RANGE", "TYPE_MISMATCH"
 			deep := int64Value(1)
@@ -441,7 +443,7 @@ func TestAParameterOutsideTheRangeOfProtobufJSONFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createEvery))
+			cl.execDDL(t, sqlStep(createEvery))
 			checkParameter(t, cl, 8, timestampValue(253402300800, 0), "VALUE_OUT_OF_RANGE", "a TIMESTAMP after 9999")
 			checkParameter(t, cl, 8, timestampValue(0, -1), "INVALID_VALUE", "a TIMESTAMP with nanos out of range")
 			checkParameter(t, cl, 11, intervalValue(math.MaxInt64, 0), "VALUE_OUT_OF_RANGE", "an INTERVAL out of the range")

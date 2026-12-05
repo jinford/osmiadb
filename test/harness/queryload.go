@@ -44,20 +44,20 @@ func (p *planner) queryOp(rng *rand.Rand) txOp {
 	var op txOp
 	switch k := rng.IntN(100); {
 	case k < 25:
-		return txOp{method: MethodQuery, tenant: tn, steps: []Step{p.query(rng, tn)}}
+		return txOp{method: MethodQuery, tenant: tn, steps: []Step{p.query(rng, tn, tn == "")}}
 	case k < 40:
-		steps := []Step{p.query(rng, tn)}
+		steps := []Step{p.query(rng, tn, false)}
 		if rng.IntN(3) == 0 {
-			steps = append(steps, p.query(rng, tn))
+			steps = append(steps, p.query(rng, tn, false))
 		}
 		if rng.IntN(4) > 0 {
-			steps = p.marked(steps)
+			steps = p.markedIn(tn, steps)
 		}
 		op = txOp{method: MethodExecuteTx, tenant: tn, steps: steps}
 	case k < 65:
-		op = txOp{method: MethodExecuteTx, tenant: tn, steps: p.marked(append([]Step{p.query(rng, tn)}, p.writes(rng, tn)...))}
+		op = txOp{method: MethodExecuteTx, tenant: tn, steps: p.markedIn(tn, append([]Step{p.query(rng, tn, false)}, p.writes(rng, tn)...))}
 	default:
-		op = txOp{method: MethodExecuteTx, tenant: tn, steps: p.marked(p.queryWrites(rng, tn))}
+		op = txOp{method: MethodExecuteTx, tenant: tn, steps: p.markedIn(tn, p.queryWrites(rng, tn))}
 	}
 	if rng.IntN(100) < sameStatementsPercent {
 		op.method, op.rollback = MethodTransaction, rng.IntN(rollbackOneIn) == 0
@@ -68,11 +68,12 @@ func (p *planner) queryOp(rng *rand.Rand) txOp {
 // queryGen writes the text of a statement and its parameters, in the order
 // of the text.
 type queryGen struct {
-	p      *planner
-	r      *rand.Rand
-	tn     string
-	sql    strings.Builder
-	params []Value
+	p         *planner
+	r         *rand.Rand
+	tn        string
+	queryOnly bool
+	sql       strings.Builder
+	params    []Value
 }
 
 // w writes the texts.
@@ -91,25 +92,33 @@ func (g *queryGen) v(v Value) {
 // step returns the statement.
 func (g *queryGen) step() Step { return Step{SQL: g.sql.String(), Params: g.params} }
 
-// any returns a table of the data: in about three of four calls, a table
-// that the setup creates and no batch drops, so that most queries find
-// each of their tables.
+// any returns a table of the data scoped to the query: tenant tables when
+// g.tn is non-empty, shared tables when g.tn is "" inside a transaction, or
+// any table for a CROSS TENANT Query.
 func (g *queryGen) any() string {
-	names := g.p.all()
+	var names, permanent []string
+	switch {
+	case g.tn != "":
+		names = g.p.tenantTables
+		permanent = g.p.tenantTables[:setupTenantTables]
+	case !g.queryOnly:
+		names = slices.Concat(g.p.tables, g.p.dropped)
+		permanent = g.p.tables[:g.p.created]
+	default:
+		names = g.p.all()
+		permanent = slices.Concat(g.p.tables[:g.p.created], g.p.tenantTables[:setupTenantTables])
+	}
 	if g.r.IntN(4) > 0 {
-		names = slices.Concat(g.p.tables[:g.p.created], g.p.tenantTables[:setupTenantTables])
+		names = permanent
 	}
 	return names[g.r.IntN(len(names))]
 }
 
 // keyed returns a table of the data whose rows each have their own key for
-// the request: a table without a tenant column, or with a tenant ID, any
-// table.
+// the request: shared tables when g.tn is "", or tenant tables when g.tn is
+// non-empty.
 func (g *queryGen) keyed() string {
-	names := slices.Concat(g.p.tables, g.p.dropped)
-	if g.tn != "" {
-		names = append(names, g.p.tenantTables...)
-	}
+	names := g.p.tablesFor(g.tn)
 	return names[g.r.IntN(len(names))]
 }
 
@@ -159,8 +168,8 @@ func (g *queryGen) where(x string) {
 
 // query returns a query of the load in a request with the tenant ID tn, or
 // with none when tn is "".
-func (p *planner) query(rng *rand.Rand, tn string) Step {
-	g := &queryGen{p: p, r: rng, tn: tn}
+func (p *planner) query(rng *rand.Rand, tn string, queryOnly bool) Step {
+	g := &queryGen{p: p, r: rng, tn: tn, queryOnly: queryOnly}
 	switch rng.IntN(17) {
 	case 0:
 		// The value of a row of a second table, and the rows of the first
@@ -337,7 +346,7 @@ func (p *planner) queryWrites(rng *rand.Rand, tn string) []Step {
 	row := 0
 	for range 1 + rng.IntN(2) {
 		g := &queryGen{p: p, r: rng, tn: tn}
-		name := p.table(rng)
+		name := p.tableFor(rng, tn)
 		switch k := rng.IntN(100); {
 		case k < 35 && row < rowsPerBatch:
 			row += g.insertSelect(row)
@@ -424,7 +433,8 @@ func (g *queryGen) insertSelect(row int) int {
 	lo := int64(g.r.IntN(p.hot))
 	n := 1 + g.r.IntN(min(rowsPerBatch-row, p.hot-int(lo)))
 	base := int64(uniqueKeys) + (p.markers+1)*rowsPerBatch + int64(row) - lo
-	target := slices.Concat(p.tables, p.dropped)[g.r.IntN(len(p.tables)+len(p.dropped))]
+	tables := p.tablesFor(g.tn)
+	target := tables[g.r.IntN(len(tables))]
 	g.w("INSERT INTO ", target, " ", insertColumns, " SELECT ")
 	if g.r.IntN(3) == 0 {
 		g.v(Int64Value(base + lo))

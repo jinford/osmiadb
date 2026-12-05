@@ -66,7 +66,8 @@ func counterIs(t *testing.T, what string, got outcome, res *osmiav1.ExecuteTxRes
 func startCounter(t *testing.T, s *osmiaServer, e entryPoint) *client {
 	t.Helper()
 	cl := newClient(t, s, e)
-	cl.batch(t, sqlStep(createCounter), sqlStep("INSERT INTO counter (id, n) VALUES (1, 0)"))
+	cl.execDDL(t, sqlStep(createCounter))
+	cl.batch(t, sqlStep("INSERT INTO counter (id, n) VALUES (1, 0)"))
 	return cl
 }
 
@@ -83,6 +84,9 @@ func TestAResendWithARecordedKeyGetsTheFirstResponse(t *testing.T) {
 		sends:          batchOnly("a resend of an interactive transaction gets only the first commit, and the server does not compare its statements"),
 		run: func(t *testing.T, c combination) {
 			cl := startCounter(t, startIn(t, c.configuration), c.entryPoint)
+			cl.execDDL(t, sqlStep("CREATE TABLE tenant_counter (tenant_id STRING, id INT64, n INT64, PRIMARY KEY (id)) TENANT BY tenant_id"))
+			cl.batchIn(t, "acme", sqlStep("INSERT INTO tenant_counter (id, n) VALUES (1, 0)"))
+			cl.batchIn(t, "beta", sqlStep("INSERT INTO tenant_counter (id, n) VALUES (1, 0)"))
 			got, first := cl.executeTxResponse(t, keyedAdd("order-1", 0))
 			counterIs(t, "the first batch", got, first, 1, false)
 			got, again := cl.executeTxResponse(t, keyedAdd("order-1", 0))
@@ -98,10 +102,16 @@ func TestAResendWithARecordedKeyGetsTheFirstResponse(t *testing.T) {
 			longer := keyedAdd("order-1", 2*time.Hour)
 			wantError(t, "the request with another TTL", cl.executeTx(t, longer), connect.CodeFailedPrecondition, "IDEMPOTENCY_KEY_REUSED", nil)
 
-			ofTenant := keyedAdd("order-1", 0)
-			ofTenant.Tenant = "acme"
-			got, res := cl.executeTxResponse(t, ofTenant)
-			counterIs(t, "the request with a tenant ID", got, res, 2, false)
+			tenantAdd := func(tn string) *osmiav1.ExecuteTxRequest {
+				req := sqlBatch("UPDATE tenant_counter SET n = n + 1 WHERE id = 1", "SELECT n FROM tenant_counter WHERE id = 1")
+				req.Tenant = tn
+				req.IdempotencyKey = "order-tenant"
+				return req
+			}
+			got, res := cl.executeTxResponse(t, tenantAdd("acme"))
+			counterIs(t, "the request of tenant acme", got, res, 1, false)
+			got, res = cl.executeTxResponse(t, tenantAdd("beta"))
+			counterIs(t, "the request of tenant beta with the same key", got, res, 1, false)
 
 			// A batch that fails records nothing.
 			failing := keyedAdd("order-2", 0)
@@ -110,7 +120,7 @@ func TestAResendWithARecordedKeyGetsTheFirstResponse(t *testing.T) {
 			checkFailure(t, "a keyed batch that fails", cl.executeTx(t, failing), want)
 			checkFailure(t, "the resend of the batch that failed", cl.executeTx(t, failing), want)
 			got, res = cl.executeTxResponse(t, keyedAdd("order-2", 0))
-			counterIs(t, "another request with the key of the batch that failed", got, res, 3, false)
+			counterIs(t, "another request with the key of the batch that failed", got, res, 2, false)
 		},
 	})
 }
@@ -273,11 +283,8 @@ func TestTheRecordOfTheKeyCountsTowardTheWriteLimit(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			big := strings.Repeat("b", bigValueBytes)
-			setup := sqlSteps(createBig, createSmall, "INSERT INTO big (id, v) VALUES (1, ?)")
-			setup[2].Params = []*osmiav1.Value{stringValue(big)}
-			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: setup}); got.code != 0 {
-				t.Fatalf("ExecuteTx of the setup = %v, want a response", got)
-			}
+			cl.execDDL(t, sqlStep(createBig), sqlStep(createSmall))
+			cl.batch(t, &osmiav1.SqlStep{Sql: "INSERT INTO big (id, v) VALUES (1, ?)", Params: []*osmiav1.Value{stringValue(big)}})
 			req, _ := sizedResponse(t, big, responseMaxBytes)
 			req.IdempotencyKey = "k"
 			got := cl.executeTx(t, req)

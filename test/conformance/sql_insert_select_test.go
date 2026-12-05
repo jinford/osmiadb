@@ -29,7 +29,8 @@ var srcColumns = cols("id", "INT64", "name", "STRING", "n", "Nullable(INT64)")
 // copyTables creates the tables of this file with the rows of src.
 func copyTables(t *testing.T, cl *client) {
 	t.Helper()
-	cl.batch(t, sqlStep(createSrc), sqlStep(createDst), sqlStep(insertSrc))
+	cl.execDDL(t, sqlStep(createSrc), sqlStep(createDst))
+	cl.batch(t, sqlStep(insertSrc))
 }
 
 // offsetOf returns the metadata sqlOffset of the text part in the statement
@@ -137,7 +138,7 @@ func TestReturningGivesTheRowsThatTheStatementWrites(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createSrc))
+			cl.execDDL(t, sqlStep(createSrc))
 			i, str, null := int64Value, stringValue, nullValue()
 			idN := cols("id", "INT64", "n", "Nullable(INT64)")
 			for _, q := range []struct {
@@ -221,14 +222,14 @@ func TestInsertSelectWithATenantIDWritesTheRowsOfItsTenant(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createInvoices))
+			cl.execDDL(t, sqlStep(createInvoices))
 			cl.batchIn(t, "acme", sqlStep("INSERT INTO invoices (id, amount) VALUES (1, 100)"))
 			cl.batchIn(t, "beta", sqlStep("INSERT INTO invoices (id, amount) VALUES (2, 200)"))
 			r := cl.batchIn(t, "acme", sqlStep("INSERT INTO invoices (id, amount) SELECT id + 10, amount + 1 FROM invoices RETURNING tenant_id, id, amount"))[0]
 			i, str := int64Value, stringValue
 			checkResult(t, "INSERT ... SELECT with the tenant acme", r, cols("tenant_id", "STRING", "id", "INT64", "amount", "INT64"),
 				[]*osmiav1.Row{values(str("acme"), i(11), i(101))}, false)
-			cl.checkBoth(t, "SELECT * FROM invoices", nil, cols("tenant_id", "STRING", "id", "INT64", "amount", "INT64"), []*osmiav1.Row{
+			cl.checkQueryIn(t, "", "SELECT * FROM invoices", cols("tenant_id", "STRING", "id", "INT64", "amount", "INT64"), []*osmiav1.Row{
 				values(str("acme"), i(1), i(100)), values(str("beta"), i(2), i(200)), values(str("acme"), i(11), i(101)),
 			}, false)
 		},
@@ -310,13 +311,11 @@ func TestAnInsertSelectConflictsOnTheRangesOfItsQuery(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(
-				"CREATE TABLE t (id INT64, n INT64, PRIMARY KEY (id))",
-				"CREATE TABLE w (id INT64, n INT64, PRIMARY KEY (id))",
-				"INSERT INTO t (id, n) VALUES (1, 0)",
-			)); got.code != 0 {
-				t.Fatalf("the batch that creates the tables = %v, want its results", got)
-			}
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE t (id INT64, n INT64, PRIMARY KEY (id))"),
+				sqlStep("CREATE TABLE w (id INT64, n INT64, PRIMARY KEY (id))"),
+			)
+			cl.batch(t, sqlStep("INSERT INTO t (id, n) VALUES (1, 0)"))
 			wantW := func(rows ...[2]int64) func(t *testing.T, got outcome, res *osmiav1.ExecuteTxResponse) {
 				return func(t *testing.T, got outcome, res *osmiav1.ExecuteTxResponse) {
 					t.Helper()
@@ -404,7 +403,7 @@ func TestAnInsertSelectOrAReturningOverTheWorkingMemoryLimitFails(t *testing.T) 
 			}
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createBlobs), sqlStep("CREATE TABLE copies (id INT64, body STRING, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep(createBlobs), sqlStep("CREATE TABLE copies (id INT64, body STRING, PRIMARY KEY (id))"))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(body)))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, ?)", stringValue(body)))
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}

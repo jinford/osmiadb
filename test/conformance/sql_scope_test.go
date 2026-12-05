@@ -73,7 +73,7 @@ func TestSQLScopeSyntaxTheDBDoesNotHaveFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createAccounts))
+			cl.execDDL(t, sqlStep(createAccounts))
 			for _, f := range forms {
 				at := strings.Index(f.sql, f.at)
 				got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: sqlSteps("INSERT INTO accounts (id, owner, active) VALUES (1, 'a', NULL)", f.sql)})
@@ -137,9 +137,13 @@ func TestAReservedWordIsANameOnlyInQuotes(t *testing.T) {
 				// The CTE comes before the table of the same name, so that
 				// the name in FROM names only the CTE.
 				cl.checkBoth(t, "WITH "+q+" AS (SELECT 1 AS a) SELECT a AS "+q+" FROM "+q, nil, cols(n, "INT64"), one, false)
+				cl.execDDL(t,
+					sqlStep("CREATE TABLE "+q+" (a INT64, PRIMARY KEY (a))"),
+					sqlStep("CREATE TABLE c_"+n+" ("+q+" INT64, PRIMARY KEY ("+q+"))"),
+				)
 				cl.batch(t,
-					sqlStep("CREATE TABLE "+q+" (a INT64, PRIMARY KEY (a))"), sqlStep("INSERT INTO "+q+" (a) VALUES (1)"),
-					sqlStep("CREATE TABLE c_"+n+" ("+q+" INT64, PRIMARY KEY ("+q+"))"), sqlStep("INSERT INTO c_"+n+" ("+q+") VALUES (1)"),
+					sqlStep("INSERT INTO "+q+" (a) VALUES (1)"),
+					sqlStep("INSERT INTO c_"+n+" ("+q+") VALUES (1)"),
 				)
 				cl.checkBoth(t, "SELECT "+q+".a FROM "+q+" AS "+q, nil, cols("a", "INT64"), one, false)
 				cl.checkBoth(t, "SELECT x."+q+" FROM c_"+n+" AS x WHERE "+q+" = 1", nil, cols(n, "INT64"), one, false)
@@ -161,10 +165,12 @@ func TestAKeywordThatIsNotReservedIsAName(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
+			cl.execDDL(t,
 				sqlStep("CREATE TABLE emit (type INT64, stream STRING, tenant STRING, key INT64, values INT64, PRIMARY KEY (type))"),
-				sqlStep("INSERT INTO emit (type, stream, tenant, key, values) VALUES (1, 's', 't', 2, 3)"),
 				sqlStep("CREATE TABLE stream (consumer INT64, PRIMARY KEY (consumer))"),
+			)
+			cl.batch(t,
+				sqlStep("INSERT INTO emit (type, stream, tenant, key, values) VALUES (1, 's', 't', 2, 3)"),
 				sqlStep("INSERT INTO stream (consumer) VALUES (4)"),
 			)
 			cl.checkBoth(t, "SELECT emit.type, stream, tenant, key, values FROM emit WHERE key = 2", nil,
@@ -188,10 +194,8 @@ func TestFunctionAndTypeNamesMatchInAnyCase(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
-				sqlStep("create table cased (id int64, tags array(string), price Decimal(10, 2), note nullable(String), primary key (id))"),
-				sqlStep("insert into cased (id, tags, price, note) values (1, array['a'], 1.50, null)"),
-			)
+			cl.execDDL(t, sqlStep("create table cased (id int64, tags array(string), price Decimal(10, 2), note nullable(String), primary key (id))"))
+			cl.batch(t, sqlStep("insert into cased (id, tags, price, note) values (1, array['a'], 1.50, null)"))
 			cl.checkBoth(t, "SELECT * FROM cased", nil,
 				cols("id", "INT64", "tags", "Array(STRING)", "price", "DECIMAL(10, 2)", "note", "Nullable(STRING)"),
 				[]*osmiav1.Row{values(int64Value(1), arrayValue(stringValue("a")), decimalValue("1.50"), nullValue())}, false)
@@ -223,7 +227,8 @@ func TestASemicolonMayEndTheOneStatementOfAStep(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createAccounts+";"), sqlStep("INSERT INTO accounts (id, owner, active) VALUES (1, 'a', NULL) ; -- the end\n"))
+			cl.execDDL(t, sqlStep(createAccounts+";"))
+			cl.batch(t, sqlStep("INSERT INTO accounts (id, owner, active) VALUES (1, 'a', NULL) ; -- the end\n"))
 			row := []*osmiav1.Row{values(int64Value(1), stringValue("a"), nullValue())}
 			for _, sql := range []string{"SELECT * FROM accounts", "SELECT * FROM accounts;", "SELECT * FROM accounts ;\n", "SELECT * FROM accounts; /* the end */"} {
 				cl.checkBoth(t, sql, nil, accountsColumns, row, false)

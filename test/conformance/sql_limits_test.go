@@ -90,7 +90,7 @@ func TestARowOverTheSizeLimitFails(t *testing.T) {
 			over := at + "a"
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createBlobs))
+			cl.execDDL(t, sqlStep(createBlobs))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(at)))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, '')"), sqlStep("UPDATE blobs SET body = ? WHERE id = 2", stringValue(at)))
 
@@ -127,7 +127,7 @@ func TestASortOverTheWorkingMemoryLimitFails(t *testing.T) {
 			second := blobBody(t, tbl, 2, "b", statementMemoryMaxBytes-len(k1)-len(v1)-idsSize(1, 2), true)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createBlobs))
+			cl.execDDL(t, sqlStep(createBlobs))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(first)))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, ?)", stringValue(second)))
 
@@ -184,7 +184,7 @@ func TestTheRowsThatAStatementCollectsCountInTheWorkingMemory(t *testing.T) {
 			over := blobBody(t, tbl, 1, "v", statementMemoryMaxBytes-s1-len(k1)+1, false)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createBlobs))
+			cl.execDDL(t, sqlStep(createBlobs))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(first)))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, ?)", stringValue(second)))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (3, ?)", stringValue(third)))

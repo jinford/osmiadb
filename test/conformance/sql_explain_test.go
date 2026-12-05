@@ -232,16 +232,16 @@ func TestInAndIsNullNarrowTheRangesOfAConflict(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(
-				"CREATE TABLE t (id INT64, v INT64, PRIMARY KEY (id))",
-				"CREATE TABLE pairs (a INT64, b INT64, PRIMARY KEY (a, b))",
-				"CREATE TABLE gone (id INT64, PRIMARY KEY (id))",
-				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO t (id, v) VALUES (1, 0), (2, 0), (5, 0)",
-				"INSERT INTO pairs (a, b) VALUES (1, 1), (2, 2)",
-			)); got.code != 0 {
-				t.Fatalf("the batch that creates the tables = %v, want its results", got)
-			}
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE t (id INT64, v INT64, PRIMARY KEY (id))"),
+				sqlStep("CREATE TABLE pairs (a INT64, b INT64, PRIMARY KEY (a, b))"),
+				sqlStep("CREATE TABLE gone (id INT64, PRIMARY KEY (id))"),
+				sqlStep("CREATE TABLE log (id INT64, PRIMARY KEY (id))"),
+			)
+			cl.batch(t,
+				sqlStep("INSERT INTO t (id, v) VALUES (1, 0), (2, 0), (5, 0)"),
+				sqlStep("INSERT INTO pairs (a, b) VALUES (1, 1), (2, 2)"),
+			)
 			const (
 				byIn    = "SELECT id FROM t WHERE id IN (1, 2)"
 				byPairs = "SELECT a * 10 + b FROM pairs WHERE a IN (1, 2) AND b > 1"
@@ -344,16 +344,20 @@ func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 		r := newGenerator(t).r
 		g := rangegen.New(r)
 		tables := g.Tables()
-		setup := []*osmiav1.SqlStep{sqlStep("CREATE TABLE log (id INT64, PRIMARY KEY (id))")}
+		ddlSetup := []*osmiav1.SqlStep{sqlStep("CREATE TABLE log (id INT64, PRIMARY KEY (id))")}
+		var dmlSetup []*osmiav1.SqlStep
 		for _, tb := range tables {
 			for _, create := range tb.Create() {
-				setup = append(setup, sqlStep(create))
+				ddlSetup = append(ddlSetup, sqlStep(create))
 			}
 			for _, row := range g.Rows(tb) {
-				setup = append(setup, sqlStep(tb.Insert(row)))
+				dmlSetup = append(dmlSetup, sqlStep(tb.Insert(row)))
 			}
 		}
-		cl.batch(t, setup...)
+		cl.execDDL(t, ddlSetup...)
+		if len(dmlSetup) > 0 {
+			cl.batch(t, dmlSetup...)
+		}
 		log := int64(0)
 		for range generatedStatements {
 			st := g.Statement(tables)

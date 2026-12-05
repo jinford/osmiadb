@@ -42,7 +42,7 @@ func pathTables(t *testing.T, c combination) *client {
 	t.Helper()
 	s := startIn(t, c.configuration)
 	cl := newClient(t, s, c.entryPoint)
-	cl.batch(t, linkSteps(createPathTables...)...)
+	cl.execDDL(t, linkSteps(createPathTables...)...)
 	cl.batch(t, linkSteps(pathRows...)...)
 	return cl
 }
@@ -164,9 +164,14 @@ func TestAPathFailsWhenItCannotReadItsRow(t *testing.T) {
 				{"CREATE TABLE x (id INT64, c REF(customers), n STRING AS (c.name) STORED, PRIMARY KEY (id))", invalid},
 				{"DELETE FROM employees WHERE id IN (2, 3) RETURNING id, manager.name AS m", failure{code: connect.CodeFailedPrecondition, reason: "REFERENCE_VIOLATION", metadata: map[string]string{"table": "public.employees", "column": "manager"}}},
 			} {
+				if strings.HasPrefix(q.sql, "CREATE ") {
+					cl.execDDLFails(t, q.want, sqlStep(q.sql))
+					continue
+				}
 				cl.fails(t, q.want, sqlStep(q.sql))
 			}
-			cl.batch(t, sqlStep("CREATE TABLE x (id INT64, c REF(customers), CHECK (c.id > 0), PRIMARY KEY (id))"), sqlStep("INSERT INTO x (id, c) VALUES (1, 2)"))
+			cl.execDDL(t, sqlStep("CREATE TABLE x (id INT64, c REF(customers), CHECK (c.id > 0), PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO x (id, c) VALUES (1, 2)"))
 			cl.checkBoth(t, "SELECT e.id, e.manager.name AS m FROM employees AS e WHERE e.id = 3", nil, cols("id", "INT64", "m", "Nullable(STRING)"), []*osmiav1.Row{values(int64Value(3), stringValue("lee"))}, false)
 		},
 	})
@@ -330,7 +335,8 @@ func TestInAQueryNarrowsARead(t *testing.T) {
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			cl := pathTables(t, c)
-			cl.batch(t, sqlStep("CREATE TABLE keys (id INT64, v Nullable(INT64), PRIMARY KEY (id))"), sqlStep("INSERT INTO keys (id, v) VALUES (1, 10), (2, NULL), (3, 12), (4, 12)"))
+			cl.execDDL(t, sqlStep("CREATE TABLE keys (id INT64, v Nullable(INT64), PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO keys (id, v) VALUES (1, 10), (2, NULL), (3, 12), (4, 12)"))
 			rows := func(rs ...*osmiav1.Row) []*osmiav1.Row { return rs }
 			const narrowed = "SELECT l.line_no FROM invoice_lines AS l WHERE l.invoice IN (SELECT i.id FROM invoices AS i WHERE i.note IS NULL)"
 			for _, q := range []struct {
@@ -451,7 +457,7 @@ func TestAnArrayOfAQueryCountsInTheLimitsOfItsStatement(t *testing.T) {
 			// Two bodies of 30 MiB: one fits in an Array, and two do not.
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createBlobs))
+			cl.execDDL(t, sqlStep(createBlobs))
 			for k, body := range []string{strings.Repeat("a", 30<<20), strings.Repeat("b", 30<<20)} {
 				cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (?, ?)", int64Value(int64(k+1)), stringValue(body)))
 			}
@@ -527,15 +533,20 @@ func TestALinkNamesARowOfTheTenantOfItsRow(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, linkSteps(
+			cl.execDDL(t, linkSteps(
 				"CREATE TABLE customers (tenant_id STRING, id INT64, name STRING, PRIMARY KEY (id)) TENANT BY tenant_id",
 				"CREATE TABLE invoices (tenant_id STRING, id INT64, customer REF(customers), PRIMARY KEY (id)) TENANT BY tenant_id",
 				"CREATE TABLE lines (tenant_id STRING, invoice REF(invoices), n INT64, PRIMARY KEY (invoice, n)) TENANT BY tenant_id",
 			)...)
-			cl.batch(t, linkSteps(
-				"INSERT INTO customers (tenant_id, id, name) VALUES ('t1', 1, 'a1'), ('t2', 1, 'a2'), ('t2', 2, 'b2')",
-				"INSERT INTO invoices (tenant_id, id, customer) VALUES ('t1', 10, 1), ('t2', 10, 2), ('t2', 11, 1)",
-				"INSERT INTO lines (tenant_id, invoice, n) VALUES ('t1', 10, 1), ('t1', 10, 2), ('t2', 10, 1), ('t2', 11, 1)",
+			cl.batchIn(t, "t1", linkSteps(
+				"INSERT INTO customers (tenant_id, id, name) VALUES ('t1', 1, 'a1')",
+				"INSERT INTO invoices (tenant_id, id, customer) VALUES ('t1', 10, 1)",
+				"INSERT INTO lines (tenant_id, invoice, n) VALUES ('t1', 10, 1), ('t1', 10, 2)",
+			)...)
+			cl.batchIn(t, "t2", linkSteps(
+				"INSERT INTO customers (tenant_id, id, name) VALUES ('t2', 1, 'a2'), ('t2', 2, 'b2')",
+				"INSERT INTO invoices (tenant_id, id, customer) VALUES ('t2', 10, 2), ('t2', 11, 1)",
+				"INSERT INTO lines (tenant_id, invoice, n) VALUES ('t2', 10, 1), ('t2', 11, 1)",
 			)...)
 			i, s1 := int64Value, stringValue
 			for _, q := range []struct {
@@ -592,18 +603,17 @@ func TestALinkNamesARowOfTheTenantOfItsRow(t *testing.T) {
 					want:    []*osmiav1.Row{values(s1("t1"), i(10)), values(s1("t2"), i(11))},
 				},
 			} {
-				cl.checkBoth(t, q.sql, q.params, q.columns, q.want, false)
+				cl.checkQueryParamsIn(t, "", q.sql, q.params, q.columns, q.want, false)
 			}
 			cl.checkIn(t, "t2", "SELECT i.id, i.customer.name AS name, (SELECT count(*) FROM lines AS l WHERE l.invoice = i.id) AS n FROM invoices AS i",
 				cols("id", "INT64", "name", "STRING", "n", "Nullable(INT64)"), []*osmiav1.Row{values(i(10), s1("b2"), i(1)), values(i(11), s1("a2"), i(1))}, false)
-			// A key that a statement copies into a row of another tenant
-			// names the row of that tenant: last_insert_value gives the key,
-			// which equals the key of each tenant.
-			res := cl.batch(t,
-				sqlStep("INSERT INTO customers (tenant_id, id, name) SELECT 't1', c.id, 'b1' FROM customers AS c WHERE c.tenant_id = 't2' AND c.id = 2"),
+			// A key of one tenant equals the key of another tenant: last_insert_value
+			// returns the row of its own tenant alone.
+			res := cl.batchIn(t, "t1",
+				sqlStep("INSERT INTO customers (tenant_id, id, name) VALUES ('t1', 2, 'b1')"),
 				sqlStep("SELECT c.tenant_id, c.name FROM customers AS c WHERE c.id = last_insert_value(customers.id)"),
 			)
-			checkResult(t, "a SELECT of the key of the last insert", res[1], cols("tenant_id", "STRING", "name", "STRING"), []*osmiav1.Row{values(s1("t1"), s1("b1")), values(s1("t2"), s1("b2"))}, false)
+			checkResult(t, "a SELECT of the key of the last insert", res[1], cols("tenant_id", "STRING", "name", "STRING"), []*osmiav1.Row{values(s1("t1"), s1("b1"))}, false)
 		},
 	})
 }

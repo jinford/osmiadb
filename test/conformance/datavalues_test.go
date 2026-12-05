@@ -30,6 +30,10 @@ func callError(t *testing.T, cl *client, method string, step *osmiav1.SqlStep) w
 	t.Helper()
 	var err error
 	switch method {
+	case "ExecuteDDL":
+		var res *osmiav1.ExecuteTxResponse
+		res, err = cl.db.ExecuteTx(t.Context(), &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{step}})
+		record(t, "ExecuteTx", res, err)
 	case "ExecuteTx":
 		var res *osmiav1.ExecuteTxResponse
 		res, err = cl.send(t.Context(), &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{step}})
@@ -98,10 +102,8 @@ func TestMarkedDataValuesStayOutOfSQLErrorsAndLogs(t *testing.T) {
 			lit := "'" + markerSQLLiteral + "'"
 			str := stringValue(markerParameter)
 			num := int64Value(markerInteger)
-			cl.batch(t,
-				sqlStep(createMarked),
-				sqlStep("INSERT INTO marked (k, n, note) VALUES ("+lit+", "+markerIntegerSQL+", "+lit+"), (?, ?, ?)", str, num, str),
-			)
+			cl.execDDL(t, sqlStep(createMarked))
+			cl.batch(t, sqlStep("INSERT INTO marked (k, n, note) VALUES ("+lit+", "+markerIntegerSQL+", "+lit+"), (?, ?, ?)", str, num, str))
 
 			both := []string{"ExecuteTx", "Query"}
 			execOnly := []string{"ExecuteTx"}
@@ -198,7 +200,7 @@ func TestALongNameIsCutInTheError(t *testing.T) {
 				"CREATE TABLE long_constraint (k STRING, CONSTRAINT " + longName + " PRIMARY KEY (k))",
 			} {
 				what := "ExecuteTx of " + sql[:min(len(sql), 40)] + "..."
-				w := callError(t, cl, "ExecuteTx", sqlStep(sql))
+				w := callError(t, cl, "ExecuteDDL", sqlStep(sql))
 				if r := reasonOf(w); r != "INVALID_VALUE" {
 					t.Errorf("%s = %v %q %q, want INVALID_VALUE", what, w.code, r, w.message[:min(len(w.message), 200)])
 				}
