@@ -26,6 +26,9 @@ func RangeDeletionsLast(b *Batch) *Batch {
 	return out
 }
 
+// NewPoolWith allocates a Pool with the fixed values f for tests.
+func NewPoolWith(f base.Fixed) *Pool { return newPool(f) }
+
 // OpenWith opens a Store as Open does, with the fixed values f in place of
 // the fixed values of the memory budget when f is not nil. With stepped, the
 // owner goroutine runs steps only when Step of a SteppedStore asks for them.

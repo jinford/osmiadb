@@ -30,6 +30,7 @@ var _ File = (*disk.Reader)(nil)
 type Reader struct {
 	d      *disk.FS
 	f      File
+	store  uint32
 	name   base.FileName
 	blocks *cache.Cache
 
@@ -40,12 +41,12 @@ type Reader struct {
 }
 
 // Open reads the tail, the root, the filter, and the properties of the data
-// file f, whose name is name. tailChecksum is the checksum of the tail that
-// the manifest holds. blocks is the cache of the blocks below the root: a
-// cache.Cache with the budget 0 keeps no block. A failure breaks d, and Open
-// returns the first error of d.
-func Open(d *disk.FS, f File, name base.FileName, tailChecksum uint32, blocks *cache.Cache) (*Reader, error) {
-	r := &Reader{d: d, f: f, name: name, blocks: blocks}
+// file f, whose store id is store and whose name is name. tailChecksum is the
+// checksum of the tail that the manifest holds. blocks is the cache of the
+// blocks below the root: a cache.Cache with the budget 0 keeps no block. A
+// failure breaks d, and Open returns the first error of d.
+func Open(d *disk.FS, f File, store uint32, name base.FileName, tailChecksum uint32, blocks *cache.Cache) (*Reader, error) {
+	r := &Reader{d: d, f: f, store: store, name: name, blocks: blocks}
 	if err := r.open(tailChecksum); err != nil {
 		return nil, d.Fail(fmt.Errorf("open the data file %s: %w", name, err))
 	}
@@ -158,7 +159,7 @@ func (r *Reader) read(h block.Handle, bound uint64, kind uint8, check func([]byt
 		return cache.Handle{}, corrupted("a block of %d bytes at the offset %d does not end before its parent at %d", h.Size, h.Offset, bound)
 	}
 	// end checked that the block ends in the file, whose size is an int64.
-	return r.blocks.Get(cache.Key{File: r.name, Offset: int64(h.Offset), Kind: kind}, func() ([]byte, error) {
+	return r.blocks.Get(cache.Key{Store: r.store, File: r.name, Offset: int64(h.Offset), Kind: kind}, func() ([]byte, error) {
 		phys := make([]byte, h.Size)
 		if err := r.f.ReadAt(phys, int64(h.Offset)); err != nil {
 			return nil, err

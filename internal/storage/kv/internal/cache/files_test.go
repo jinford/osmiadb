@@ -425,3 +425,85 @@ func TestFileReadersOnManyGoroutines(t *testing.T) {
 	}
 	checkCount(t, f, cfs, 0)
 }
+
+func TestFilePoolBoundsOpenFilesAcrossStores(t *testing.T) {
+	const limit = 3
+	pool := NewFilePool(limit)
+
+	type storeEnv struct {
+		dir   string
+		cfs   *countFS
+		d     *disk.FS
+		files *Files
+		names []base.FileName
+		broke atomic.Bool
+	}
+	newStore := func(id uint32, dir string) *storeEnv {
+		cfs := &countFS{FS: vfs.NewMem()}
+		s := &storeEnv{dir: dir, cfs: cfs}
+		s.d = disk.New(cfs, func(error) { s.broke.Store(true) })
+		if err := s.d.Mkdir(dir); err != nil {
+			t.Fatal(err)
+		}
+		s.names = make([]base.FileName, 3)
+		for i := range s.names {
+			data := fileBytes(i) // identical file contents and FileNames across stores
+			s.names[i] = base.FileNameOf(base.DataFile, data)
+			w, err := s.d.Create(filepath.Join(dir, s.names[i].String()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Write(data); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.files = pool.Attach(id, s.d, dir)
+		return s
+	}
+
+	s1 := newStore(1, "s1")
+	s2 := newStore(2, "s2")
+	use(t, s1.files, s1.names, 0)
+	use(t, s1.files, s1.names, 1)
+	use(t, s2.files, s2.names, 0)
+	if pool.Count() != 3 || s1.files.Count() != 2 || s2.files.Count() != 1 {
+		t.Fatalf("counts = pool:%d s1:%d s2:%d, want 3, 2, 1", pool.Count(), s1.files.Count(), s2.files.Count())
+	}
+
+	// Opening on s2 must evict s1's oldest unused descriptor (s1.names[0]).
+	use(t, s2.files, s2.names, 1)
+	if pool.Count() != limit || s1.files.Count() != 1 || s2.files.Count() != 2 {
+		t.Fatalf("after eviction counts = pool:%d s1:%d s2:%d, want 3, 1, 2", pool.Count(), s1.files.Count(), s2.files.Count())
+	}
+	if !slices.Equal(s1.cfs.closed, []string{s1.names[0].String()}) {
+		t.Fatalf("s1 closed = %v, want [%s]", s1.cfs.closed, s1.names[0])
+	}
+
+	// Cross-store eviction close failure breaks only the evicted file's store.
+	s1.cfs.failClose = syscall.EIO
+	use(t, s2.files, s2.names, 2)
+	if !s1.broke.Load() {
+		t.Fatal("eviction close error did not break owning store s1")
+	}
+	if s2.broke.Load() || s2.d.Err() != nil {
+		t.Fatalf("eviction close error of s1 broke sibling store s2: %v", s2.d.Err())
+	}
+
+	// Closing s1 releases its descriptors without closing s2's open files.
+	s1.cfs.failClose = nil
+	if err := s1.files.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s1.files.Count() != 0 || pool.Count() != 3 || s2.files.Count() != 3 {
+		t.Fatalf("after s1.Close counts = pool:%d s1:%d s2:%d, want 3, 0, 3", pool.Count(), s1.files.Count(), s2.files.Count())
+	}
+	if err := pool.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if pool.Count() != 0 || s2.files.Count() != 0 {
+		t.Fatalf("after pool.Close counts = pool:%d s2:%d, want 0, 0", pool.Count(), s2.files.Count())
+	}
+}

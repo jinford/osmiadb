@@ -137,6 +137,24 @@
 // goroutine, which ends after OnBroken returns, so that OnBroken may call
 // Close.
 //
+// # Shared node resource pool
+//
+// Multiple EngineStore instances on a node may share a Pool via Options.Pool.
+// The Pool enforces the four node-wide KV resource limits across all attached
+// stores without multiplying by shard count: block_cache_size, open_files_max,
+// background_speed, and pinned_memtable_memory_max. Each store keeps its own
+// LSM structural limits (memtable_size, level0_runs_max, extra_slices_max,
+// write_buffer_range_deletions_max) and receives a unique store ID so cached
+// blocks from identical file names in different stores never alias. When total
+// in-memory pinned memtables across the Pool exceed pinned_memtable_memory_max,
+// the oldest in-memory pinned memtable across the Pool spills to its owning
+// store's temporary area, preserving snapshot isolation and per-store disk
+// failure boundaries. Pool.CacheBytes, Pool.OpenFiles, and
+// Pool.PinnedMemoryBytes report shared usage, and EngineStore.Close releases
+// that store's cached descriptors and pinned-memtable accounting. When
+// Options.Pool is nil, Open allocates an internal single-store Pool owned by
+// that EngineStore.
+//
 // The cache of blocks takes its size from the memory budget in the options,
 // as the fixed values say. The owner of the process decides the budget: the
 // Store reads no memory limit of the Go runtime, so that several Stores in one
