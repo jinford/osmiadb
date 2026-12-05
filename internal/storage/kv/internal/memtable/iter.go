@@ -30,6 +30,14 @@ func (it *Iter) Deletions() *Deletions { return it.dels }
 // First moves to the first item.
 func (it *Iter) First() bool { return it.SeekGE(it.bounds.Lower) }
 
+// Last moves to the last item.
+func (it *Iter) Last() bool {
+	if u, ok := it.bounds.Upper.Key(); ok {
+		return it.SeekLT(u)
+	}
+	return it.settleBack(it.r.seekLast())
+}
+
 // SeekGE moves to the first item whose key is not before key.
 func (it *Iter) SeekGE(key []byte) bool {
 	if bytes.Compare(key, it.bounds.Lower) < 0 {
@@ -38,12 +46,36 @@ func (it *Iter) SeekGE(key []byte) bool {
 	return it.settle(it.r.seek(key, math.MaxUint64))
 }
 
+// SeekLT moves to the last item whose key is before key.
+func (it *Iter) SeekLT(key []byte) bool {
+	if u, ok := it.bounds.Upper.Key(); ok && bytes.Compare(key, u) > 0 {
+		key = u
+	}
+	if bytes.Compare(key, it.bounds.Lower) <= 0 {
+		it.x, it.next, it.item = 0, 0, base.Item{}
+		return false
+	}
+	return it.settleBack(it.r.seekLT(key))
+}
+
 // Next moves to the next item.
 func (it *Iter) Next() bool {
 	if it.x == 0 {
 		return false
 	}
 	return it.settle(it.next)
+}
+
+// Prev moves to the previous item.
+func (it *Iter) Prev() bool {
+	if it.x == 0 {
+		return false
+	}
+	if bytes.Compare(it.item.Key, it.bounds.Lower) <= 0 {
+		it.x, it.next, it.item = 0, 0, base.Item{}
+		return false
+	}
+	return it.settleBack(it.r.seekLT(it.item.Key))
 }
 
 // settle moves to the first item at the node x or after it. x is the first
@@ -75,6 +107,31 @@ func (it *Iter) settle(x uint64) bool {
 		}
 		it.x, it.next, it.item = w, x, r.item(w)
 		return true
+	}
+	it.x, it.next, it.item = 0, 0, base.Item{}
+	return false
+}
+
+// settleBack moves to the last visible item at or before the key of x. x is
+// the last node of its key, or 0.
+func (it *Iter) settleBack(x uint64) bool {
+	r := &it.r
+	for x != 0 {
+		key := r.key(x)
+		if bytes.Compare(key, it.bounds.Lower) < 0 {
+			break
+		}
+		// Find the newest write of key with seq <= it.n. Because newer writes
+		// always insert before older writes of the same key, r.link(x, 0)
+		// remains the first node of a key after key.
+		w := r.seek(key, it.n)
+		if w != 0 && bytes.Equal(r.key(w), key) {
+			if s, ok := it.dels.Covering(key); !ok || s <= r.word(w, nodeSeq) {
+				it.x, it.next, it.item = w, r.link(x, 0), r.item(w)
+				return true
+			}
+		}
+		x = r.seekLT(key)
 	}
 	it.x, it.next, it.item = 0, 0, base.Item{}
 	return false

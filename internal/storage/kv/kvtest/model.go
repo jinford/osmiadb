@@ -88,6 +88,15 @@ func (m Model) Scan(lower, upper []byte) []Pair {
 	return out
 }
 
+// ScanReverse returns the pairs from lower up to upper, in the reverse order
+// of the keys. lower is in the range, and upper is not. A nil upper is after
+// every key.
+func (m Model) ScanReverse(lower, upper []byte) []Pair {
+	out := m.Scan(lower, upper)
+	slices.Reverse(out)
+	return out
+}
+
 // Applied returns the applied record, or nil when no batch had one.
 func (m Model) Applied() []byte { return m.applied }
 

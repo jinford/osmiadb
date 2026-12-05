@@ -145,6 +145,14 @@ func (c *instrumentedCursor) Scan(lower, upper []byte, fn func(key, value []byte
 	})
 }
 
+func (c *instrumentedCursor) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	c.s.scansCalled.Add(1)
+	return c.c.ScanReverse(lower, upper, func(key, value []byte) error {
+		c.s.keysScanned.Add(1)
+		return fn(key, value)
+	})
+}
+
 func (c *instrumentedCursor) Close() error { return c.c.Close() }
 
 type catchUpCall struct {

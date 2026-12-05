@@ -111,6 +111,17 @@ func (s *Snapshot) Scan(r base.Range, fn func(key, value []byte) error) error {
 	return s.e.scan(s, r, fn)
 }
 
+// ScanReverse calls fn with each key of r and its value, in the reverse order
+// of the keys. fn must not keep key or value after it returns. ScanReverse
+// stops at the first error of fn, and returns it.
+func (s *Snapshot) ScanReverse(r base.Range, fn func(key, value []byte) error) error {
+	if err := s.usable(); err != nil {
+		return err
+	}
+	defer s.e.readEnds(s.e.readStarts())
+	return s.e.scanReverse(s, r, fn)
+}
+
 // Close releases the snapshot. It removes the files that only the snapshot
 // kept, and the files of the moved memtables that only it held, before it
 // returns. After Close of the engine, it returns ErrClosed. A second Close
@@ -151,6 +162,20 @@ func (e *Engine) Scan(r base.Range, fn func(key, value []byte) error) error {
 		return err
 	}
 	err = s.Scan(r, fn)
+	if cerr := s.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// ScanReverse calls fn with each key of r and its value in a snapshot of now,
+// in the reverse order of the keys, as Snapshot.ScanReverse does.
+func (e *Engine) ScanReverse(r base.Range, fn func(key, value []byte) error) error {
+	s, err := e.View()
+	if err != nil {
+		return err
+	}
+	err = s.ScanReverse(r, fn)
 	if cerr := s.Close(); err == nil {
 		err = cerr
 	}

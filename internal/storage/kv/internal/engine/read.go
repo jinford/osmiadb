@@ -105,6 +105,36 @@ func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) erro
 	return w.walk(m, r.Upper)
 }
 
+// scanReverse calls fn with each key of r that the snapshot s reads, and its
+// value, in the reverse order of the keys.
+func (e *Engine) scanReverse(s *Snapshot, r base.Range, fn func(key, value []byte) error) (err error) {
+	if r.IsEmpty() {
+		return nil
+	}
+	var srcs []base.Iterator
+	defer func() {
+		for _, src := range srcs {
+			if cerr := src.Close(); err == nil {
+				err = cerr
+			}
+		}
+	}()
+	w := &walker{e: e, state: s.state, fn: fn}
+	srcs, w.dels = e.sources(s, r)
+	m := &merge{srcs: srcs, items: make([]base.Item, len(srcs)), rev: true}
+	for i, src := range srcs {
+		if src.Last() {
+			m.items[i] = src.Item()
+			m.h = append(m.h, i)
+			continue
+		}
+		if err := src.Err(); err != nil {
+			return err
+		}
+	}
+	return w.walkReverse(m, r.Lower)
+}
+
 // sources returns the sources of a walk of the snapshot s over the range r:
 // each memtable, from the newest, and each run, from the newest, with the
 // range deletions of each memtable in r. The caller closes the sources.
@@ -214,6 +244,64 @@ func (w *walker) walkMerged(m *merge, upper base.Upper) error {
 	return nil
 }
 
+// walkReverse calls fn with the items of the sources of m not before lower,
+// in the reverse order of their keys, from the items at which the sources in
+// its heap are, which m.items holds. A source that has an item before lower
+// stays at that item.
+func (w *walker) walkReverse(m *merge, lower []byte) error {
+	if len(m.h) == 1 {
+		i := m.h[0]
+		return w.walkOneReverse(i, m.srcs[i], lower)
+	}
+	return w.walkMergedReverse(m, lower)
+}
+
+// walkOneReverse calls fn with each item of src, the source i, not before
+// lower that has a value and that no newer range deletion hides, in reverse
+// key order, from the item at which src is.
+func (w *walker) walkOneReverse(i int, src base.Iterator, lower []byte) error {
+	for ok := true; ok; ok = src.Prev() {
+		it := src.Item()
+		if bytes.Compare(it.Key, lower) < 0 {
+			return nil
+		}
+		if err := w.emit(i, it); err != nil {
+			return err
+		}
+	}
+	return src.Err()
+}
+
+// walkMergedReverse calls fn with the newest item of each key of the sources
+// of m not before lower, in the reverse order of the keys, when it has a value
+// and no newer range deletion hides it.
+func (w *walker) walkMergedReverse(m *merge, lower []byte) error {
+	heap.Init(m)
+	var key []byte
+	for m.Len() > 0 && bytes.Compare(m.items[m.h[0]].Key, lower) >= 0 {
+		top := m.h[0]
+		if err := w.emit(top, m.items[top]); err != nil {
+			return err
+		}
+		// The item of each source is valid until the source moves, so the
+		// key stays in a buffer of its own while the sources move.
+		key = append(key[:0], m.items[top].Key...)
+		for m.Len() > 0 && bytes.Equal(m.items[m.h[0]].Key, key) {
+			i := m.h[0]
+			if m.srcs[i].Prev() {
+				m.items[i] = m.srcs[i].Item()
+				heap.Fix(m, 0)
+				continue
+			}
+			if err := m.srcs[i].Err(); err != nil {
+				return err
+			}
+			heap.Pop(m)
+		}
+	}
+	return nil
+}
+
 // emit calls fn with the key and the value of it, the item of the source i,
 // when it has a value and no newer range deletion hides it. The value of a
 // reference is read from its value file.
@@ -241,11 +329,13 @@ func (w *walker) emit(i int, it base.Item) error {
 
 // merge is a heap of the sources of a walk that are at an item, by the key
 // of the item, and then by the age of the source: srcs holds the sources
-// from the newest, so the smaller index wins.
+// from the newest, so the smaller index wins. When rev is true, keys are
+// ordered descending while the newer source still wins for equal keys.
 type merge struct {
 	srcs  []base.Iterator
 	items []base.Item // the item of each source
 	h     []int       // the indexes of the sources that are at an item
+	rev   bool
 }
 
 func (m *merge) Len() int { return len(m.h) }
@@ -253,6 +343,9 @@ func (m *merge) Len() int { return len(m.h) }
 func (m *merge) Less(a, b int) bool {
 	i, j := m.h[a], m.h[b]
 	if c := bytes.Compare(m.items[i].Key, m.items[j].Key); c != 0 {
+		if m.rev {
+			return c > 0
+		}
 		return c < 0
 	}
 	return i < j
@@ -279,6 +372,7 @@ type runIter struct {
 	// i is the index of the slice of it, and it walks that slice, or is nil.
 	i   int
 	it  *datafile.Iter
+	at  bool
 	err error
 }
 
@@ -287,10 +381,43 @@ var _ base.Iterator = (*runIter)(nil)
 // First moves to the first item.
 func (r *runIter) First() bool { return r.SeekGE(r.bounds.Lower) }
 
+// Last moves to the last item.
+func (r *runIter) Last() bool {
+	r.at = false
+	if r.err != nil || r.bounds.IsEmpty() {
+		return false
+	}
+	if u, ok := r.bounds.Upper.Key(); ok {
+		return r.SeekLT(u)
+	}
+	ss := r.run.Slices()
+	if len(ss) == 0 {
+		return false
+	}
+	i := len(ss) - 1
+	if r.it == nil || i != r.i {
+		r.i = i
+		return r.settleBack(nil, false)
+	}
+	if r.it.Last() {
+		r.at = true
+		return true
+	}
+	if err := r.it.Err(); err != nil {
+		return r.fail(err)
+	}
+	if r.startsAtLower() {
+		return false
+	}
+	r.i--
+	return r.settleBack(nil, false)
+}
+
 // SeekGE moves to the first item whose key is not before key. When key is
 // in the slice whose iterator is open, it seeks that iterator, which keeps
 // the blocks that it holds.
 func (r *runIter) SeekGE(key []byte) bool {
+	r.at = false
 	if r.err != nil {
 		return false
 	}
@@ -306,6 +433,7 @@ func (r *runIter) SeekGE(key []byte) bool {
 		return r.settle(key)
 	}
 	if r.it.SeekGE(key) {
+		r.at = true
 		return true
 	}
 	if err := r.it.Err(); err != nil {
@@ -318,16 +446,62 @@ func (r *runIter) SeekGE(key []byte) bool {
 	return r.settle(nil)
 }
 
+// SeekLT moves to the last item whose key is before key. When key is in the
+// slice whose iterator is open, it seeks that iterator, which keeps the blocks
+// that it holds.
+func (r *runIter) SeekLT(key []byte) bool {
+	r.at = false
+	if r.err != nil {
+		return false
+	}
+	if u, ok := r.bounds.Upper.Key(); ok && bytes.Compare(key, u) > 0 {
+		key = u
+	}
+	if bytes.Compare(key, r.bounds.Lower) <= 0 {
+		return false
+	}
+	// The lower bounds of the slices grow, so the slices that start before
+	// key are the first ones.
+	ss := r.run.Slices()
+	i := sort.Search(len(ss), func(i int) bool { return bytes.Compare(ss[i].Range.Lower, key) >= 0 }) - 1
+	if i < 0 {
+		return false
+	}
+	if r.it == nil || i != r.i {
+		r.i = i
+		return r.settleBack(key, true)
+	}
+	if r.it.SeekLT(key) {
+		r.at = true
+		return true
+	}
+	if err := r.it.Err(); err != nil {
+		return r.fail(err)
+	}
+	if r.startsAtLower() {
+		return false
+	}
+	r.i--
+	return r.settleBack(nil, false)
+}
+
 // SetUpper makes u the upper bound of the items of r, so that a walk to the
 // end of a range loads no block after it. The iterator is at no item until
 // the next seek.
 func (r *runIter) SetUpper(u base.Upper) {
-	r.bounds.Upper = u
+	r.SetBounds(base.Range{Lower: r.bounds.Lower, Upper: u})
+}
+
+// SetBounds makes bounds the range of the items of r, so that a walk loads no
+// block outside bounds. The iterator is at no item until the next seek.
+func (r *runIter) SetBounds(bounds base.Range) {
+	r.bounds = bounds
+	r.at = false
 	if r.it == nil || r.err != nil {
 		return
 	}
 	if rng, ok := intersect(r.run.Slices()[r.i].Range, r.bounds); ok {
-		r.it.SetUpper(rng.Upper)
+		r.it.SetBounds(rng)
 		return
 	}
 	if err := r.closeIter(); err != nil {
@@ -337,12 +511,13 @@ func (r *runIter) SetUpper(u base.Upper) {
 
 // Next moves to the next item.
 func (r *runIter) Next() bool {
-	if r.it == nil || r.err != nil {
+	if !r.at || r.it == nil || r.err != nil {
 		return false
 	}
 	if r.it.Next() {
 		return true
 	}
+	r.at = false
 	if err := r.it.Err(); err != nil {
 		return r.fail(err)
 	}
@@ -351,6 +526,25 @@ func (r *runIter) Next() bool {
 	}
 	r.i++
 	return r.settle(nil)
+}
+
+// Prev moves to the previous item.
+func (r *runIter) Prev() bool {
+	if !r.at || r.it == nil || r.err != nil {
+		return false
+	}
+	if r.it.Prev() {
+		return true
+	}
+	r.at = false
+	if err := r.it.Err(); err != nil {
+		return r.fail(err)
+	}
+	if r.startsAtLower() {
+		return false
+	}
+	r.i--
+	return r.settleBack(nil, false)
 }
 
 // endsAtUpper reports whether the slice i ends after the upper bound of r.
@@ -361,9 +555,17 @@ func (r *runIter) endsAtUpper() bool {
 	return base.CompareUpper(r.bounds.Upper, r.run.Slices()[r.i].Range.Upper) < 0
 }
 
+// startsAtLower reports whether the slice i starts at or before the lower
+// bound of r. Then every slice before it ends at or before the lower bound,
+// so r keeps the iterator, and the blocks that it holds, for a later seek.
+func (r *runIter) startsAtLower() bool {
+	return bytes.Compare(r.run.Slices()[r.i].Range.Lower, r.bounds.Lower) <= 0
+}
+
 // settle opens the slice i, and the slices after it, until one of them has
 // an item in bounds not before key. A nil key is the start of the slice.
 func (r *runIter) settle(key []byte) bool {
+	r.at = false
 	ss := r.run.Slices()
 	for ; r.i < len(ss); r.i++ {
 		// The slices from i on end after the key, so a slice with no key
@@ -392,6 +594,7 @@ func (r *runIter) settle(key []byte) bool {
 			at = r.it.SeekGE(key)
 		}
 		if at {
+			r.at = true
 			return true
 		}
 		if err := r.it.Err(); err != nil {
@@ -408,8 +611,59 @@ func (r *runIter) settle(key []byte) bool {
 	return false
 }
 
+// settleBack opens the slice i, and the slices before it, until one of them
+// has an item in bounds before key (or the last item in bounds when hasKey is
+// false).
+func (r *runIter) settleBack(key []byte, hasKey bool) bool {
+	r.at = false
+	ss := r.run.Slices()
+	for ; r.i >= 0; r.i-- {
+		// The slices up to i start before key, so a slice with no key in
+		// bounds ends at the lower bound or before it, as each slice before it
+		// does.
+		rng, ok := intersect(ss[r.i].Range, r.bounds)
+		if !ok {
+			break
+		}
+		if err := r.closeIter(); err != nil {
+			return r.fail(err)
+		}
+		f, ok := r.run.File(ss[r.i].File)
+		if !ok {
+			return r.fail(r.e.fs.Fail(fmt.Errorf("a slice of a run shows the data file %s, which the run does not hold", ss[r.i].File)))
+		}
+		rd, err := r.e.reader(f)
+		if err != nil {
+			return r.fail(err)
+		}
+		r.it = rd.Iter(rng)
+		var at bool
+		if !hasKey {
+			at = r.it.Last()
+		} else {
+			at = r.it.SeekLT(key)
+		}
+		if at {
+			r.at = true
+			return true
+		}
+		if err := r.it.Err(); err != nil {
+			return r.fail(err)
+		}
+		if r.startsAtLower() {
+			return false
+		}
+		hasKey = false
+	}
+	if err := r.closeIter(); err != nil {
+		return r.fail(err)
+	}
+	return false
+}
+
 // closeIter closes the iterator of the slice, when there is one.
 func (r *runIter) closeIter() error {
+	r.at = false
 	if r.it == nil {
 		return nil
 	}

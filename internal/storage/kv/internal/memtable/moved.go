@@ -403,6 +403,18 @@ func (it *MovedIter) Deletions() *Deletions { return it.dels }
 // First moves to the first item.
 func (it *MovedIter) First() bool { return it.SeekGE(it.bounds.Lower) }
 
+// Last moves to the last item.
+func (it *MovedIter) Last() bool {
+	it.at = false
+	if it.err != nil {
+		return false
+	}
+	if it.bounds.IsEmpty() {
+		return false
+	}
+	return it.settleBack(it.under.Last())
+}
+
 // SeekGE moves to the first item whose key is not before key.
 func (it *MovedIter) SeekGE(key []byte) bool {
 	it.at = false
@@ -416,6 +428,22 @@ func (it *MovedIter) SeekGE(key []byte) bool {
 	return it.settle(it.under.SeekGE(it.scratch))
 }
 
+// SeekLT moves to the last item whose key is before key.
+func (it *MovedIter) SeekLT(key []byte) bool {
+	it.at = false
+	if it.err != nil {
+		return false
+	}
+	if u, ok := it.bounds.Upper.Key(); ok && bytes.Compare(key, u) > 0 {
+		key = u
+	}
+	if bytes.Compare(key, it.bounds.Lower) <= 0 {
+		return false
+	}
+	it.scratch = appendWritePrefix(it.scratch[:0], key)
+	return it.settleBack(it.under.SeekLT(it.scratch))
+}
+
 // Next moves to the next item.
 func (it *MovedIter) Next() bool {
 	if !it.at {
@@ -423,6 +451,19 @@ func (it *MovedIter) Next() bool {
 	}
 	it.at = false
 	return it.settle(it.skipKey())
+}
+
+// Prev moves to the previous item.
+func (it *MovedIter) Prev() bool {
+	if !it.at {
+		return false
+	}
+	it.at = false
+	if bytes.Compare(it.key, it.bounds.Lower) <= 0 {
+		return false
+	}
+	it.scratch = appendWritePrefix(it.scratch[:0], it.key)
+	return it.settleBack(it.under.SeekLT(it.scratch))
 }
 
 // skipKey moves the items past the writes of the key of the item, and
@@ -464,6 +505,64 @@ func (it *MovedIter) settle(ok bool) bool {
 		it.key = append(it.key[:0], k...)
 		if s, hidden := it.dels.Covering(k); hidden && s > seq {
 			ok = it.skipKey() // a newer range deletion hides the write
+			continue
+		}
+		it.item = base.Item{Key: it.key, Kind: w.Kind}
+		if w.Kind == base.KindValue {
+			it.item.Value = w.Value
+		}
+		it.at = true
+		return true
+	}
+	if err := it.under.Err(); err != nil {
+		return it.fail(err)
+	}
+	return false
+}
+
+// settleBack moves to the last visible item at or before the key of the
+// current write of it.under. ok reports whether it.under is at a write.
+func (it *MovedIter) settleBack(ok bool) bool {
+	for ok {
+		w := it.under.Item()
+		k, seq, err := decodeWriteKey(it.scratch[:0], w.Key)
+		if err == nil {
+			err = checkWrite(w)
+		}
+		if err != nil {
+			return it.fail(err)
+		}
+		it.key = append(it.key[:0], k...)
+		// Writes of a key are stored in descending seq order, so the write at
+		// which SeekLT or Last landed has the smallest seq for it.key. If it is
+		// newer than it.n, no write of it.key is visible.
+		if seq > it.n {
+			it.scratch = appendWritePrefix(it.scratch[:0], it.key)
+			ok = it.under.SeekLT(it.scratch)
+			continue
+		}
+		// Seek to the newest write of it.key with seq <= it.n.
+		it.scratch = appendWriteKey(it.scratch[:0], it.key, it.n)
+		if !it.under.SeekGE(it.scratch) {
+			if err := it.under.Err(); err != nil {
+				return it.fail(err)
+			}
+			return it.fail(corrupted("a moved memtable lost a visible write while seeking backward"))
+		}
+		w = it.under.Item()
+		k2, seq2, err := decodeWriteKey(it.scratch[:0], w.Key)
+		if err == nil {
+			err = checkWrite(w)
+		}
+		if err != nil {
+			return it.fail(err)
+		}
+		if !bytes.Equal(k2, it.key) || seq2 > it.n {
+			return it.fail(corrupted("a moved memtable write is out of order while seeking backward"))
+		}
+		if s, hidden := it.dels.Covering(it.key); hidden && s > seq2 {
+			it.scratch = appendWritePrefix(it.scratch[:0], it.key)
+			ok = it.under.SeekLT(it.scratch)
 			continue
 		}
 		it.item = base.Item{Key: it.key, Kind: w.Kind}

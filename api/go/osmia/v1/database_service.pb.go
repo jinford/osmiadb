@@ -656,8 +656,10 @@ type QueryRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Sql           string                 `protobuf:"bytes,1,opt,name=sql,proto3" json:"sql,omitempty"`
 	Params        []*Value               `protobuf:"bytes,2,rep,name=params,proto3" json:"params,omitempty"`
-	Tenant        string                 `protobuf:"bytes,3,opt,name=tenant,proto3" json:"tenant,omitempty"` // If omitted, the read does not specify a tenant ID.
-	Tag           string                 `protobuf:"bytes,4,opt,name=tag,proto3" json:"tag,omitempty"`       // Optional. A name that identifies the operation.
+	Tenant        string                 `protobuf:"bytes,3,opt,name=tenant,proto3" json:"tenant,omitempty"`                        // If omitted, the read does not specify a tenant ID.
+	Tag           string                 `protobuf:"bytes,4,opt,name=tag,proto3" json:"tag,omitempty"`                              // Optional. A name that identifies the operation.
+	PageSize      uint32                 `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`   // Optional. The maximum number of rows in one page. 0 disables pagination.
+	PageToken     string                 `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"` // Optional. An opaque token from a previous page response.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -720,10 +722,26 @@ func (x *QueryRequest) GetTag() string {
 	return ""
 }
 
+func (x *QueryRequest) GetPageSize() uint32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *QueryRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
 type QueryResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Columns       []*Column              `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"` // Only the first response frame has it.
 	Rows          []*Row                 `protobuf:"bytes,2,rep,name=rows,proto3" json:"rows,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,3,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"` // Set on the last response frame when more rows may follow.
+	PrevPageToken string                 `protobuf:"bytes,4,opt,name=prev_page_token,json=prevPageToken,proto3" json:"prev_page_token,omitempty"` // Set on the last response frame when a previous page can be requested.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -770,6 +788,20 @@ func (x *QueryResponse) GetRows() []*Row {
 		return x.Rows
 	}
 	return nil
+}
+
+func (x *QueryResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *QueryResponse) GetPrevPageToken() string {
+	if x != nil {
+		return x.PrevPageToken
+	}
+	return ""
 }
 
 type TransactionRequest struct {
@@ -1325,6 +1357,8 @@ type SqlStep struct {
 	Params []*Value               `protobuf:"bytes,2,rep,name=params,proto3" json:"params,omitempty"`
 	// If the count of the statement does not meet the condition, the whole transaction aborts.
 	Assert        *Assertion `protobuf:"bytes,3,opt,name=assert,proto3" json:"assert,omitempty"`
+	PageSize      uint32     `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`   // Optional. The maximum number of rows in one page. 0 disables pagination.
+	PageToken     string     `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"` // Optional. An opaque token from a previous page response.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1378,6 +1412,20 @@ func (x *SqlStep) GetAssert() *Assertion {
 		return x.Assert
 	}
 	return nil
+}
+
+func (x *SqlStep) GetPageSize() uint32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *SqlStep) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
 }
 
 // A condition on the count of a statement.
@@ -1549,8 +1597,10 @@ func (x *ExecuteTxResponse) GetAppends() []*AppendResult {
 
 type StepResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Count         uint64                 `protobuf:"varint,1,opt,name=count,proto3" json:"count,omitempty"` // The count of the statement.
-	Rows          *ResultSet             `protobuf:"bytes,2,opt,name=rows,proto3" json:"rows,omitempty"`    // The rows that the statement returned. Empty if there are none.
+	Count         uint64                 `protobuf:"varint,1,opt,name=count,proto3" json:"count,omitempty"`                                       // The count of the statement.
+	Rows          *ResultSet             `protobuf:"bytes,2,opt,name=rows,proto3" json:"rows,omitempty"`                                          // The rows that the statement returned. Empty if there are none.
+	NextPageToken string                 `protobuf:"bytes,3,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"` // Set when more rows may follow.
+	PrevPageToken string                 `protobuf:"bytes,4,opt,name=prev_page_token,json=prevPageToken,proto3" json:"prev_page_token,omitempty"` // Set when a previous page can be requested.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1597,6 +1647,20 @@ func (x *StepResult) GetRows() *ResultSet {
 		return x.Rows
 	}
 	return nil
+}
+
+func (x *StepResult) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *StepResult) GetPrevPageToken() string {
+	if x != nil {
+		return x.PrevPageToken
+	}
+	return ""
 }
 
 type ResultSet struct {
@@ -3164,15 +3228,20 @@ const file_osmia_v1_database_service_proto_rawDesc = "" +
 	"\aentries\x18\x01 \x03(\v2\x12.osmia.v1.MapEntryR\aentries\"T\n" +
 	"\bMapEntry\x12!\n" +
 	"\x03key\x18\x01 \x01(\v2\x0f.osmia.v1.ValueR\x03key\x12%\n" +
-	"\x05value\x18\x02 \x01(\v2\x0f.osmia.v1.ValueR\x05value\"s\n" +
+	"\x05value\x18\x02 \x01(\v2\x0f.osmia.v1.ValueR\x05value\"\xaf\x01\n" +
 	"\fQueryRequest\x12\x10\n" +
 	"\x03sql\x18\x01 \x01(\tR\x03sql\x12'\n" +
 	"\x06params\x18\x02 \x03(\v2\x0f.osmia.v1.ValueR\x06params\x12\x16\n" +
 	"\x06tenant\x18\x03 \x01(\tR\x06tenant\x12\x10\n" +
-	"\x03tag\x18\x04 \x01(\tR\x03tag\"^\n" +
+	"\x03tag\x18\x04 \x01(\tR\x03tag\x12\x1b\n" +
+	"\tpage_size\x18\x05 \x01(\rR\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x06 \x01(\tR\tpageToken\"\xae\x01\n" +
 	"\rQueryResponse\x12*\n" +
 	"\acolumns\x18\x01 \x03(\v2\x10.osmia.v1.ColumnR\acolumns\x12!\n" +
-	"\x04rows\x18\x02 \x03(\v2\r.osmia.v1.RowR\x04rows\"\xda\x01\n" +
+	"\x04rows\x18\x02 \x03(\v2\r.osmia.v1.RowR\x04rows\x12&\n" +
+	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken\x12&\n" +
+	"\x0fprev_page_token\x18\x04 \x01(\tR\rprevPageToken\"\xda\x01\n" +
 	"\x12TransactionRequest\x12)\n" +
 	"\x05begin\x18\x01 \x01(\v2\x11.osmia.v1.BeginTxH\x00R\x05begin\x12-\n" +
 	"\aexecute\x18\x02 \x01(\v2\x11.osmia.v1.SqlStepH\x00R\aexecute\x12,\n" +
@@ -3207,11 +3276,14 @@ const file_osmia_v1_database_service_proto_rawDesc = "" +
 	"\vsettlements\x18\x05 \x03(\v2\x14.osmia.v1.SettlementR\vsettlements\x12\x16\n" +
 	"\x06tenant\x18\x06 \x01(\tR\x06tenant\x12\x10\n" +
 	"\x03tag\x18\a \x01(\tR\x03tag\x12/\n" +
-	"\aappends\x18\b \x03(\v2\x15.osmia.v1.AppendBatchR\aappends\"q\n" +
+	"\aappends\x18\b \x03(\v2\x15.osmia.v1.AppendBatchR\aappends\"\xad\x01\n" +
 	"\aSqlStep\x12\x10\n" +
 	"\x03sql\x18\x01 \x01(\tR\x03sql\x12'\n" +
 	"\x06params\x18\x02 \x03(\v2\x0f.osmia.v1.ValueR\x06params\x12+\n" +
-	"\x06assert\x18\x03 \x01(\v2\x13.osmia.v1.AssertionR\x06assert\"s\n" +
+	"\x06assert\x18\x03 \x01(\v2\x13.osmia.v1.AssertionR\x06assert\x12\x1b\n" +
+	"\tpage_size\x18\x04 \x01(\rR\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\"s\n" +
 	"\tAssertion\x12\x1b\n" +
 	"\bcount_eq\x18\x01 \x01(\x04H\x00R\acountEq\x12\x1d\n" +
 	"\tcount_min\x18\x02 \x01(\x04H\x00R\bcountMin\x12\x1d\n" +
@@ -3221,11 +3293,13 @@ const file_osmia_v1_database_service_proto_rawDesc = "" +
 	"\aresults\x18\x01 \x03(\v2\x14.osmia.v1.StepResultR\aresults\x12*\n" +
 	"\x05emits\x18\x02 \x03(\v2\x14.osmia.v1.EmitResultR\x05emits\x12\x1a\n" +
 	"\breplayed\x18\x03 \x01(\bR\breplayed\x120\n" +
-	"\aappends\x18\x04 \x03(\v2\x16.osmia.v1.AppendResultR\aappends\"K\n" +
+	"\aappends\x18\x04 \x03(\v2\x16.osmia.v1.AppendResultR\aappends\"\x9b\x01\n" +
 	"\n" +
 	"StepResult\x12\x14\n" +
 	"\x05count\x18\x01 \x01(\x04R\x05count\x12'\n" +
-	"\x04rows\x18\x02 \x01(\v2\x13.osmia.v1.ResultSetR\x04rows\"Z\n" +
+	"\x04rows\x18\x02 \x01(\v2\x13.osmia.v1.ResultSetR\x04rows\x12&\n" +
+	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken\x12&\n" +
+	"\x0fprev_page_token\x18\x04 \x01(\tR\rprevPageToken\"Z\n" +
 	"\tResultSet\x12*\n" +
 	"\acolumns\x18\x01 \x03(\v2\x10.osmia.v1.ColumnR\acolumns\x12!\n" +
 	"\x04rows\x18\x02 \x03(\v2\r.osmia.v1.RowR\x04rows\"0\n" +

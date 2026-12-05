@@ -235,6 +235,39 @@ func checkWalk(r reads, want []base.Item, rng base.Range, seek []byte) error {
 	return nil
 }
 
+// checkWalkReverse walks rng backward from seek (or Last when !hasSeek), and
+// checks the items against the reverse of the sorted list want.
+func checkWalkReverse(r reads, want []base.Item, rng base.Range, seek []byte, hasSeek bool) error {
+	it := r.Iter(rng)
+	var ok bool
+	if !hasSeek {
+		ok = it.Last()
+	} else {
+		ok = it.SeekLT(seek)
+	}
+	exp := inRange(want, rng)
+	if hasSeek {
+		exp = slices.DeleteFunc(exp, func(it base.Item) bool { return bytes.Compare(it.Key, seek) >= 0 })
+	}
+	slices.Reverse(exp)
+	var n int
+	for ; ok; ok = it.Prev() {
+		got := it.Item()
+		if n >= len(exp) || !sameItem(got, exp[n]) {
+			_ = it.Close()
+			return fmt.Errorf("the item %d of the reverse walk of %v from %q (%t) is %+v, want the %d items %+v", n, rng, seek, hasSeek, got, len(exp), exp)
+		}
+		n++
+	}
+	if err := it.Close(); err != nil {
+		return err
+	}
+	if n != len(exp) {
+		return fmt.Errorf("the reverse walk of %v from %q (%t) has %d items, want %d", rng, seek, hasSeek, n, len(exp))
+	}
+	return nil
+}
+
 // readChecks returns each read of the tests for the items want, as a
 // function that returns what differs.
 func readChecks(want []base.Item, rng *rand.Rand) []func(r reads) error {
@@ -243,9 +276,10 @@ func readChecks(want []base.Item, rng *rand.Rand) []func(r reads) error {
 	for _, k := range keys {
 		checks = append(checks, func(r reads) error { return checkGet(r, want, k) })
 	}
-	checks = append(checks, func(r reads) error {
-		return checkWalk(r, want, base.Range{Upper: base.NoUpper()}, nil)
-	})
+	checks = append(checks,
+		func(r reads) error { return checkWalk(r, want, base.Range{Upper: base.NoUpper()}, nil) },
+		func(r reads) error { return checkWalkReverse(r, want, base.Range{Upper: base.NoUpper()}, nil, false) },
+	)
 	for range 24 {
 		lo := keys[rng.IntN(len(keys))]
 		up := base.NoUpper()
@@ -253,12 +287,14 @@ func readChecks(want []base.Item, rng *rand.Rand) []func(r reads) error {
 			up = base.UpperAt(keys[rng.IntN(len(keys))])
 		}
 		var seek []byte
-		if rng.IntN(2) == 0 {
+		hasSeek := rng.IntN(2) == 0
+		if hasSeek {
 			seek = keys[rng.IntN(len(keys))]
 		}
-		checks = append(checks, func(r reads) error {
-			return checkWalk(r, want, base.Range{Lower: lo, Upper: up}, seek)
-		})
+		checks = append(checks,
+			func(r reads) error { return checkWalk(r, want, base.Range{Lower: lo, Upper: up}, seek) },
+			func(r reads) error { return checkWalkReverse(r, want, base.Range{Lower: lo, Upper: up}, seek, hasSeek) },
+		)
 	}
 	return checks
 }

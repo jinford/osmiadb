@@ -212,6 +212,28 @@ func sameReads(m *Memtable, mv *Moved, n uint64, src source) error {
 		if err := sameItems(got, want); err != nil {
 			return fmt.Errorf("a seek to %q at %d over %s: %w", probe, n, rangeString(r), err)
 		}
+		want, err = walkAllReverse(m.Walk(n, r))
+		if err != nil {
+			return err
+		}
+		got, err = walkAllReverse(mv.Walk(n, r))
+		if err != nil {
+			return fmt.Errorf("a reverse walk at %d over %s: %w", n, rangeString(r), err)
+		}
+		if err := sameItems(got, want); err != nil {
+			return fmt.Errorf("a reverse walk at %d over %s: %w", n, rangeString(r), err)
+		}
+		want, err = seekLTAll(m.Walk(n, r), probe)
+		if err != nil {
+			return err
+		}
+		got, err = seekLTAll(mv.Walk(n, r), probe)
+		if err != nil {
+			return fmt.Errorf("a SeekLT to %q at %d over %s: %w", probe, n, rangeString(r), err)
+		}
+		if err := sameItems(got, want); err != nil {
+			return fmt.Errorf("a SeekLT to %q at %d over %s: %w", probe, n, rangeString(r), err)
+		}
 	}
 	return nil
 }
@@ -237,6 +259,32 @@ func collect(it base.Iterator, ok bool) ([]base.Item, error) {
 	}
 	if it.Next() {
 		return nil, fmt.Errorf("the iterator moved past its end to %q", it.Item().Key)
+	}
+	if err := it.Close(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// walkAllReverse returns copies of the items of it from Last, and closes it.
+func walkAllReverse(it base.Iterator) ([]base.Item, error) {
+	return collectReverse(it, it.Last())
+}
+
+// seekLTAll returns copies of the items of it from SeekLT(key), and closes it.
+func seekLTAll(it base.Iterator, key []byte) ([]base.Item, error) {
+	it.Last()
+	return collectReverse(it, it.SeekLT(key))
+}
+
+func collectReverse(it base.Iterator, ok bool) ([]base.Item, error) {
+	var items []base.Item
+	for ; ok; ok = it.Prev() {
+		item := it.Item()
+		items = append(items, base.Item{Key: slices.Clone(item.Key), Kind: item.Kind, Value: slices.Clone(item.Value)})
+	}
+	if it.Prev() || it.Next() {
+		return nil, fmt.Errorf("the iterator moved past its start to %q", it.Item().Key)
 	}
 	if err := it.Close(); err != nil {
 		return nil, err

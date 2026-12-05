@@ -60,14 +60,26 @@ func checkView(t *testing.T, v *statemachine.View, md *model, lsn logentry.LSN) 
 		t.Errorf("the View is at LSN %d, want LSN %d", v.LSN(), lsn)
 	}
 	got := map[string]string{}
+	var forward, reverse []string
 	if err := v.Scan(nil, nil, func(key, value []byte) error {
 		got[string(key)] = string(value)
+		forward = append(forward, string(key)+"="+string(value))
 		return nil
 	}); err != nil {
 		t.Fatalf("Scan of the View: %v", err)
 	}
 	if !maps.Equal(got, md.tables) {
 		t.Errorf("the View at LSN %d reads %q, want %q", v.LSN(), got, md.tables)
+	}
+	if err := v.ScanReverse(nil, nil, func(key, value []byte) error {
+		reverse = append(reverse, string(key)+"="+string(value))
+		return nil
+	}); err != nil {
+		t.Fatalf("ScanReverse of the View: %v", err)
+	}
+	slices.Reverse(forward)
+	if !slices.Equal(reverse, forward) {
+		t.Errorf("ScanReverse of the View at LSN %d gave %q, want %q", v.LSN(), reverse, forward)
 	}
 	// The keys that any entry of the history writes, and one that none
 	// writes.
@@ -174,6 +186,7 @@ func TestViewsFailAfterTheMachineCloses(t *testing.T) {
 	}{
 		{"Get", func() error { _, _, err := v.Get([]byte("a")); return err }()},
 		{"Scan", v.Scan(nil, nil, func([]byte, []byte) error { return nil })},
+		{"ScanReverse", v.ScanReverse(nil, nil, func([]byte, []byte) error { return nil })},
 		{"Close", v.Close()},
 	}
 	for _, c := range calls {
@@ -294,5 +307,92 @@ func TestViewsGiveTheLeaderTimeOfThePublishedEntry(t *testing.T) {
 	applyAll(t, m, history[:4]...)
 	if at := m.Views().LeaderTime(); !at.Equal(history[3].at) {
 		t.Errorf("LeaderTime after LSN 4 = %v, want %v", at, history[3].at)
+	}
+}
+
+// TestViewScanReverseCoversRangesAndCursor verifies View.ScanReverse and
+// Cursor.ScanReverse across empty ranges, nil bounds, empty keys, single-key
+// ranges, shadowed versions, range deletions, and early callback stops.
+func TestViewScanReverseCoversRangesAndCursor(t *testing.T) {
+	m := newMachine(t)
+	applyAll(t, m,
+		entry{at: t0, mutations: []logentry.Mutation{
+			put("", "v0"),
+			put("a", "1"),
+			put("b", "2"),
+			put("c", "3"),
+			put("d", "4"),
+		}},
+		entry{at: t0, mutations: []logentry.Mutation{
+			put("b", "2b"),
+			delRange("c", "d"),
+			put("e", "5"),
+		}},
+	)
+	if err := m.Checkpoint(); err != nil {
+		t.Fatalf("Checkpoint: %v", err)
+	}
+	v := view(t, m)
+	defer closeView(t, v)
+	c, err := v.Cursor()
+	if err != nil {
+		t.Fatalf("Cursor: %v", err)
+	}
+	defer func() {
+		if err := c.Close(); err != nil {
+			t.Errorf("Close of Cursor: %v", err)
+		}
+	}()
+	for _, r := range [][2][]byte{
+		{nil, nil},
+		{{}, nil},
+		{nil, {}},
+		{{}, {}},
+		{nil, {0}},
+		{[]byte("b"), []byte("b\x00")},
+		{[]byte("a"), []byte("e")},
+		{[]byte("d"), []byte("b")},
+		{[]byte("z"), nil},
+	} {
+		var want []string
+		if err := v.Scan(r[0], r[1], func(k, val []byte) error {
+			want = append(want, string(k)+"="+string(val))
+			return nil
+		}); err != nil {
+			t.Fatalf("Scan(%q, %q): %v", r[0], r[1], err)
+		}
+		slices.Reverse(want)
+		var gotView []string
+		if err := v.ScanReverse(r[0], r[1], func(k, val []byte) error {
+			gotView = append(gotView, string(k)+"="+string(val))
+			return nil
+		}); err != nil {
+			t.Fatalf("ScanReverse(%q, %q): %v", r[0], r[1], err)
+		}
+		if !slices.Equal(gotView, want) {
+			t.Errorf("View.ScanReverse(%q, %q) = %q, want %q", r[0], r[1], gotView, want)
+		}
+		var gotCursor []string
+		if err := c.ScanReverse(r[0], r[1], func(k, val []byte) error {
+			gotCursor = append(gotCursor, string(k)+"="+string(val))
+			return nil
+		}); err != nil {
+			t.Fatalf("Cursor.ScanReverse(%q, %q): %v", r[0], r[1], err)
+		}
+		if !slices.Equal(gotCursor, want) {
+			t.Errorf("Cursor.ScanReverse(%q, %q) = %q, want %q", r[0], r[1], gotCursor, want)
+		}
+	}
+	stop := errors.New("stop")
+	calls := 0
+	err = v.ScanReverse(nil, nil, func(k, _ []byte) error {
+		calls++
+		if string(k) != "e" {
+			t.Errorf("first reverse key = %q, want e", k)
+		}
+		return stop
+	})
+	if !errors.Is(err, stop) || calls != 1 {
+		t.Errorf("ScanReverse early stop = %v after %d calls, want %v after 1 call", err, calls, stop)
 	}
 }

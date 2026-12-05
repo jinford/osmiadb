@@ -82,6 +82,18 @@ func TestViewReadsTheStoreAsItWasWhenTheViewWasTaken(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("Scan of %s gave %q, want %q", c.name, got, c.want)
 		}
+		var rev []pair
+		if err := c.r.ScanReverse(nil, nil, func(k, v []byte) error {
+			rev = append(rev, pair{string(k), string(v)})
+			return nil
+		}); err != nil {
+			t.Fatalf("ScanReverse of %s: %v", c.name, err)
+		}
+		wantRev := slices.Clone(c.want)
+		slices.Reverse(wantRev)
+		if !slices.Equal(rev, wantRev) {
+			t.Errorf("ScanReverse of %s gave %q, want %q", c.name, rev, wantRev)
+		}
 		for _, p := range c.want {
 			value, found, err := c.r.Get([]byte(p.key))
 			if err != nil || !found || string(value) != p.value {
@@ -138,9 +150,10 @@ func TestAViewOfAnEmptyStoreHasNoAppliedRecord(t *testing.T) {
 // viewCalls returns the error of each method of v that reads.
 func viewCalls(v kv.View) map[string]error {
 	return map[string]error{
-		"Get":     func() error { _, _, err := v.Get([]byte("a")); return err }(),
-		"Scan":    v.Scan(nil, nil, func([]byte, []byte) error { return nil }),
-		"Applied": func() error { _, err := v.Applied(); return err }(),
+		"Get":         func() error { _, _, err := v.Get([]byte("a")); return err }(),
+		"Scan":        v.Scan(nil, nil, func([]byte, []byte) error { return nil }),
+		"ScanReverse": v.ScanReverse(nil, nil, func([]byte, []byte) error { return nil }),
+		"Applied":     func() error { _, err := v.Applied(); return err }(),
 	}
 }
 

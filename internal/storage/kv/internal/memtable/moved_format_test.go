@@ -146,6 +146,18 @@ type listIter struct {
 
 func (l *listIter) First() bool { return l.SeekGE(l.rng.Lower) }
 
+func (l *listIter) Last() bool {
+	if l.rng.IsEmpty() {
+		l.i = -1
+		return l.valid()
+	}
+	if u, ok := l.rng.Upper.Key(); ok {
+		return l.SeekLT(u)
+	}
+	l.i = len(l.items) - 1
+	return l.valid()
+}
+
 func (l *listIter) SeekGE(k []byte) bool {
 	if bytes.Compare(k, l.rng.Lower) < 0 {
 		k = l.rng.Lower
@@ -154,8 +166,31 @@ func (l *listIter) SeekGE(k []byte) bool {
 	return l.valid()
 }
 
+func (l *listIter) SeekLT(k []byte) bool {
+	if u, ok := l.rng.Upper.Key(); ok && bytes.Compare(k, u) > 0 {
+		k = u
+	}
+	if bytes.Compare(k, l.rng.Lower) <= 0 {
+		l.i = -1
+		return l.valid()
+	}
+	l.i = sort.Search(len(l.items), func(i int) bool { return bytes.Compare(l.items[i].Key, k) >= 0 }) - 1
+	return l.valid()
+}
+
 func (l *listIter) Next() bool {
+	if l.i < 0 || l.i >= len(l.items) {
+		return false
+	}
 	l.i++
+	return l.valid()
+}
+
+func (l *listIter) Prev() bool {
+	if l.i < 0 || l.i >= len(l.items) {
+		return false
+	}
+	l.i--
 	return l.valid()
 }
 
@@ -164,7 +199,7 @@ func (l *listIter) valid() bool {
 		l.err = l.fail
 		return false
 	}
-	return l.i < len(l.items) && l.rng.Upper.After(l.items[l.i].Key)
+	return l.i >= 0 && l.i < len(l.items) && l.rng.Contains(l.items[l.i].Key)
 }
 
 func (l *listIter) Item() base.Item { return l.items[l.i] }
@@ -242,6 +277,12 @@ func TestAMovedMemtableWithBadItemsBreaksTheEngineAndGivesNoResult(t *testing.T)
 			}
 			check("Err of a walk", w.Err())
 			check("Close of a walk", w.Close())
+			wr := mv.Walk(9, base.Range{Upper: base.NoUpper()})
+			if wr.Last() || wr.SeekLT(key("z")) || wr.Prev() {
+				t.Fatalf("a failed reverse walk is at %v", wr.Item())
+			}
+			check("Err of a reverse walk", wr.Err())
+			check("Close of a reverse walk", wr.Close())
 		})
 	}
 }
@@ -270,6 +311,10 @@ func TestAFailedIteratorOfAMovedMemtableBreaksTheEngine(t *testing.T) {
 	w := mv.Walk(9, base.Range{Upper: base.NoUpper()})
 	if w.First() || !errors.Is(w.Err(), syscall.EIO) || !errors.Is(w.Close(), syscall.EIO) {
 		t.Fatalf("a walk = %v, want the failure of the read", w.Err())
+	}
+	wr := mv.Walk(9, base.Range{Upper: base.NoUpper()})
+	if wr.Last() || !errors.Is(wr.Err(), syscall.EIO) || !errors.Is(wr.Close(), syscall.EIO) {
+		t.Fatalf("a reverse walk = %v, want the failure of the read", wr.Err())
 	}
 	if b.calls == 0 {
 		t.Fatal("the moved memtable did not break the engine")

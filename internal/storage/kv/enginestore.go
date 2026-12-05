@@ -524,6 +524,13 @@ func (s *EngineStore) Scan(lower, upper []byte, fn func(key, value []byte) error
 	return s.storeErr(s.e.Scan(rangeOf(lower, upper), fn))
 }
 
+func (s *EngineStore) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	if s.closed.Load() {
+		return ErrClosed
+	}
+	return s.storeErr(s.e.ScanReverse(rangeOf(lower, upper), fn))
+}
+
 // rangeOf returns the range of the storage engine from lower up to upper. A
 // nil upper is after every key.
 func rangeOf(lower, upper []byte) base.Range {
@@ -740,6 +747,10 @@ func (v *engineView) Scan(lower, upper []byte, fn func(key, value []byte) error)
 	return v.s.storeErr(v.snap.Scan(rangeOf(lower, upper), fn))
 }
 
+func (v *engineView) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	return v.s.storeErr(v.snap.ScanReverse(rangeOf(lower, upper), fn))
+}
+
 func (v *engineView) Cursor() (Cursor, error) {
 	c, err := v.snap.Cursor()
 	if err != nil {
@@ -756,6 +767,10 @@ type engineCursor struct {
 
 func (c *engineCursor) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	return c.s.storeErr(c.c.Scan(rangeOf(lower, upper), fn))
+}
+
+func (c *engineCursor) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	return c.s.storeErr(c.c.ScanReverse(rangeOf(lower, upper), fn))
 }
 
 func (c *engineCursor) Close() error { return c.s.storeErr(c.c.Close()) }

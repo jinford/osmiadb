@@ -89,6 +89,24 @@ func (c *memCursor) Scan(lower, upper []byte, fn func(key, value []byte) error) 
 	return c.s.Scan(lower, upper, fn)
 }
 
+func (c *memCursor) ScanReverse(lower, upper []byte, fn func(key, value []byte) error) error {
+	c.scans++
+	var keys []string
+	for k := range c.s.values {
+		if k >= string(lower) && (upper == nil || k < string(upper)) {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	for i := len(keys) - 1; i >= 0; i-- {
+		k := keys[i]
+		if err := fn([]byte(k), c.s.values[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *memCursor) Close() error {
 	c.closes++
 	return nil

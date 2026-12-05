@@ -13,18 +13,24 @@ type Item struct {
 // Iterator walks items in the order of their keys, with no key twice. The
 // memtable, the data file, and the merges give their items through it.
 //
-// First, SeekGE, and Next report whether the iterator is at an item. When
-// one of them reports false, the iterator is past its last item, or it
-// failed, and Err returns the error. The slices of Item are valid until the
-// next call of First, SeekGE, Next, or Close. An Iterator is for one
-// goroutine.
+// First, Last, SeekGE, SeekLT, Next, and Prev report whether the iterator is
+// at an item. When one of them reports false, the iterator is before its first
+// item, past its last item, or failed, and Err returns the error. The slices
+// of Item are valid until the next call of First, Last, SeekGE, SeekLT, Next,
+// Prev, or Close. An Iterator is for one goroutine.
 type Iterator interface {
 	// First moves to the first item.
 	First() bool
+	// Last moves to the last item.
+	Last() bool
 	// SeekGE moves to the first item whose key is not before key.
 	SeekGE(key []byte) bool
+	// SeekLT moves to the last item whose key is before key.
+	SeekLT(key []byte) bool
 	// Next moves to the next item.
 	Next() bool
+	// Prev moves to the previous item.
+	Prev() bool
 	// Item returns the item at which the iterator is. It must be called only
 	// after a move that reported true.
 	Item() Item

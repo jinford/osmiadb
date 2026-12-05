@@ -170,13 +170,37 @@ var _ base.Iterator = (*DataIter)(nil)
 
 func (it *DataIter) First() bool { return it.at(0) }
 
+func (it *DataIter) Last() bool { return it.at(it.d.Len() - 1) }
+
 func (it *DataIter) SeekGE(key []byte) bool { return it.at(it.d.Search(key)) }
 
-func (it *DataIter) Next() bool { return it.at(it.i + 1) }
+func (it *DataIter) SeekLT(key []byte) bool { return it.at(it.d.Search(key) - 1) }
+
+func (it *DataIter) Next() bool {
+	if it.i < 0 || it.i >= it.d.Len() {
+		return false
+	}
+	return it.at(it.i + 1)
+}
+
+func (it *DataIter) Prev() bool {
+	if it.i < 0 || it.i >= it.d.Len() {
+		return false
+	}
+	return it.at(it.i - 1)
+}
 
 func (it *DataIter) at(i int) bool {
-	it.i = min(i, it.d.Len())
-	return it.i < it.d.Len()
+	if i < 0 {
+		it.i = -1
+		return false
+	}
+	if i >= it.d.Len() {
+		it.i = it.d.Len()
+		return false
+	}
+	it.i = i
+	return true
 }
 
 func (it *DataIter) Item() base.Item {

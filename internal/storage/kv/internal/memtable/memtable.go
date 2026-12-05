@@ -438,6 +438,45 @@ func (r *reader) seek(key []byte, n uint64) uint64 {
 	return next
 }
 
+// seekLT returns the last node whose key is before key, or 0 when no node has
+// a key before key.
+func (r *reader) seekLT(key []byte) uint64 {
+	x := r.m.head
+	for level := int(r.m.height.Load()) - 1; level >= 0; level-- {
+		for {
+			next := r.link(x, level)
+			linkLoaded()
+			if next == 0 || bytes.Compare(r.key(next), key) >= 0 {
+				break
+			}
+			x = next
+		}
+	}
+	if x == r.m.head {
+		return 0
+	}
+	return x
+}
+
+// seekLast returns the last node in the skip list, or 0 when the list is empty.
+func (r *reader) seekLast() uint64 {
+	x := r.m.head
+	for level := int(r.m.height.Load()) - 1; level >= 0; level-- {
+		for {
+			next := r.link(x, level)
+			linkLoaded()
+			if next == 0 {
+				break
+			}
+			x = next
+		}
+	}
+	if x == r.m.head {
+		return 0
+	}
+	return x
+}
+
 // item returns the item of the node at x.
 func (r *reader) item(x uint64) base.Item {
 	meta := r.word(x, nodeMeta)
