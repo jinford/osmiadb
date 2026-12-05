@@ -12,18 +12,16 @@ ALTER SCHEDULE <schedule> SET (<項目> = <値>, ...);
 ```
 
 ```sql
-CREATE SCHEDULE billing.nightly_report ON billing.jobs (
+CREATE SCHEDULE billing.daily_report ON billing.jobs (
   cron      = '0 3 * * *',
   time_zone = 'Asia/Tokyo',
-  type      = 'report.nightly',
-  payload   = '{"kind":"daily"}'
+  type      = 'report.daily'
 );
 
 CREATE SCHEDULE billing.nightly_cleanup ON billing.jobs (
-  cron         = '0 3 * * *',
-  time_zone    = 'Asia/Tokyo',
-  type         = 'cleanup.nightly',
-  ordering_key = 'cleanup.nightly'
+  cron      = '0 3 * * *',
+  time_zone = 'Asia/Tokyo',
+  type      = 'cleanup.nightly'
 );
 ```
 
@@ -32,19 +30,15 @@ CREATE SCHEDULE billing.nightly_cleanup ON billing.jobs (
 | `cron` | 必須 | イベントを出す時刻を表す cron 式（[cron 式](#cron-式)） |
 | `time_zone` | `'UTC'` | `cron` を解釈するタイムゾーン（IANA Time Zone Database の名前） |
 | `type` | 必須 | 発行するイベントの [`TYPE`](streams.ja.md#type) |
-| `ordering_key` | `<名前空間>.<Schedule名>` | 発行するイベントの[順序キー](streams.ja.md#順序キー)。`NULL` を書くと順序キーを付けない |
-| `payload` | `''`（空のバイト列） | 発行するイベントのペイロード。UTF-8 の文字列リテラルとして書き、そのバイト列をイベントの `payload` にする |
 
 * DB がするのは、イベントを出すことまでである。処理は、そのイベントを受け取るワーカーが行う（[データベース内での業務ロジックの実行](../non-goals.ja.md#データベース内での業務ロジックの実行)）。
 * 出したイベントは、普通のイベントである。保持、配信、再配信、DLQ、`SEEK` は、利用者が `EMIT` したイベントと同じに働く。
-* `cron` と `type` は必須である。書かなかった場合はエラー（`INVALID_REQUEST`）とする。`cron`、`time_zone`、`type`、`payload` に `NULL` は書けない（`INVALID_VALUE`）。
+* `cron` と `type` は必須である。書かなかった場合はエラー（`INVALID_REQUEST`）とする。どの項目にも `NULL` は書けない（`INVALID_VALUE`）。
 * `type` には、利用者が `EMIT` できる `TYPE` の規則を適用する（[`TYPE`](streams.ja.md#type)）。`_` で始まる名前は書けない（`INVALID_VALUE`）。
-* `payload` の大きさの上限は、イベント 1 件のペイロードの上限に従う（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
-* `ordering_key` の既定値を `<名前空間>.<Schedule名>` とするのは、同じ Schedule のイベントが 1 つの Consumer で同時に 2 件処理されないようにしつつ、同じ Stream へ発行する別の Schedule のイベントとは互いに止め合わないようにするためである（[既定値を有用かつ安全にする](../principles.ja.md#既定値を有用かつ安全にする)、[順序キーによる直列配信](consumers.ja.md#順序キーによる直列配信)）。並行に処理してよい Schedule では、明示的に `ordering_key = NULL` を指定する。
 * 値の範囲は、[設定値の範囲](limits.ja.md#設定値の範囲)にある。
 * Schedule は、発行先の Stream とは別の名前空間にも置ける（[名前の一意性](objects.ja.md#名前の一意性)）。
 * `CREATE SCHEDULE` の時点で発行先の Stream が存在しない場合は、エラー（`OBJECT_NOT_FOUND`）とする。
-* `ALTER SCHEDULE` で変更できるのは、`cron`、`time_zone`、`type`、`ordering_key`、`payload` とする。発行先の Stream は作成後に変更できない。変えたい場合は Schedule を作り直す。
+* `ALTER SCHEDULE` で変更できるのは、`cron`、`time_zone`、`type` とする。発行先の Stream は作成後に変更できない。変えたい場合は Schedule を作り直す。
 * `CREATE SCHEDULE` には、Schedule を置く名前空間の `CREATE` 権限と、発行先 Stream の `EMIT` 権限が要る（[権限](security.ja.md#権限)）。
 
 ## 発行するイベントの中身
@@ -53,11 +47,12 @@ CREATE SCHEDULE billing.nightly_cleanup ON billing.jobs (
 | --- | --- |
 | `type` | Schedule の `type` |
 | `tenant` | `NULL`（テナントなし） |
-| `ordering_key` | Schedule の `ordering_key`（`NULL` の場合は付けない） |
+| `ordering_key` | 発行した Schedule の `<名前空間>.<名前>` |
 | `headers` | `_scheduled_at` に予定の時刻（引数のない `TIMESTAMP` を文字列にした形。[文字列との変換](types.ja.md#文字列との変換)）、`_schedule` に発行した Schedule の `<名前空間>.<名前>`、`_trigger` に自動発火では `'cron'`・手動発火では `'manual'` を持つ |
-| `payload` | Schedule の `payload` のバイト列 |
+| `payload` | 空 |
 | `emitted_at`、`visible_at` | イベントを出した時刻 |
 
+* `ordering_key` を `<名前空間>.<名前>` とすることで、同じ Schedule のイベント（自動発火と手動発火を含む）は 1 つの Consumer で同時に 2 件処理されず、同じ Stream へ発行する別の Schedule のイベントとは互いに止め合わない（[既定値を有用かつ安全にする](../principles.ja.md#既定値を有用かつ安全にする)、[順序キーによる直列配信](consumers.ja.md#順序キーによる直列配信)）。
 * `_scheduled_at`、`_schedule`、`_trigger` を持つイベントは、Schedule が発行したイベントだけである。`_` で始まるヘッダは DB が予約するため、利用者の `EMIT` とは重ならない（[ヘッダ](streams.ja.md#ヘッダ)）。
 * Schedule が発行するイベントは常にテナントなし（`tenant = NULL`）とする。DDL のスキーマ定義はどのテナントにも属さず、特定のテナント ID を埋め込まないためである（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)）。
 
@@ -85,11 +80,11 @@ TRIGGER SCHEDULE <schedule> [AT <式>] [RETURNING <列>, ...];
 ```
 
 ```sql
-TRIGGER SCHEDULE billing.nightly_report;
-TRIGGER SCHEDULE billing.nightly_report AT TIMESTAMP '2026-03-31 18:00:00Z';
+TRIGGER SCHEDULE billing.daily_report;
+TRIGGER SCHEDULE billing.daily_report AT TIMESTAMP '2026-03-31 18:00:00Z';
 ```
 
-指定した Schedule の定義（発行先 Stream、`type`、`ordering_key`、`payload`）で、テナントなしのイベントを 1 件すぐに発行する。開発中の通常 DB での動作確認、デプロイ直後の疎通確認、および停止や満杯で出さなかった回の補完に使う。
+指定した Schedule の定義（発行先 Stream、`type`）で、テナントなしのイベントを 1 件すぐに発行する。開発中の通常 DB での動作確認、デプロイ直後の疎通確認、および停止や満杯で出さなかった回の補完に使う。
 
 * `TRIGGER SCHEDULE` は、Stream / Consumer 操作（DML）の文であり、トランザクション（`ExecuteTx` および `Transaction`）で送る（[文の送り方](sql.ja.md#文の送り方)）。他の Shard 0 の操作と同じトランザクションに含められ、冪等キーによる二重発火防止も働く。テナント ID を指定したトランザクションには書けない（`INVALID_REQUEST`）。
 * `AT <式>` は、イベントの `_scheduled_at` ヘッダに入れる `TIMESTAMP` の式を指定する。省略した場合は、そのトランザクションのコミット時刻を使う。`NULL` が渡った場合はエラー（`INVALID_VALUE`）とする。
@@ -107,8 +102,8 @@ TRIGGER SCHEDULE billing.nightly_report AT TIMESTAMP '2026-03-31 18:00:00Z';
 ```
 
 ```sql
-PAUSE SCHEDULE billing.nightly_report;
-RESUME SCHEDULE billing.nightly_report;
+PAUSE SCHEDULE billing.daily_report;
+RESUME SCHEDULE billing.daily_report;
 ```
 
 Schedule の自動発火を、一時的に止める。メンテナンス中などに定期発火だけを止め、再開時に `cron` 式を書き直さずに済ませるために使う。

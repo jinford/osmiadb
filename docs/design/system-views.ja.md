@@ -113,8 +113,8 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 
 Schedule ごとに 1 行を返す（[Schedule](schedules.ja.md)）。
 
-* 列は、`schema_name`、`schedule_name`、`stream_schema`、`stream_name`、`cron`、`time_zone`、`type`、`ordering_key`、`state`（`'ACTIVE'` または `'PAUSED'`）、`paused_at`、`next_at`、`blocked_reason`（`'STREAM_FULL'`、`'DISK_FULL'`、または `NULL`）、`last_scheduled_at`、`skipped_count` である。
-* `state` の `'PAUSED'` は、[一時停止](schedules.ja.md#一時停止)にある。`skipped_count` が数える、出さなかった回は、[出す規則](schedules.ja.md#出す規則)にある。`payload` はデータ値を含むため、このビューには出さない。
+* 列は、`schema_name`、`schedule_name`、`stream_schema`、`stream_name`、`cron`、`time_zone`、`type`、`state`（`'ACTIVE'` または `'PAUSED'`）、`paused_at`、`next_at`、`blocked_reason`（`'STREAM_FULL'`、`'DISK_FULL'`、または `NULL`）、`last_scheduled_at`、`skipped_count` である。
+* `state` の `'PAUSED'` は、[一時停止](schedules.ja.md#一時停止)にある。`skipped_count` が数える、出さなかった回は、[出す規則](schedules.ja.md#出す規則)にある。
 
 
 ## ジョブ・実行中クエリ
