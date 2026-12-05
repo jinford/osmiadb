@@ -76,19 +76,20 @@
 
 * `key_encoding_version` の版は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
 
-## Stream・Consumer
+## Stream・Consumer・Schedule
 
 ### `system.streams`
 
 Stream ごとに 1 行を返す。
 
 
-* `cron_skipped_count` が数える、出さなかった回は、[出す規則](streams.ja.md#出す規則)にある。
+* `scheduled_event_count` は、その Stream に保持している、まだ見えていない時刻指定イベントの件数である。`next_scheduled_at` は、そのうち最も早く見えるようになる時刻であり、予約がなければ `NULL` とする（[時刻指定のイベント](streams.ja.md#時刻指定のイベント)）。
 
 ### `system.stream_tenants`
 
 Stream とテナントの組ごとに 1 行を返す。テナントなしのイベントは `tenant IS NULL` となる。
 
+* `scheduled_event_count` と `next_scheduled_at` は、その Stream とテナントの組に属する未可視イベントの件数と、次に可視になる時刻である。
 
 ### `system.consumers`
 
@@ -107,6 +108,13 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 ### `system.inflight`
 
 処理中のイベントごとに 1 行を返す（[イベントの状態](consumers.ja.md#イベントの状態)）。
+
+### `system.schedules`
+
+Schedule ごとに 1 行を返す（[Schedule](schedules.ja.md)）。
+
+* 列は、`schema_name`、`schedule_name`、`stream_schema`、`stream_name`、`cron`、`time_zone`、`type`、`state`（`'ACTIVE'` または `'PAUSED'`）、`paused_at`、`next_at`、`blocked_reason`（`'STREAM_FULL'`、`'DISK_FULL'`、または `NULL`）、`last_scheduled_at`、`skipped_count` である。
+* `state` の `'PAUSED'` は、[一時停止](schedules.ja.md#一時停止)にある。`skipped_count` が数える、出さなかった回は、[出す規則](schedules.ja.md#出す規則)にある。
 
 
 ## ジョブ・実行中クエリ

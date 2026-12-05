@@ -1,6 +1,6 @@
 # オブジェクトと名前空間
 
-OsmiaDB では、名前空間の中に Table（通常テーブルおよび Append-Only テーブル）、Stream、Consumer を配置する。通常テーブルは「現在の状態（State）」を、Append-Only テーブルは「過去に起きた事実（Fact）」を、Stream は「非同期に処理する動作・通知（Action）」を保持し、Consumer は Stream からイベントを受け取る。
+OsmiaDB では、名前空間の中に Table（通常テーブルおよび Append-Only テーブル）、Stream、Consumer、Schedule を配置する。通常テーブルは「現在の状態（State）」を、Append-Only テーブルは「過去に起きた事実（Fact）」を、Stream は「非同期に処理する動作・通知（Action）」を保持し、Consumer は Stream からイベントを受け取り、Schedule は決まった時刻に Stream へイベントを発行する。
 
 ## インスタンスと名前空間
 
@@ -23,7 +23,7 @@ CREATE STREAM billing.domain_events ( ... );
 
 ## 名前空間とテナント
 
-* 名前空間（`SCHEMA`）は、テーブル、Stream、Consumer を業務領域ごと（`billing` など）に整理するための単位である。データの隔離には使わない。
+* 名前空間（`SCHEMA`）は、テーブル、Stream、Consumer、Schedule を業務領域ごと（`billing` など）に整理するための単位である。データの隔離には使わない。
 * 顧客や組織ごとにデータを隔離する単位は、名前空間とは直交する「テナント」である。テナントを宣言したテーブルの行と、テナント ID を持つイベントは、名前空間をまたいで同じテナントに属する（[テナント](tenants.ja.md)）。
 * どのテナントにも属さない行とイベントを、テナントなしのデータと呼ぶ。
 
@@ -42,7 +42,7 @@ Table（通常テーブル・Append-Only テーブル）と Stream は、デー�
 | **テナント隔離** | `TENANT BY <列>` で宣言する | `TENANT BY <列>` で宣言する | 各イベントが属性としてテナント ID を持つ |
 | **仕様** | [テーブル](tables.ja.md) | [Append-Only テーブル](tables.ja.md#append-only-テーブル)、[列指向ストレージ](columnar-storage.ja.md) | [Stream](streams.ja.md)、[Consumer](consumers.ja.md) |
 
-同一テナントの通常テーブル・Append-Only テーブル・Stream はすべて同じ Data Shard に配置され、1 つのトランザクションで原子的に更新・追記・`EMIT` できる（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）。イベントは、業務の意図として、状態を更新するトランザクションの中で明示的に `EMIT` する。Table への書き込みを自動でイベントに変換する仕組み（CDC やトリガー）は持たない。DB が自分でイベントを出すのは、cron による合図だけである（[cron による合図](streams.ja.md#cron-による合図)）。
+同一テナントの通常テーブル・Append-Only テーブル・Stream はすべて同じ Data Shard に配置され、1 つのトランザクションで原子的に更新・追記・`EMIT` できる（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）。イベントは、業務の意図として、状態を更新するトランザクションの中で明示的に `EMIT` する。Table への書き込みを自動でイベントに変換する仕組み（CDC やトリガー）は持たない。DB が自分でイベントを出すのは、Schedule の自動発火だけである（[Schedule](schedules.ja.md)）。
 
 ## Stream と Consumer
 
@@ -51,6 +51,7 @@ Stream はイベントを保持する不変のログであり、Consumer はそ�
 * **Stream：** `EMIT` されたイベントを保持する。期間と容量の範囲で保持する `LIMITS`（1 対多の配信向け）と、消費されたら破棄する `WORKQUEUE`（1 対 1 のジョブ実行向け）の 2 つの保持方式を持つ（[Stream](streams.ja.md)）。
 * **Consumer：** 1 つの Stream に結び付き、配信位置・処理中の状態・再配信を管理する。1 つの Stream に複数の Consumer を作れる。`LIMITS` では各 Consumer が独立してイベントを受け取り、`WORKQUEUE` ではフィルタが重ならないように役割を分ける（[Consumer](consumers.ja.md)）。
 * **ワーカー：** アプリのプロセスが gRPC の `Consume` で Consumer に接続したものである。1 つの Consumer に複数のワーカーをつなぐと、配信を分け合って並行に処理する。
+* **Schedule：** 1 つの Stream に結び付き、cron 式が表す時刻ごとにテナントなしのイベントを 1 件発行する（[Schedule](schedules.ja.md)）。
 * **DLQ（Dead Letter Queue）：** Consumer ごとに自動で用意される退避先である。再配信の上限を超えたイベントや `TERM` されたイベントが移される。
 
 イベントは、`EMIT` で Stream に入り、Consumer からワーカーへ配信され、`ACK` で完了するか、再配信（`NAK` または期限切れ）を経て DLQ へ移ることで、処理を終える。
@@ -61,9 +62,9 @@ Stream はイベントを保持する不変のログであり、Consumer はそ�
 
 | オブジェクト | 一意性の範囲 |
 | --- | --- |
-| テーブル、Stream、Consumer | 名前空間の中で一意。種類が違っても、同じ名前は使えない |
+| テーブル、Stream、Consumer、Schedule | 名前空間の中で一意。種類が違っても、同じ名前は使えない |
 | 列、索引、制約 | テーブルの中で一意 |
 | ロール、トークン、トークンの発行元 | インスタンスの中で一意。名前空間には属さない |
 
 * `CREATE TABLE` に同じ名前の列を 2 つ書いた場合は、エラー（`OBJECT_ALREADY_EXISTS`、`objectType` は `column`）とする。同じ名前のオブジェクトがすでにあるという点で、テーブルや索引の名前の重複と同じだからである。
-* Consumer は、購読する Stream とは別の名前空間に置ける。その場合も、Consumer の名前は、Consumer を置いた名前空間の中で一意であればよい。
+* Consumer と Schedule は、対象の Stream とは別の名前空間に置ける。その場合も、それぞれの名前は、自分が置かれた名前空間の中で一意であればよい。

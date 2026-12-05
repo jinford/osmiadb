@@ -142,7 +142,7 @@
 
 ## 設定値の範囲
 
-Stream と Consumer の設定項目と、時間を指定する句が取れる値の範囲は、次のとおりとする。範囲の外の値は、エラー（`INVALID_VALUE`）とする。
+Stream、Consumer、Schedule の設定項目と、時間を指定する句が取れる値の範囲は、次のとおりとする。範囲の外の値は、エラー（`INVALID_VALUE`）とする。
 
 | 対象 | 範囲 | 導き方 |
 | --- | --- | --- |
@@ -155,12 +155,12 @@ Stream と Consumer の設定項目と、時間を指定する句が取れる値
 | `retry_delay_max` | `retry_delay_min` 以上、24 時間以下 | 再配信待ちのイベントは、`max_inflight_per_tenant` の枠と、順序キーを占め続ける。「翌日にやり直す」までを収める。それより先に延ばす処理は、時刻指定のイベントで書く |
 | `NAK` の `DELAY` | 0 以上、24 時間以下 | 0 は、すぐに再配信することを表す。上限は、`retry_delay_max` と同じ理由による |
 | `VISIBLE AT`、`VISIBLE AFTER` | 制限なし | 過去の時刻と 0 以下の期間は、コミットと同時に見える。未来の時刻は、`TIMESTAMP` で表せればよい（範囲を超える `VISIBLE AFTER` は `VALUE_OUT_OF_RANGE`） |
-| `cron` | 5 つの欄の cron 式、または `NULL` | 書ける式は、[cron 式](streams.ja.md#cron-式)にある。最も短い間隔は、1 分である |
-| `cron_time_zone` | IANA Time Zone Database の名前 | `TIMESTAMP` のタイムゾーン引数と同じである |
+| `cron` | 5 つの欄の cron 式 | 書ける式は、[cron 式](schedules.ja.md#cron-式)にある。最も短い間隔は、1 分である |
+| `time_zone` | IANA Time Zone Database の名前 | `TIMESTAMP` のタイムゾーン引数と同じである |
 | Append-Only テーブルの `TTL` 期間 | `1 day` 以上、または `NULL` | UTC 日単位の時間パーティションでファイル一括削除するため、パーティション粒度に合わせて最小 `1 day` とし、上限は設けない |
 
 * `retry_delay_min` と `retry_delay_max` の大小は、`CREATE` または `ALTER` を適用した後の値で確かめる。
-* 設定項目の意味は、[`CREATE STREAM`](streams.ja.md#create-stream)と[`CREATE CONSUMER`](consumers.ja.md#create-consumer)にある。
+* 設定項目の意味は、[`CREATE STREAM`](streams.ja.md#create-stream)、[`CREATE CONSUMER`](consumers.ja.md#create-consumer)、[`CREATE SCHEDULE`](schedules.ja.md#create-schedule)にある。
 
 ## 型の上限
 
@@ -177,7 +177,7 @@ Stream と Consumer の設定項目と、時間を指定する句が取れる値
 
 | 対象 | 使える文字 | 長さ |
 | --- | --- | --- |
-| オブジェクトの名前（名前空間、テーブル、Stream、Consumer、列、索引、制約、ロール、トークン） | 小文字の英字、数字、`_`。先頭は英字か `_` | 63バイト以内 |
+| オブジェクトの名前（名前空間、テーブル、Stream、Consumer、Schedule、列、索引、制約、ロール、トークン） | 小文字の英字、数字、`_`。先頭は英字か `_` | 63バイト以内 |
 | `TYPE`、`tag` | 小文字の英字、数字、`_`、`-` を `.` で区切る。空の階層は不可。`*` と `#` は、`TYPE` のフィルタ専用。`_` で始まる `TYPE` は、DB が予約する | 255バイト以内、16階層まで |
 | ヘッダのキー | 小文字の英字、数字、`-`、`_`。`_` で始まるものは DB が予約する | 64バイト以内 |
 | テナント ID | 英数字と `.`、`_`、`:`、`-`。空文字は不可 | 1〜128バイト |

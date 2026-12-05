@@ -104,7 +104,7 @@ CREATE TABLE invoices (
 | `FROM <stream>`、`dead_letters()`、`scheduled_events()`（`tenant IS NULL` の条件なし） | `Query` | すべてのイベント（全シャード横断） | 対象にテナント ID を持つイベントが 1 件でもあれば要る。なければ要らない |
 | 上の文に `tenant IS NULL` の条件を書いたもの | `Query` | テナントなしのイベント（Shard 0） | 要らない |
 | 上の文に特定の `tenant` の値の条件を書いたもの | `Query` | そのテナントのイベント | 要る（イベントの有無によらない） |
-| 句のない `FROM <stream>`、`dead_letters()`、`scheduled_events()`、`REDRIVE`、`DELETE FROM dead_letters()`、`SEEK`、`TRUNCATE STREAM`、`EMIT` | トランザクション（Shard 0） | テナントなしのイベントだけ（Shard 0） | 要らない |
+| 句のない `FROM <stream>`、`dead_letters()`、`scheduled_events()`、`REDRIVE`、`DELETE FROM dead_letters()`、`SEEK`、`TRUNCATE STREAM`、`EMIT`、`TRIGGER SCHEDULE` | トランザクション（Shard 0） | テナントなしのイベントだけ（Shard 0） | 要らない |
 | 上の書き込み文に `FOR TENANT` / `TENANT` 句を書いたもの、または `PURGE TENANT` | テナント未指定トランザクション | 実行できない（`INVALID_REQUEST`）。リクエストの `tenant` を指定して送る | — |
 | `ACK` / `NAK` / `TERM` / `CANCEL` | テナント未指定トランザクション | テナントなしのイベントだけ。テナント ID を持つイベントの `receipt` はエラー（`TENANT_MISMATCH`） | 要らない |
 
