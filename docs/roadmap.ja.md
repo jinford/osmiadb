@@ -707,13 +707,15 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 ### Milestone 12：ページング
 
-`OFFSET` を文法から除き、リクエストの項目によるページングを作る。
+`OFFSET` を文法から除き、リクエストの項目によるページングを作る。あわせて、キー順の範囲走査と長いスナップショットの負荷に備えて KV Store のフィルタ方式と Adjudicator の競合検証構造を更新する。
 
 **作るもの**
 
 * `OFFSET` を文法から除き、`SQL_SYNTAX` とする（[SQL のスコープ](design/sql.ja.md#sql-のスコープ)、[行の順序](design/sql.ja.md#行の順序)）。既存のテストと負荷生成から `OFFSET` を除く。
 * `QueryRequest`・`SqlStep` の `page_size` / `page_token` と `QueryResponse`・`StepResult` の `next_page_token` / `prev_page_token` によるページング（一意なキーの自動補完、次のページと前のページ、トークンの検証、キーの順に読める読み取りの走査量上限 `64 MiB`、キーの順に読めない読み取りのページング、選択リストの遅延評価）（[ページング](design/api.ja.md#ページング)、[索引の選び方](design/sql.ja.md#索引の選び方)、[評価の順](design/expressions.ja.md#評価の順)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。通常テーブル（単一テナント・共有テーブル）を対象とし、`proto/osmia/v1/database_service.proto` へ反映する。
 * `osmia sql` の `--page-size` と `--page-token`（[`osmia sql`](design/cli.ja.md#osmia-sql)）。
+* KV Store データファイルのフィルタ方式への **Binary Fuse Filter**（点検索用）および **SuRF**（Succinct Range Filter：プレフィックス・範囲走査用）の導入（[データファイル](design/storage-engine.ja.md#データファイル)）。既存の Bloom フィルタ方式のデータファイルも後方互換で読み続けられるようにする。Binary Fuse Filter は [Milestone 13](#milestone-13append-only-テーブルと列指向ストレージ) の Columnar Store と実装を共有する。
+* Adjudicator の conflict history（`CommitHistory`）への **`maxLSN` 拡張 Interval B-Tree** の導入（[整合性・性能・運用を支える内部設計と周辺部品](design/architecture.ja.md#整合性性能運用を支える内部設計と周辺部品)）。厳密な競合粒度と 128 MiB 予算による FIFO 退避規則を変えずに、直列検証を $O(|R| \log N)$ にする。
 
 **後に回すもの**
 
@@ -728,7 +730,10 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 索引の照合：索引を張ったテーブルと、索引のないテーブルに同じ行を入れる。`WHERE` と `ORDER BY`（昇順・降順・`NULL` を含む）を組み合わせた機械生成クエリについて、全ページを次へたどった結果と、前へたどった結果が、どちらのテーブルでも、`ORDER BY` の末尾に主キーを補ったページングなしの結果と一致する。
 * キーの順に読めるページングでは、そのページが走査した範囲への並行書き込みが競合になり、範囲の外への書き込みは競合にならない。`EXPLAIN` の行と `TX_CONFLICT` の `metadata` が一致する。
 * EL-1 の目印に `page_token` を加える。同値の `ORDER BY` キーをまたぐページ境界、ページ間の行の挿入・削除、`prev_page_token` で前のページを読むこと、`64 MiB` 走査上限での途中返却、キーの順に読めない文のページング、不正・別クエリ・別パラメータ・別テナントの `page_token` の拒否（`INVALID_VALUE`）、`CROSS TENANT` でのページングの拒否（`INVALID_REQUEST`）を適合テストで確かめる。
-* 規模の検査：行数とページ位置を 10 倍にしても、キーの順に読める 1 ページの走査バイト数と作業メモリがページの位置に比例しない。キーの順に読めないページングでは、行数を 10 倍にしても、作業メモリが行数に比例しない。
+* KV Store の Binary Fuse Filter と SuRF について、点検索・プレフィックス走査・範囲走査（ユニーク制約、セカンダリ索引、リンク逆引き、ページング）で偽陰性が起きずフィルタ有無で読み取り結果が常に一致すること、同一の操作列で決定論的なファイル名一覧（SE-9）になること、既存の Bloom フィルタ方式のデータファイルも読めること、および復号のファズテストが通ることを確かめる。
+* 規模の検査：
+  * 行数とページ位置を 10 倍にしても、キーの順に読める 1 ページの走査バイト数と作業メモリがページの位置に比例しない。キーの順に読めないページングでは、行数を 10 倍にしても、作業メモリが行数に比例しない。
+  * Adjudicator の conflict history に積まれたエントリ数を 10 倍にしても、古いスナップショットのトランザクションに対する競合検証の計算量がエントリ数に比例しない（`maxLSN` 拡張 Interval B-Tree の枝刈り）。
 * 場面：ページング途中の対象行の並行挿入・削除。対話型トランザクション内での同一スナップショットページング。`osmia sql --page-size` によるスナップショット保持時間（5 分）を超える連続抽出。
 
 ### Milestone 13：Append-Only テーブルと列指向ストレージ
@@ -738,7 +743,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 **作るもの**
 
 * `CREATE APPEND ONLY TABLE`、`TIME INDEX`、`TTL`、単一列等価検索用の `CREATE INDEX`、および操作の規則（[Append-Only テーブル](design/tables.ja.md#append-only-テーブル)、[Table と Stream](design/objects.ja.md#table-と-stream)）。
-* Columnar Store（`.cpart`、内部連番 `_seq` を含む `(tenant_id, time_index, _seq)` 整列、UTC 日パーティション、Row Group、ZoneMap、索引付き列の等価スキップフィルタ、決定論的列圧縮、Active MemPart、フラッシュ・併合・書き直し・TTL 期限切れ削除ステップ、KV Store マニフェスト単一根への統合、OLTP キャッシュ隔離）（[列指向ストレージ](design/columnar-storage.ja.md)）。
+* Columnar Store（`.cpart`、内部連番 `_seq` を含む `(tenant_id, time_index, _seq)` 整列、UTC 日パーティション、Row Group、ZoneMap、**Binary Fuse Filter** による索引付き列の等価スキップフィルタ、**ALP** による `FLOAT64` の完全可逆圧縮を含む決定論的列圧縮、Active MemPart、フラッシュ・併合・書き直し・TTL 期限切れ削除ステップ、KV Store マニフェスト単一根への統合、OLTP キャッシュ隔離）（[列指向ストレージ](design/columnar-storage.ja.md)）。
 * 構造化 `AppendBatch`（`ExecuteTxRequest.appends`、`AppendResult`、`appendIndex` / `rowIndex` メタデータ）（[設計方針](design/api.ja.md#設計方針)、[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[エラー](design/api.ja.md#エラー)）。
 * 列バッチによるフィルタ・`GROUP BY` 集計実行器、`TIME INDEX` 走査の早期打ち切り（`ORDER BY <time_index> DESC LIMIT N`）と `ORDER BY <time_index>` のページング、および時系列集計関数（`date_trunc`、`time_bucket`、`date_part`、`percentile`）（[ページング](design/api.ja.md#ページング)、[時刻](design/expressions.ja.md#時刻)、[集計関数](design/expressions.ja.md#集計関数)）。
 * Append-Only テーブルの `EXPLAIN`（`filter_indexes` 含む）、OCC 競合規則（`INSERT` / `AppendBatch` 非競合・トランザクション内 `SELECT` 時間範囲競合）、1 行 1 MiB ほかの上限（[`EXPLAIN`](design/sql.ja.md#explain)、[競合の条件](design/transactions.ja.md#競合の条件)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
@@ -755,8 +760,9 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 * CL-1、CL-2、CL-3、CL-4 の照合を始める。
 * 通常テーブルの更新と Append-Only テーブルへの `INSERT` / 構造化 `AppendBatch` を同一シャードの同一トランザクションで行い、クラッシュ復旧後も両方あるか両方ないかである（TX-2、CL-1）。
-* 同じ操作列を 2 回流したとき、等価スキップフィルタを含む `.cpart` の SHA-256 ファイル名一覧が完全に一致する（CL-3）。
+* 同じ操作列を 2 回流したとき、Binary Fuse Filter と ALP 圧縮を含む `.cpart` の SHA-256 ファイル名一覧が完全に一致する（CL-3）。
 * Append-Only テーブルの索引の有無で、機械的に作った `=` / `IN` 問い合わせの結果が常に一致する。
+* `FLOAT64` の ALP 圧縮が、10 進小数・`NaN`・`±Inf`・`-0.0`・非正規化数・任意ビット列を含む入力に対してビット単位で完全可逆であること、および Binary Fuse Filter・ALP を含む `.cpart` 復号のファズテストが通ることを確かめる。
 * `.cpart` の CRC32C 破損注入で、誤った集計結果を返さず `data_corrupted` で停止する。
 * 仮想時計を進めて `TTL` 期限切れパーティションが確定エントリ経由で削除され、スナップショット解放後にファイルが消える。
 * 場面：MemPart フラッシュ途中の強制終了。併合・書き直しステップと古いスナップショットの並行。`AppendBatch` の途中行での `CHECK_VIOLATION` / `TYPE_MISMATCH`（`appendIndex`・`rowIndex` の返却と全体ロールバック）。`ORDER BY <time_index> DESC LIMIT N` の逆順早期打ち切り。`PURGE TENANT` による単一テナント `.cpart` 即時削除と混在 `.cpart` 書き直し。`date_trunc` の夏時間境界とタイムゾーン変換。`percentile` の作業メモリ上限超過。
@@ -912,6 +918,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * `Consume` と `Settle` の、テナントと権限の規則（[トランザクションの外の RPC](design/tenants.ja.md#トランザクションの外の-rpc)）。
 * Consumer の削除と、Consumer が残っている Stream の削除（[削除](design/schema-changes.ja.md#削除)）。
 * Stream と Consumer の関係（[Stream と Consumer](design/objects.ja.md#stream-と-consumer)）。
+* Stream Store の順不同 `ACK` 管理とセグメント回収への **Roaring Bitmap** の導入（[順不同の `ACK` とセグメント回収](design/architecture.ja.md#順不同の-ack-とセグメント回収)）。
 
 **完了の条件**
 
@@ -921,6 +928,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * 期限切れの後に届いた古い決着を、必ず拒否する（[古い処理からの保護](guarantees.ja.md#古い処理からの保護)）。
 * テナントの中の配信の順が、見えるようになった順と一致する。時刻指定のイベントを含む。
 * 期限と待ち時間は、仮想時計と、時計の注入で確かめる。
+* 連続 `ACK` 区間と一部テナントの遅延・`NAK` による疎な未完了が混在する負荷で、Roaring Bitmap による未完了管理・セグメント回収・ブロックコンパクションが正確に動き、直列化・復号の決定論性とファズテストが通ることを確かめる。
 * 規模の検査：
   * 未処理のイベントのないテナントを増やしても、プロセスのメモリが増えない。未処理のイベントを持つテナントと順序キーを増やしたときの増え方が、比例を超えない（[配信と順序](design/consumers.ja.md#配信と順序)）。
   * 発行と消費を続けても、ディスクの使用量が増え続けない。決着の順が不同でも、同じである。
@@ -1072,7 +1080,7 @@ Meta Raft と各 Data Shard の Journal を Multi-Raft に差し替え、複数�
 * 起動と、ノードの間の通信（[起動と通信](design/high-availability.ja.md#起動と通信)）。
 * クライアントからの接続、API / Router 層による透過プロキシ、リーダーの交代（[クライアントからの接続](design/high-availability.ja.md#クライアントからの接続)、[リーダーが替わるとき](design/high-availability.ja.md#リーダーが替わるとき)）。
 * 読み取りの一貫性、フォロワー／Read-only Learner による `ReadIndex` 読み取り、複数シャード横断 `Consume`（[読み取りの一貫性](design/high-availability.ja.md#読み取りの一貫性)）。
-* シャードリーダーが行うバックアップ送信と、シャードごとの状態の照合（[バックアップとアップグレード](design/high-availability.ja.md#バックアップとアップグレード)、[状態の照合](design/high-availability.ja.md#状態の照合)）。
+* シャードリーダーが行うバックアップ送信と、**LtHash**（Lattice Hash）を用いたシャードごとの状態の照合（KV Store・Stream Store・Columnar Store の並列物理スクラブと順不同集約、および検証ハーネスの再生の照合との統一）（[バックアップとアップグレード](design/high-availability.ja.md#バックアップとアップグレード)、[状態の照合](design/high-availability.ja.md#状態の照合)、[Raft の Journal](design/architecture.ja.md#raft-の-journal)）。
 * 公式 SDK の `min_catalog_version` 伝播（[接続・認証・機能レベル](design/sdk.ja.md#接続認証機能レベル)）。
 * クラスタとシャードの状態（[`system.cluster`](design/system-views.ja.md#systemcluster)、[`system.shards`](design/system-views.ja.md#systemshards)）。
 
@@ -1081,6 +1089,7 @@ Meta Raft と各 Data Shard の Journal を Multi-Raft に差し替え、複数�
 * 境界のテストが、Multi-Raft の Journal で、そのまま通る。
 * 適合テストが、高可用性構成（複数ノード・複数シャード）で通る。時刻に依存する筋書きは、時計の注入で流す。
 * 検証ハーネスに、ノードの停止と、ネットワークの分断を加える。これまでのすべての不変条件を Multi-Raft 構成で照合する。OP-3 の照合を始め、SH-1、SH-3、SH-4 を複数ノードで確かめる。
+* 状態の照合で、物理ファイル配置や併合状態が異なるレプリカ間でも論理状態が一致すれば LtHash の要約が一致し、任意の 1 バイト改変・欠損・ビット反転を検知して不一致ノードが停止すること（OP-3）を確かめる。
 * 複数ノードにシャードリーダーを分散させたとき、異なるシャード宛ての書き込みスループットがノード数とともに増える。
 * フォロワー／Read-only Learner 上の Append-Only テーブル集計 `Query` が線形化可能性（TX-4）を守りつつ実行できる。
 * 成功を返したコミットが、そのシャードの過半数のレプリカに残っている。リーダーでなくなったノードが古い状態を返さない（TX-4）。

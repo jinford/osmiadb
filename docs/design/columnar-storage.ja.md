@@ -35,7 +35,7 @@
 * **ファイル構成：**
   1. **ヘッダ：** フォーマット版、テーブル ID、パーティション日、スキーマ列 ID 一覧、総行数、Row Group 目次オフセット。
   2. **Row Group（8,192 行単位）：** 列ごとに連続した圧縮チャンク（`ColumnChunk`）を格納する。各列チャンクは独立した CRC32C チェックサムを持つ。
-  3. **Row Group メタデータ（ZoneMap と等価スキップフィルタ）：** 各 Row Group について `tenant_id` の `[min, max]`、`time_index` の `[min, max]`、全比較可能列の `[min, max, null_count]`、各列チャンクのファイル内オフセット・圧縮後サイズ、および `CREATE INDEX` が宣言された列の等価スキップフィルタ（実装は固定パラメータの Bloom Filter 等。ハッシュ関数・ビット長はフォーマット版で固定し CL-3 を維持する）を保持する。
+  3. **Row Group メタデータ（ZoneMap と等価スキップフィルタ）：** 各 Row Group について `tenant_id` の `[min, max]`、`time_index` の `[min, max]`、全比較可能列の `[min, max, null_count]`、各列チャンクのファイル内オフセット・圧縮後サイズ、および `CREATE INDEX` が宣言された列の等価スキップフィルタ（固定パラメータの **Binary Fuse Filter**。ハッシュ関数・シード試行順・ビット幅はフォーマット版で固定し CL-3 を維持する）を保持する。
   4. **フッタ：** メタデータオフセットと全体チェックサム。
 
 ## 列圧縮と ZoneMap
@@ -48,7 +48,8 @@
 | --- | --- |
 | `TIMESTAMP` | Delta エンコーディング（`time_index` は昇順）＋ zstd |
 | `INT64`、`UINT64`、`DATE`、`INTERVAL` | Delta または固定長配列 ＋ zstd |
-| `DECIMAL(p, s)`、`FLOAT64`、`UUID`、`BOOL` | 固定長配列（`BOOL` はビットパック）＋ zstd |
+| `FLOAT64` | **ALP**（Adaptive Lossless Floating-Point Compression：決定論的な 10 進スケール整数化＋Frame-of-Reference＋ビットパック＋例外配列。`NaN`・`±Inf`・`-0.0`・非正規化数を含めビット単位で完全可逆） |
+| `DECIMAL(p, s)`、`UUID`、`BOOL` | 固定長配列（`BOOL` はビットパック）＋ zstd |
 | `STRING` | Row Group 内辞書圧縮（ユニーク率 50% 未満のとき辞書 ID 配列、それ以外は長さ＋連結バイト列）＋ zstd |
 | `JSON`、`BYTES`、`Array`、`Struct`、`Map` | 決定論的シリアライズ ＋ zstd |
 | `Nullable` 列 | 有効性ビットマップ（Validity Bitmap）を別チャンクで保持 |
