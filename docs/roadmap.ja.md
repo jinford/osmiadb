@@ -714,7 +714,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * `OFFSET` を文法から除き、`SQL_SYNTAX` とする（[SQL のスコープ](design/sql.ja.md#sql-のスコープ)、[行の順序](design/sql.ja.md#行の順序)）。既存のテストと負荷生成から `OFFSET` を除く。
 * `QueryRequest`・`SqlStep` の `page_size` / `page_token` と `QueryResponse`・`StepResult` の `next_page_token` / `prev_page_token` によるページング（一意なキーの自動補完、次のページと前のページ、トークンの検証、キーの順に読める読み取りの走査量上限 `64 MiB`、キーの順に読めない読み取りのページング、選択リストの遅延評価）（[ページング](design/api.ja.md#ページング)、[索引の選び方](design/sql.ja.md#索引の選び方)、[評価の順](design/expressions.ja.md#評価の順)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。通常テーブル（単一テナント・共有テーブル）を対象とし、`proto/osmia/v1/database_service.proto` へ反映する。
 * `osmia sql` の `--page-size` と `--page-token`（[`osmia sql`](design/cli.ja.md#osmia-sql)）。
-* KV Store データファイルのフィルタ方式への **Binary Fuse Filter**（点検索用）および **SuRF**（Succinct Range Filter：プレフィックス・範囲走査用）の導入（[データファイル](design/storage-engine.ja.md#データファイル)）。既存の Bloom フィルタ方式のデータファイルも後方互換で読み続けられるようにする。Binary Fuse Filter は [Milestone 13](#milestone-13append-only-テーブルと列指向ストレージ) の Columnar Store と実装を共有する。
+* KV Store データファイルのフィルタ方式を Bloom フィルタから **Binary Fuse Filter**（点検索用）および **SuRF**（Succinct Range Filter：プレフィックス・範囲走査用）へ置き換える（[データファイル](design/storage-engine.ja.md#データファイル)）。Binary Fuse Filter は [Milestone 13](#milestone-13append-only-テーブルと列指向ストレージ) の Columnar Store と実装を共有する。
 * Adjudicator の conflict history（`CommitHistory`）への **`maxLSN` 拡張 Interval B-Tree** の導入（[整合性・性能・運用を支える内部設計と周辺部品](design/architecture.ja.md#整合性性能運用を支える内部設計と周辺部品)）。厳密な競合粒度と 128 MiB 予算による FIFO 退避規則を変えずに、直列検証を $O(|R| \log N)$ にする。
 
 **後に回すもの**
@@ -730,7 +730,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 索引の照合：索引を張ったテーブルと、索引のないテーブルに同じ行を入れる。`WHERE` と `ORDER BY`（昇順・降順・`NULL` を含む）を組み合わせた機械生成クエリについて、全ページを次へたどった結果と、前へたどった結果が、どちらのテーブルでも、`ORDER BY` の末尾に主キーを補ったページングなしの結果と一致する。
 * キーの順に読めるページングでは、そのページが走査した範囲への並行書き込みが競合になり、範囲の外への書き込みは競合にならない。`EXPLAIN` の行と `TX_CONFLICT` の `metadata` が一致する。
 * EL-1 の目印に `page_token` を加える。同値の `ORDER BY` キーをまたぐページ境界、ページ間の行の挿入・削除、`prev_page_token` で前のページを読むこと、`64 MiB` 走査上限での途中返却、キーの順に読めない文のページング、不正・別クエリ・別パラメータ・別テナントの `page_token` の拒否（`INVALID_VALUE`）、`CROSS TENANT` でのページングの拒否（`INVALID_REQUEST`）を適合テストで確かめる。
-* KV Store の Binary Fuse Filter と SuRF について、点検索・プレフィックス走査・範囲走査（ユニーク制約、セカンダリ索引、リンク逆引き、ページング）で偽陰性が起きずフィルタ有無で読み取り結果が常に一致すること、同一の操作列で決定論的なファイル名一覧（SE-9）になること、既存の Bloom フィルタ方式のデータファイルも読めること、および復号のファズテストが通ることを確かめる。
+* KV Store の Binary Fuse Filter と SuRF について、点検索・プレフィックス走査・範囲走査（ユニーク制約、セカンダリ索引、リンク逆引き、ページング）で偽陰性が起きずフィルタ有無で読み取り結果が常に一致すること、同一の操作列で決定論的なファイル名一覧（SE-9）になること、および復号のファズテストが通ることを確かめる。
 * 規模の検査：
   * 行数とページ位置を 10 倍にしても、キーの順に読める 1 ページの走査バイト数と作業メモリがページの位置に比例しない。キーの順に読めないページングでは、行数を 10 倍にしても、作業メモリが行数に比例しない。
   * Adjudicator の conflict history に積まれたエントリ数を 10 倍にしても、古いスナップショットのトランザクションに対する競合検証の計算量がエントリ数に比例しない（`maxLSN` 拡張 Interval B-Tree の枝刈り）。
