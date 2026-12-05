@@ -319,7 +319,7 @@ func (p *planner) query(rng *rand.Rand, tn string, queryOnly bool) Step {
 }
 
 // orderLimit writes ORDER BY of the column xk of the result, in either
-// order, with LIMIT, and sometimes OFFSET.
+// order, with LIMIT.
 func (g *queryGen) orderLimit() {
 	g.w(" ORDER BY xk")
 	if g.r.IntN(2) == 0 {
@@ -327,10 +327,6 @@ func (g *queryGen) orderLimit() {
 	}
 	g.w(" LIMIT ")
 	g.v(Int64Value(int64(1 + g.r.IntN(3))))
-	if g.r.IntN(3) == 0 {
-		g.w(" OFFSET ")
-		g.v(Int64Value(int64(g.r.IntN(3))))
-	}
 }
 
 // queryWrites returns one or two statements that write with queries in a

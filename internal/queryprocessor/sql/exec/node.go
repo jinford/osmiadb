@@ -100,15 +100,11 @@ func holds(cond *bind.Expr, row []types.Value, env *bind.Env) (bool, error) {
 	return v.AsBool(), nil
 }
 
-// limit runs the Limit n: it skips the first rows of its input that OFFSET
-// counts, passes the next rows that LIMIT counts, and then stops its input.
-// It evaluates LIMIT and OFFSET once, before it reads a row.
+// limit runs the Limit n: it passes the first rows of its input that LIMIT
+// counts, and then stops its input. It evaluates LIMIT once, before it
+// reads a row.
 func (r *run) limit(n *plan.Limit, env *bind.Env, left []types.Value, out emit) error {
-	limit, err := count(n.Limit, "LIMIT", env)
-	if err != nil {
-		return err
-	}
-	offset, err := count(n.Offset, "OFFSET", env)
+	limit, err := count(n.Limit, env)
 	if err != nil {
 		return err
 	}
@@ -116,10 +112,6 @@ func (r *run) limit(n *plan.Limit, env *bind.Env, left []types.Value, out emit) 
 		return nil
 	}
 	return r.rows(n.Input, env, left, func(row []types.Value, size int) (bool, error) {
-		if offset > 0 {
-			offset--
-			return true, nil
-		}
 		more, err := out(row, size)
 		if err != nil || !more {
 			return false, err
@@ -131,10 +123,9 @@ func (r *run) limit(n *plan.Limit, env *bind.Env, left []types.Value, out emit) 
 	})
 }
 
-// count returns the value of the expression x of LIMIT or OFFSET, which
-// clause names. It is -1 when x is nil. The value is an INT64 that is not
-// negative.
-func count(x *bind.Expr, clause string, env *bind.Env) (int64, error) {
+// count returns the value of the expression x of LIMIT, or -1 when x is
+// nil. The value is an INT64 that is not negative.
+func count(x *bind.Expr, env *bind.Env) (int64, error) {
 	if x == nil {
 		return -1, nil
 	}
@@ -143,8 +134,7 @@ func count(x *bind.Expr, clause string, env *bind.Env) (int64, error) {
 		return 0, err
 	}
 	if v.IsNull() || v.AsInt64() < 0 {
-		//msgcheck:allow clause is a keyword of the callers
-		return 0, dberr.New(reasons.InvalidValue, fmt.Sprintf("%s takes an INT64 that is not negative and not NULL", clause))
+		return 0, dberr.New(reasons.InvalidValue, "LIMIT takes an INT64 that is not negative and not NULL")
 	}
 	return v.AsInt64(), nil
 }

@@ -92,7 +92,7 @@ func queryRequests() []txOp {
 			qReadMaxOf:      step("SELECT x.k, (SELECT max(y.n) FROM t1 AS y WHERE y.k >= x.k) AS m FROM t0 AS x"),
 		}},
 		qLimit: query("SELECT x.k, x.n FROM t0 AS x LIMIT ?", Int64Value(2)),
-		qOrder: query("SELECT x.k AS xk, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x ORDER BY xk DESC LIMIT ? OFFSET ?", ints(2, 1)...),
+		qOrder: query("SELECT x.k AS xk, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x ORDER BY xk DESC LIMIT ?", Int64Value(2)),
 		qReadWrite: batch(
 			step("SELECT x.k, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x WHERE EXISTS (SELECT 1 FROM t1 AS y WHERE y.k = x.k)"),
 			step("UPDATE t0 SET n = n + ?, w = ? WHERE k = ? AND EXISTS (SELECT 1 FROM t1 AS y WHERE y.k = t0.k AND y.n >= ?) RETURNING k, n, w", Int64Value(5), StringValue("m2"), Int64Value(2), Int64Value(100)),
@@ -171,7 +171,7 @@ func TestTheQueryScriptReturnsTheRowsOfTheRules(t *testing.T) {
 		{qReads, qReadEmptyGroup, [][]Value{rowOf(i(0), null, null)}},
 		{qReads, qReadDistinct, [][]Value{rowOf(i(100)), rowOf(i(90))}},
 		{qReads, qReadMaxOf, [][]Value{rowOf(i(1), i(120)), rowOf(i(2), i(120)), rowOf(i(3), i(100))}},
-		{qOrder, 0, [][]Value{rowOf(i(2), i(120)), rowOf(i(1), i(100))}},
+		{qOrder, 0, [][]Value{rowOf(i(3), null), rowOf(i(2), i(120))}},
 		{qReadWrite, 1, [][]Value{rowOf(i(2), i(105), StringValue("m2"))}},
 		{qInsertSelect, 0, [][]Value{rowOf(i(11), StringValue("m3"), null, i(100)), rowOf(i(12), StringValue("m3"), BoolValue(true), i(105))}},
 		{qTransaction, 1, [][]Value{rowOf(i(3), StringValue("m4"), BoolValue(false), i(105))}},
@@ -182,8 +182,8 @@ func TestTheQueryScriptReturnsTheRowsOfTheRules(t *testing.T) {
 			t.Errorf("statement %d of operation %d returned %v, want %v", tc.step, tc.op, got, want)
 		}
 	}
-	if got := rowText(ops[qOrder].Response.Results[0].Rows[0]); got != rowText(rowOf(i(2), i(120))) {
-		t.Errorf("the first row of operation %d is %s, want the row of xk 2 in the descending order", qOrder, got)
+	if got := rowText(ops[qOrder].Response.Results[0].Rows[0]); got != rowText(rowOf(i(3), null)) {
+		t.Errorf("the first row of operation %d is %s, want the row of xk 3 in the descending order", qOrder, got)
 	}
 	if n := len(ops[qLimit].Response.Results[0].Rows); n != 2 {
 		t.Errorf("the query with LIMIT 2 returned %d rows", n)
@@ -276,7 +276,7 @@ func TestCheckSerialReportsALimitWithoutOrderByWithAnotherNumberOfRows(t *testin
 func TestCheckTransactionsReportsALimitWithOrderByWithAnotherRow(t *testing.T) {
 	ops, commits, _ := queryScript(t)
 	i := Int64Value
-	ops = withRows(ops, qOrder, 0, rowOf(i(3), NullValue()), rowOf(i(2), i(120)))
+	ops = withRows(ops, qOrder, 0, rowOf(i(2), i(120)), rowOf(i(1), i(100)))
 	checkReports(t, ops, commits, "TX-4", "the reads of operation 6 see no committed state")
 }
 

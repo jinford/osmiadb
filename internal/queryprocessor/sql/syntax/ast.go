@@ -482,9 +482,9 @@ type Statement interface {
 	Kind() statements.Kind
 }
 
-// Query is a query: SELECT, with an optional WITH, UNION, ORDER BY, LIMIT,
-// and OFFSET. It is the statement SELECT, and also the query in a
-// subquery, in WITH, and in INSERT ... SELECT.
+// Query is a query: SELECT, with an optional WITH, UNION, ORDER BY, and
+// LIMIT. It is the statement SELECT, and also the query in a subquery, in
+// WITH, and in INSERT ... SELECT.
 type Query struct {
 	At   int
 	With []*CTE
@@ -494,8 +494,8 @@ type Query struct {
 	Selects []*Select
 	Unions  []Union
 	OrderBy []*OrderItem
-	// Limit and Offset are nil when the query has no LIMIT or no OFFSET.
-	Limit, Offset Expr
+	// Limit is nil when the query has no LIMIT.
+	Limit Expr
 }
 
 // Union says how UNION joins two parts of a query.

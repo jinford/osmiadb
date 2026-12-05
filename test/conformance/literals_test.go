@@ -109,7 +109,8 @@ func TestALiteralTakesTheTypeOfItsPlace(t *testing.T) {
 				cl.checkBoth(t, "SELECT id FROM placed WHERE "+where, nil, ids, one, false)
 			}
 			cl.checkBoth(t, "SELECT id FROM placed WHERE d = 0.501", nil, ids, nil, false)
-			cl.checkBoth(t, "SELECT id FROM placed ORDER BY u LIMIT 1.0 OFFSET 1e0", nil, ids, one, true)
+			cl.checkBoth(t, "SELECT id FROM placed ORDER BY u DESC LIMIT 1.0", nil, ids, one, true)
+			cl.checkBoth(t, "SELECT id FROM placed ORDER BY u DESC LIMIT 1e0", nil, ids, one, true)
 
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
 			outOfRange := failure{code: connect.CodeOutOfRange, reason: "VALUE_OUT_OF_RANGE"}

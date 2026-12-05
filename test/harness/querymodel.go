@@ -21,8 +21,7 @@ import (
 //     without AS; WHERE; GROUP
 //     BY, HAVING, and the aggregate functions (groupmodel.go); the items
 //     '*', <name>.*, and expressions with or without AS; and DISTINCT;
-//   - ORDER BY of the names of the columns of the result, LIMIT, and
-//     OFFSET;
+//   - ORDER BY of the names of the columns of the result, and LIMIT;
 //   - EXISTS, a subquery that gives one value, and IN with a subquery, in
 //     the expressions. A subquery can read the rows of the levels around
 //     it.
@@ -34,7 +33,7 @@ import (
 //
 // LIMIT without ORDER BY gives any rows of the query, as many as LIMIT
 // says. The checks compare the rows of such a query with all the rows of
-// the query, as a part of them. ORDER BY with LIMIT or OFFSET sorts by
+// the query, as a part of them. ORDER BY with LIMIT sorts by
 // values that the load keeps unique where the cut falls, so the rows of the
 // cut are known.
 //
@@ -94,7 +93,7 @@ func readOf(q *syntax.Query) (readSpec, error) {
 		spec.order = append(spec.order, sortColumn{name: ref.Parts[0].Name, desc: o.Desc})
 	}
 	s := q.Selects[0]
-	if len(q.Selects) == 1 && len(q.With) == 0 && q.Limit == nil && q.Offset == nil && s.From != nil && s.From.Unnest == nil &&
+	if len(q.Selects) == 1 && len(q.With) == 0 && q.Limit == nil && s.From != nil && s.From.Unnest == nil &&
 		s.Where == nil && !s.Distinct && len(s.GroupBy) == 0 && s.Having == nil && len(s.Items) == 1 && s.Items[0].Star && s.Items[0].Table == nil {
 		spec.whole = spec.tables[0]
 	}
@@ -171,7 +170,7 @@ func queryTables(q *syntax.Query, with []string, add func(string)) error {
 	for _, o := range q.OrderBy {
 		exprs = append(exprs, o.Expr)
 	}
-	exprs = append(exprs, q.Limit, q.Offset)
+	exprs = append(exprs, q.Limit)
 	for _, e := range exprs {
 		if err := exprQueries(e, func(sub *syntax.Query) error { return queryTables(sub, with, add) }); err != nil {
 			return err
@@ -830,11 +829,11 @@ func givenBefore(e syntax.Expr, before []string, level []fromItem) bool {
 	return false
 }
 
-// cut returns the rows of the query q after its ORDER BY, LIMIT, and
-// OFFSET, from the rows rel. Without ORDER BY, LIMIT marks the rows as any
-// of them, and ORDER BY without LIMIT and OFFSET changes no row.
+// cut returns the rows of the query q after its ORDER BY and LIMIT, from
+// the rows rel. Without ORDER BY, LIMIT marks the rows as any of them, and
+// ORDER BY without LIMIT changes no row.
 func (qr *queryRun) cut(q *syntax.Query, rel relation) (relation, error) {
-	if q.Limit == nil && q.Offset == nil {
+	if q.Limit == nil {
 		return rel, nil
 	}
 	n, err := qr.count(q.Limit, len(rel.rows))
@@ -845,21 +844,15 @@ func (qr *queryRun) cut(q *syntax.Query, rel relation) (relation, error) {
 		rel.limit = n
 		return rel, nil
 	}
-	off, err := qr.count(q.Offset, 0)
-	if err != nil {
-		return relation{}, err
-	}
 	rows, order, err := sorted(q, rel)
 	if err != nil {
 		return relation{}, err
 	}
-	from, to := min(off, len(rows)), min(off+n, len(rows))
-	for _, at := range []int{from, to} {
-		if at > 0 && at < len(rows) && order(rows[at-1], rows[at]) == 0 {
-			return relation{}, notRunForm("ORDER BY with equal values at the cut of LIMIT or OFFSET")
-		}
+	to := min(n, len(rows))
+	if to > 0 && to < len(rows) && order(rows[to-1], rows[to]) == 0 {
+		return relation{}, notRunForm("ORDER BY with equal values at the cut of LIMIT")
 	}
-	rel.rows = rows[from:to]
+	rel.rows = rows[:to]
 	return rel, nil
 }
 
@@ -937,7 +930,7 @@ func sortOrder(a, b Value, desc bool) (int, error) {
 	return c, nil
 }
 
-// count returns the value of LIMIT or OFFSET e, or none when e is nil.
+// count returns the value of LIMIT e, or none when e is nil.
 func (qr *queryRun) count(e syntax.Expr, none int) (int, error) {
 	if e == nil {
 		return none, nil
@@ -948,7 +941,7 @@ func (qr *queryRun) count(e syntax.Expr, none int) (int, error) {
 		return 0, err
 	}
 	if !o.ok || o.v.Int64 == nil || *o.v.Int64 < 0 {
-		return 0, notRunForm("LIMIT or OFFSET that is not an INT64 from 0")
+		return 0, notRunForm("LIMIT that is not an INT64 from 0")
 	}
 	return int(min(*o.v.Int64, math.MaxInt32)), nil
 }

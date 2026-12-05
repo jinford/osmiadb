@@ -406,16 +406,15 @@ func TestAParameterTakesNoTypeFromALiteral(t *testing.T) {
 	}
 }
 
-// LIMIT and OFFSET expect INT64: a number takes it when it is an integer.
+// LIMIT expects INT64: a number takes it when it is an integer.
 func TestLimitTakesAnInt64Literal(t *testing.T) {
 	var n int
 	cat := oneTable{t: items(t), reads: &n}
 	for sql, want := range map[string]reasons.Error{
-		"SELECT id FROM t LIMIT 1.0":            {},
-		"SELECT id FROM t LIMIT 1e1":            {},
-		"SELECT id FROM t LIMIT 1.5":            reasons.ValueOutOfRange,
-		"SELECT id FROM t ORDER BY id OFFSET 2": {},
-		"SELECT id FROM t LIMIT '1'":            reasons.TypeMismatch,
+		"SELECT id FROM t LIMIT 1.0": {},
+		"SELECT id FROM t LIMIT 1e1": {},
+		"SELECT id FROM t LIMIT 1.5": reasons.ValueOutOfRange,
+		"SELECT id FROM t LIMIT '1'": reasons.TypeMismatch,
 	} {
 		if _, err := bindIn(t, sql, cat, cat); reasonOf(err) != want || (err == nil) != (want == reasons.Error{}) {
 			t.Errorf("bind %q: %v, want the reason %v", sql, err, want)

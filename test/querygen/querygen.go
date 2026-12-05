@@ -10,9 +10,9 @@
 // server, and compares the rows of the server with each other. A query
 // reads the tables, the queries of WITH, and unnest in FROM, with unnest
 // after a comma, follows the links of the tables with paths, and has WHERE, subqueries of each form, which read
-// the rows of the outer queries at times, UNION, ORDER BY with LIMIT and
-// OFFSET, GROUP BY with the aggregate functions, DISTINCT, and expressions
-// of each type.
+// the rows of the outer queries at times, UNION, ORDER BY with LIMIT,
+// GROUP BY with the aggregate functions, DISTINCT, and expressions of each
+// type.
 package querygen
 
 import (

@@ -3,7 +3,7 @@ package syntax
 import "strings"
 
 // query parses a query: [WITH ...] SELECT ... [UNION ...] [ORDER BY ...]
-// [LIMIT ...] [OFFSET ...].
+// [LIMIT ...].
 //
 // The items of the FROM of the query are levels of nesting around
 // everything that the query holds. The parser reads the items of a SELECT
@@ -76,9 +76,6 @@ func (p *parser) clauses() *Query {
 	}
 	if p.acceptKeyword("LIMIT") {
 		q.Limit = p.expr()
-	}
-	if p.acceptKeyword("OFFSET") {
-		q.Offset = p.expr()
 	}
 	return q
 }

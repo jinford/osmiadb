@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -12,8 +13,7 @@ import (
 )
 
 // The tests in this file run INSERT, UPDATE, DELETE, and SELECT with WHERE,
-// ORDER BY, LIMIT, and OFFSET, and check the rows that they leave and
-// return.
+// ORDER BY, and LIMIT, and check the rows that they leave and return.
 
 // sqlStep returns a statement with the values of its parameters.
 func sqlStep(sql string, params ...*osmiav1.Value) *osmiav1.SqlStep {
@@ -244,9 +244,8 @@ func TestInsertUpdateAndDeleteChangeTheRows(t *testing.T) {
 
 // SELECT returns the items of its list, the rows that WHERE selects, in the
 // order of ORDER BY, with NULL last in ascending order and first in
-// descending order, and the rows that LIMIT and OFFSET leave. OFFSET without
-// ORDER BY fails with INVALID_REQUEST, and LIMIT with a negative value with
-// INVALID_VALUE.
+// descending order, and the rows that LIMIT leaves. LIMIT with a negative
+// value or NULL fails with INVALID_VALUE.
 func TestSelectFiltersSortsAndLimitsTheRows(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -286,10 +285,9 @@ func TestSelectFiltersSortsAndLimitsTheRows(t *testing.T) {
 				{"SELECT id FROM items ORDER BY qty, id", nil, ids(4, 1, 3, 5, 2), true},
 				{"SELECT id FROM items ORDER BY qty DESC, id", nil, ids(2, 5, 1, 3, 4), true},
 				{"SELECT id FROM items ORDER BY id LIMIT 2", nil, ids(1, 2), true},
-				{"SELECT id FROM items ORDER BY id LIMIT 2 OFFSET 3", nil, ids(4, 5), true},
-				{"SELECT id FROM items ORDER BY name DESC LIMIT ? OFFSET ?", []*osmiav1.Value{int64Value(1), int64Value(1)}, ids(1), true},
-				{"SELECT id FROM items ORDER BY id OFFSET 4", nil, ids(5), true},
-				{"SELECT id FROM items ORDER BY id OFFSET 9", nil, ids(), true},
+				{"SELECT id FROM items WHERE id > 3 ORDER BY id LIMIT 2", nil, ids(4, 5), true},
+				{"SELECT id FROM items WHERE name < 'c' ORDER BY name DESC LIMIT ?", []*osmiav1.Value{int64Value(1)}, ids(1), true},
+				{"SELECT id FROM items ORDER BY id LIMIT 9", nil, ids(1, 2, 3, 4, 5), true},
 				{"SELECT id FROM items WHERE id > 3 LIMIT 0", nil, ids(), true},
 				{"SELECT i.id FROM items AS i WHERE i.qty < 6 ORDER BY i.id", nil, ids(1, 3, 4), true},
 				{"SELECT public.items.id FROM public.items WHERE items.id < 2", nil, ids(1), true},
@@ -310,11 +308,70 @@ func TestSelectFiltersSortsAndLimitsTheRows(t *testing.T) {
 				[]*osmiav1.Column{{Name: "three", Type: "INT64"}, {Name: "x", Type: "STRING"}},
 				[]*osmiav1.Row{values(int64Value(3), stringValue("x"))}, true)
 
-			invalidRequest := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
-			cl.fails(t, invalidRequest, sqlStep("SELECT id FROM items OFFSET 1"))
 			invalidValue := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
 			cl.fails(t, invalidValue, sqlStep("SELECT id FROM items LIMIT ?", int64Value(-1)))
-			cl.fails(t, invalidValue, sqlStep("SELECT id FROM items ORDER BY id OFFSET ?", nullValue()))
+			cl.fails(t, invalidValue, sqlStep("SELECT id FROM items ORDER BY id LIMIT ?", nullValue()))
+		},
+	})
+}
+
+// OFFSET is not part of the grammar, and stays a reserved word. Every
+// statement that writes OFFSET as a clause or as an unquoted name fails
+// with SQL_SYNTAX and sqlOffset at OFFSET, in a transaction and with Query,
+// and commits no earlier write of the transaction. In quotes, "offset" is a
+// name.
+func TestOffsetFailsWithSQLSyntax(t *testing.T) {
+	parallel(t)
+	cases := []struct {
+		sql, at string
+		query   bool
+	}{
+		{sql: "SELECT id FROM items ORDER BY id LIMIT 1 OFFSET 1", at: "OFFSET", query: true},
+		{sql: "SELECT id FROM items ORDER BY id OFFSET 1", at: "OFFSET", query: true},
+		{sql: "SELECT id FROM items OFFSET 1", at: "OFFSET", query: true},
+		{sql: "SELECT (SELECT id FROM items ORDER BY id LIMIT 1 OFFSET 1)", at: "OFFSET", query: true},
+		{sql: "SELECT id FROM items WHERE id IN (SELECT id FROM items ORDER BY id LIMIT 1 OFFSET 1)", at: "OFFSET", query: true},
+		{sql: "SELECT id FROM items WHERE EXISTS (SELECT 1 FROM items OFFSET 1)", at: "OFFSET", query: true},
+		{sql: "WITH c AS (SELECT id FROM items ORDER BY id LIMIT 1 OFFSET 1) SELECT id FROM c", at: "OFFSET", query: true},
+		{sql: "SELECT id FROM items OFFSET 1 UNION ALL SELECT id FROM items", at: "OFFSET", query: true},
+		{sql: "SELECT id FROM items UNION ALL SELECT id FROM items ORDER BY id LIMIT 1 OFFSET 1", at: "OFFSET", query: true},
+		{sql: "INSERT INTO items (id, name, qty) SELECT id + 10, name, qty FROM items ORDER BY id LIMIT 1 OFFSET 1", at: "OFFSET"},
+		{sql: "EXPLAIN SELECT id FROM items ORDER BY id LIMIT 1 OFFSET 1", at: "OFFSET", query: true},
+		{sql: "SELECT offset FROM items", at: "offset", query: true},
+		{sql: "SELECT id AS offset FROM items", at: "offset", query: true},
+		{sql: "SELECT id FROM items AS offset", at: "offset", query: true},
+	}
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t, sqlStep(createItems))
+			cl.batch(t, sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'b', 5), (2, 'a', NULL)"))
+			for _, tc := range cases {
+				at := strings.Index(tc.sql, tc.at)
+				want := failure{
+					code:     connect.CodeInvalidArgument,
+					reason:   "SQL_SYNTAX",
+					metadata: map[string]string{"sqlOffset": strconv.Itoa(at)},
+				}
+				cl.fails(t, want,
+					sqlStep("INSERT INTO items (id, name, qty) VALUES (9, 'z', 0)"),
+					sqlStep(tc.sql),
+				)
+				if tc.query {
+					got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: tc.sql})
+					checkFailure(t, "Query of "+tc.sql, got, want)
+				}
+			}
+			cl.execDDLFails(t,
+				failure{code: connect.CodeInvalidArgument, reason: "SQL_SYNTAX", metadata: map[string]string{"sqlOffset": strconv.Itoa(len("CREATE TABLE "))}},
+				sqlStep("CREATE TABLE offset (id INT64, PRIMARY KEY (id))"),
+			)
+			cl.checkBoth(t, `SELECT id AS "offset" FROM items ORDER BY id`, nil,
+				cols("offset", "INT64"), []*osmiav1.Row{values(int64Value(1)), values(int64Value(2))}, true)
 		},
 	})
 }

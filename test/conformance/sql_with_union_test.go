@@ -220,7 +220,7 @@ func TestAWithConflictsOnTheRangesThatItReads(t *testing.T) {
 // a row before them, from every part. The result has the names of the
 // columns of the first SELECT. A column is Nullable when a SELECT gives a
 // Nullable column at its place. A literal of a later SELECT takes the type
-// of the column of the first. ORDER BY, LIMIT, and OFFSET take the rows of
+// of the column of the first. ORDER BY and LIMIT take the rows of
 // the result, and ORDER BY names its columns.
 func TestUnionJoinsTheRowsOfItsSelects(t *testing.T) {
 	parallel(t)
@@ -249,7 +249,7 @@ func TestUnionJoinsTheRowsOfItsSelects(t *testing.T) {
 				{sql: "SELECT order_id FROM lines UNION SELECT 1 UNION ALL SELECT 1", columns: cols("order_id", "INT64"), want: []*osmiav1.Row{values(i(1)), values(i(2)), values(i(9)), values(i(1))}},
 				{sql: "SELECT order_id FROM lines UNION ALL SELECT 2 UNION SELECT 9", columns: cols("order_id", "INT64"), want: []*osmiav1.Row{values(i(1)), values(i(2)), values(i(9))}},
 				{sql: "SELECT id AS k, customer FROM orders UNION SELECT order_id, sku FROM lines ORDER BY k DESC, customer LIMIT 3", columns: cols("k", "INT64", "customer", "STRING"), want: []*osmiav1.Row{values(i(9), str("cap")), values(i(3), str("cat")), values(i(2), str("bob"))}, ordered: true},
-				{sql: "SELECT id FROM orders UNION ALL SELECT order_id FROM lines ORDER BY id LIMIT 2 OFFSET 2", columns: id, want: []*osmiav1.Row{values(i(1)), values(i(2))}, ordered: true},
+				{sql: "SELECT id FROM orders UNION ALL SELECT order_id FROM lines ORDER BY id LIMIT 4", columns: id, want: []*osmiav1.Row{values(i(1)), values(i(1)), values(i(1)), values(i(2))}, ordered: true},
 				{sql: "SELECT id FROM orders UNION SELECT ? ORDER BY id DESC LIMIT 1", params: []*osmiav1.Value{i(5)}, columns: id, want: []*osmiav1.Row{values(i(5))}, ordered: true},
 				// NULLs are equal, and the column is Nullable.
 				{sql: "SELECT n FROM vals UNION SELECT 7", columns: cols("n", "Nullable(INT64)"), want: []*osmiav1.Row{values(null), values(i(7))}},

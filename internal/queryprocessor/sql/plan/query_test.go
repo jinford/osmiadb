@@ -115,11 +115,11 @@ func TestTheRangeOfTheFirstItemFollowsWhere(t *testing.T) {
 }
 
 // The nodes of a query run the clauses in one order: the items of FROM in
-// a join, WHERE, the sort, LIMIT and OFFSET, and the items of the SELECT
-// last. A join evaluates WHERE itself, and a query of one table or of none
-// has a node for it. A query with no FROM has one row. A sort is not there
-// when the rows of the first table are in the order of ORDER BY, and it
-// stores its keys only when an item of the SELECT takes one.
+// a join, WHERE, the sort, LIMIT, and the items of the SELECT last. A join
+// evaluates WHERE itself, and a query of one table or of none has a node
+// for it. A query with no FROM has one row. A sort is not there when the
+// rows of the first table are in the order of ORDER BY, and it stores its
+// keys only when an item of the SELECT takes one.
 func TestTheNodesOfAQueryRunItsClausesInOneOrder(t *testing.T) {
 	c := joined(t)
 	for _, q := range []struct {
@@ -132,7 +132,7 @@ func TestTheNodesOfAQueryRunItsClausesInOneOrder(t *testing.T) {
 		{"SELECT a FROM t", "Project(Scan)", 1},
 		{"SELECT a, b FROM t WHERE c = 1 LIMIT 1", "Project(Limit(Filter(Scan)))", 2},
 		{"SELECT a FROM t ORDER BY c", "Project(Sort(Scan))", 1},
-		{"SELECT a FROM t ORDER BY c LIMIT 2 OFFSET 1", "Project(Limit(Sort(Scan)))", 1},
+		{"SELECT a FROM t ORDER BY c LIMIT 2", "Project(Limit(Sort(Scan)))", 1},
 		{"SELECT c AS x, a FROM t ORDER BY x", "Project(SortStore(Scan))", 2},
 		{"SELECT c + 1 AS x, a FROM t WHERE a > 1 ORDER BY b, x DESC", "Project(SortStore(Filter(Scan)))", 2},
 		// The rows of a scan are in the order of the primary key.
