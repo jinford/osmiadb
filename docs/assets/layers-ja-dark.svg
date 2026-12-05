@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 620" width="880" height="620" role="img" aria-label="OsmiaDB のレイヤー構成と保存・読み出しの流れ">
+  <defs>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#f59e0b"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#38bdf8"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Hiragino Sans', 'Noto Sans JP', sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="880" height="620" rx="12" fill="#0d1117"/>
+
+  <!-- Header & Legend -->
+  <text x="24" y="36" fill="#f0f6fc" font-size="15.5" font-weight="700">OsmiaDB のレイヤー構成と保存・読み出しの流れ</text>
+  <line x1="590" y1="31" x2="614" y2="31" stroke="#f59e0b" stroke-width="2.5"/>
+  <text x="622" y="35" fill="#8b949e" font-size="11.5" font-weight="500">保存（書き込み）</text>
+  <line x1="734" y1="31" x2="758" y2="31" stroke="#38bdf8" stroke-width="2.5"/>
+  <text x="766" y="35" fill="#8b949e" font-size="11.5" font-weight="500">読み出し（Snapshot）</text>
+
+  <!-- Client pill -->
+  <rect x="290" y="52" width="300" height="36" rx="18" fill="#1a2230" stroke="#323d4f" stroke-width="1.4"/>
+  <text x="440" y="75" text-anchor="middle" fill="#f0f6fc" font-size="13" font-weight="700">Client (gRPC / HTTP+JSON)</text>
+
+  <!-- Arrows: Client -> API / Router -->
+  <line x1="370" y1="88" x2="370" y2="112" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text x="358" y="105" text-anchor="end" fill="#fbbf24" font-size="11" font-weight="600">書き込み</text>
+  <line x1="510" y1="88" x2="510" y2="112" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <text x="522" y="105" text-anchor="start" fill="#7dd3fc" font-size="11" font-weight="600">読み出し</text>
+
+  <!-- 1. API / Router -->
+  <rect x="24" y="116" width="832" height="54" rx="9" fill="#1a2230" stroke="#323d4f" stroke-width="1.3"/>
+  <text x="44" y="139" fill="#f0f6fc" font-size="13.5" font-weight="700">API / Router</text>
+  <text x="44" y="158" fill="#8b949e" font-size="11.5">リクエスト受付・認証・担当シャードへの透過転送</text>
+
+  <!-- Arrows: API -> Query Processor -->
+  <line x1="370" y1="170" x2="370" y2="192" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <line x1="510" y1="170" x2="510" y2="192" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+  <!-- 2. Query Processor -->
+  <rect x="24" y="196" width="832" height="54" rx="9" fill="#1a2230" stroke="#323d4f" stroke-width="1.3"/>
+  <text x="44" y="219" fill="#f0f6fc" font-size="13.5" font-weight="700">Query Processor</text>
+  <text x="44" y="238" fill="#8b949e" font-size="11.5">SQL を解析・計画・実行し、Snapshot を読んで書き込み候補を作る（状態を持たない）</text>
+
+  <!-- Write path: Query Processor -> Adjudicator -->
+  <line x1="312" y1="250" x2="312" y2="278" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text x="324" y="268" fill="#fbbf24" font-size="11" font-weight="600">commit request（読んだ範囲 + 書き込み候補）</text>
+
+  <!-- 3. Adjudicator -->
+  <rect x="24" y="282" width="584" height="56" rx="9" fill="#1a2230" stroke="#323d4f" stroke-width="1.3"/>
+  <text x="44" y="305" fill="#f0f6fc" font-size="13.5" font-weight="700">Adjudicator</text>
+  <text x="44" y="325" fill="#8b949e" font-size="11.5">競合を判定し、コミット順・時刻・ID を確定する（リーダーのメモリのみ）</text>
+
+  <!-- Write path: Adjudicator -> Journal -->
+  <line x1="312" y1="338" x2="312" y2="366" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text x="324" y="356" fill="#fbbf24" font-size="11" font-weight="600">確定エントリ（絶対値）</text>
+
+  <!-- 4. Journal -->
+  <rect x="24" y="370" width="584" height="56" rx="9" fill="#1a2230" stroke="#323d4f" stroke-width="1.3"/>
+  <text x="44" y="393" fill="#f0f6fc" font-size="13.5" font-weight="700">Journal</text>
+  <text x="44" y="413" fill="#8b949e" font-size="11.5">確定した変更を LSN 順に永続化・複製する（WAL / Raft）</text>
+
+  <!-- Write path: Journal -> Storage -->
+  <line x1="312" y1="426" x2="312" y2="454" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text x="324" y="444" fill="#fbbf24" font-size="11" font-weight="600">LSN 順に適用</text>
+
+  <!-- Snapshot Read Bypass (Right side) -->
+  <line x1="678" y1="256" x2="678" y2="452" stroke="#38bdf8" stroke-width="2.2" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)"/>
+  <rect x="694" y="318" width="154" height="72" rx="8" fill="#0e2438" stroke="#38bdf8" stroke-width="1"/>
+  <text x="771" y="340" text-anchor="middle" fill="#7dd3fc" font-size="12" font-weight="700">Snapshot 読み出し</text>
+  <text x="771" y="359" text-anchor="middle" fill="#8b949e" font-size="10.5">Adjudicator・Journal</text>
+  <text x="771" y="375" text-anchor="middle" fill="#8b949e" font-size="10.5">は通らない</text>
+
+  <!-- 5. Storage (State Machine + 3 Stores) -->
+  <rect x="24" y="458" width="832" height="90" rx="9" fill="#1a2230" stroke="#323d4f" stroke-width="1.3"/>
+  <text x="44" y="480" fill="#f0f6fc" font-size="13.5" font-weight="700">Storage</text>
+  <text x="122" y="480" fill="#8b949e" font-size="11.5">SQL を再実行せず決定論的に状態を反映する State Machine と Snapshot 読み口</text>
+
+  <!-- 3 Stores inside Storage -->
+  <rect x="44" y="492" width="252" height="44" rx="7" fill="#151c27" stroke="#323d4f" stroke-width="1.1"/>
+  <text x="170" y="511" text-anchor="middle" fill="#f0f6fc" font-size="12" font-weight="700">KV Store</text>
+  <text x="170" y="527" text-anchor="middle" fill="#8b949e" font-size="10.5">Table・索引・カタログ</text>
+
+  <rect x="314" y="492" width="252" height="44" rx="7" fill="#151c27" stroke="#323d4f" stroke-width="1.1"/>
+  <text x="440" y="511" text-anchor="middle" fill="#f0f6fc" font-size="12" font-weight="700">Columnar Store</text>
+  <text x="440" y="527" text-anchor="middle" fill="#8b949e" font-size="10.5">Append-Only・.cpart</text>
+
+  <rect x="584" y="492" width="252" height="44" rx="7" fill="#151c27" stroke="#323d4f" stroke-width="1.1"/>
+  <text x="710" y="511" text-anchor="middle" fill="#f0f6fc" font-size="12" font-weight="700">Stream Store</text>
+  <text x="710" y="527" text-anchor="middle" fill="#8b949e" font-size="10.5">イベント・配信状態</text>
+
+  <!-- Environment layer (isolated at bottom) -->
+  <rect x="24" y="562" width="832" height="44" rx="9" fill="#10151d" stroke="#3a4556" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <text x="44" y="588" fill="#f0f6fc" font-size="12.5" font-weight="700">Environment</text>
+  <text x="148" y="588" fill="#8b949e" font-size="11">ディスク・時計・ネットワーク・オブジェクトストレージ・乱数を最下層に隔離（依存は上から下への一方向のみ）</text>
+</svg>

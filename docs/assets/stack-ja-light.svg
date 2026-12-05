@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 460" width="880" height="460" role="img" aria-label="一般的なマルチテナントアプリの構成 vs OsmiaDB を使った構成">
+  <defs>
+    <marker id="arr-gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#6e7781"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Hiragino Sans', 'Noto Sans JP', sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="880" height="460" rx="12" fill="#ffffff"/>
+
+  <!-- BEFORE PANEL -->
+  <rect x="16" y="16" width="848" height="192" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="34" y="42" fill="#57606a" font-size="13" font-weight="700">一般的なマルチテナントアプリの構成</text>
+  <rect x="576" y="24" width="272" height="24" rx="12" fill="#eef2f6" stroke="#d0d7de" stroke-width="1"/>
+  <text x="712" y="40" text-anchor="middle" fill="#57606a" font-size="11" font-weight="500">5 つ以上の基盤・手動のテナント制御</text>
+
+  <!-- Before nodes -->
+  <!-- App & Workers -->
+  <rect x="34" y="88" width="142" height="58" rx="8" fill="#ffffff" stroke="#c9d1d9" stroke-width="1.3"/>
+  <text x="105" y="122" text-anchor="middle" fill="#1f2328" font-size="13" font-weight="600">アプリ &amp; ワーカー</text>
+
+  <!-- OLTP DB + Outbox -->
+  <rect x="234" y="64" width="156" height="48" rx="8" fill="#ffffff" stroke="#c9d1d9" stroke-width="1.3"/>
+  <text x="312" y="93" text-anchor="middle" fill="#1f2328" font-size="12.5" font-weight="600">OLTP DB + Outbox</text>
+
+  <!-- Relay / CDC -->
+  <rect x="444" y="64" width="132" height="48" rx="8" fill="#ffffff" stroke="#c9d1d9" stroke-width="1.3"/>
+  <text x="510" y="93" text-anchor="middle" fill="#1f2328" font-size="12.5" font-weight="600">リレー / CDC</text>
+
+  <!-- Queue + DLQ -->
+  <rect x="630" y="64" width="148" height="48" rx="8" fill="#ffffff" stroke="#c9d1d9" stroke-width="1.3"/>
+  <text x="704" y="93" text-anchor="middle" fill="#1f2328" font-size="12.5" font-weight="600">キュー + DLQ</text>
+
+  <!-- Cron / Scheduler -->
+  <rect x="234" y="142" width="156" height="48" rx="8" fill="#ffffff" stroke="#c9d1d9" stroke-width="1.3"/>
+  <text x="312" y="171" text-anchor="middle" fill="#1f2328" font-size="12.5" font-weight="600">Cron / スケジューラ</text>
+
+  <!-- Analytics DB -->
+  <rect x="444" y="142" width="186" height="48" rx="8" fill="#ffffff" stroke="#c9d1d9" stroke-width="1.3"/>
+  <text x="537" y="163" text-anchor="middle" fill="#1f2328" font-size="12.5" font-weight="600">分析用 DB</text>
+  <text x="537" y="180" text-anchor="middle" fill="#57606a" font-size="10.5">ダッシュボード・履歴</text>
+
+  <!-- Before arrows -->
+  <!-- App -> OLTP -->
+  <path d="M 176 105 L 204 105 L 204 88 L 230 88" fill="none" stroke="#6e7781" stroke-width="1.5" marker-end="url(#arr-gray)"/>
+  <!-- OLTP -> CDC -> MQ -->
+  <line x1="390" y1="88" x2="440" y2="88" stroke="#6e7781" stroke-width="1.5" marker-end="url(#arr-gray)"/>
+  <line x1="576" y1="88" x2="626" y2="88" stroke="#6e7781" stroke-width="1.5" marker-end="url(#arr-gray)"/>
+  <!-- MQ -> App (return loop around right/bottom) -->
+  <path d="M 778 88 L 814 88 L 814 198 L 105 198 L 105 150" fill="none" stroke="#6e7781" stroke-width="1.4" marker-end="url(#arr-gray)"/>
+  <!-- Cron -> App -->
+  <path d="M 234 166 L 204 166 L 204 130 L 180 130" fill="none" stroke="#6e7781" stroke-width="1.5" marker-end="url(#arr-gray)"/>
+  <!-- OLTP -. sync .-> Analytics -->
+  <path d="M 390 100 L 414 100 L 414 166 L 440 166" fill="none" stroke="#6e7781" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-gray)"/>
+  <rect x="396" y="124" width="36" height="16" rx="4" fill="#f6f8fa"/>
+  <text x="414" y="136" text-anchor="middle" fill="#57606a" font-size="10.5" font-style="italic">同期</text>
+
+  <!-- Transition Arrow -->
+  <line x1="440" y1="212" x2="440" y2="234" stroke="#d97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+
+  <!-- AFTER PANEL -->
+  <rect x="16" y="242" width="848" height="202" rx="10" fill="#fffdf7" stroke="#f59e0b" stroke-width="1.6"/>
+  <text x="34" y="268" fill="#b45309" font-size="13.5" font-weight="700">OsmiaDB を使った構成</text>
+  <rect x="540" y="250" width="308" height="24" rx="12" fill="#fef3c7" stroke="#f59e0b" stroke-width="1"/>
+  <text x="694" y="266" text-anchor="middle" fill="#b45309" font-size="11" font-weight="600">設定不要の単一バイナリ・一本のテナント境界</text>
+
+  <!-- App & Workers + Official SDK -->
+  <rect x="34" y="318" width="168" height="68" rx="8" fill="#ffffff" stroke="#c9d1d9" stroke-width="1.4"/>
+  <text x="118" y="346" text-anchor="middle" fill="#1f2328" font-size="13.5" font-weight="700">アプリ &amp; ワーカー</text>
+  <text x="118" y="368" text-anchor="middle" fill="#57606a" font-size="11">公式 SDK (osmiadb)</text>
+
+  <!-- Bidirectional connection -->
+  <line x1="208" y1="352" x2="354" y2="352" stroke="#d97706" stroke-width="2" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)"/>
+  <text x="281" y="338" text-anchor="middle" fill="#1f2328" font-size="11.5" font-weight="600" class="mono">gRPC / HTTP+JSON</text>
+  <text x="281" y="372" text-anchor="middle" fill="#b45309" font-size="11" font-weight="600">1 テナント・1 原子的 TX</text>
+
+  <!-- Single binary container -->
+  <rect x="362" y="284" width="486" height="146" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.6"/>
+  <text x="380" y="306" fill="#b45309" font-size="12.5" font-weight="700" class="mono">osmia — 単一バイナリ</text>
+
+  <!-- 2x2 capability cards -->
+  <rect x="376" y="316" width="224" height="48" rx="7" fill="#ffffff" stroke="#e5d5b5" stroke-width="1.2"/>
+  <text x="488" y="337" text-anchor="middle" fill="#1f2328" font-size="12" font-weight="600">テーブル &amp; 索引</text>
+  <text x="488" y="354" text-anchor="middle" fill="#57606a" font-size="10.5" class="mono">TENANT BY · REF · TTL</text>
+
+  <rect x="610" y="316" width="224" height="48" rx="7" fill="#ffffff" stroke="#e5d5b5" stroke-width="1.2"/>
+  <text x="722" y="337" text-anchor="middle" fill="#1f2328" font-size="12" font-weight="600">Stream・タイマー・Schedule</text>
+  <text x="722" y="354" text-anchor="middle" fill="#57606a" font-size="10.5" class="mono">EMIT · ACK · DLQ · cron</text>
+
+  <rect x="376" y="372" width="224" height="48" rx="7" fill="#ffffff" stroke="#e5d5b5" stroke-width="1.2"/>
+  <text x="488" y="393" text-anchor="middle" fill="#1f2328" font-size="12" font-weight="600">Append-Only 列指向</text>
+  <text x="488" y="410" text-anchor="middle" fill="#57606a" font-size="10.5">履歴・アプリ内ダッシュボード</text>
+
+  <rect x="610" y="372" width="224" height="48" rx="7" fill="#ffffff" stroke="#e5d5b5" stroke-width="1.2"/>
+  <text x="722" y="393" text-anchor="middle" fill="#1f2328" font-size="11.2" font-weight="600">CLI・マイグレーション・S3 バックアップ</text>
+  <text x="722" y="410" text-anchor="middle" fill="#57606a" font-size="10.5" class="mono">osmia migrate · restore</text>
+</svg>
