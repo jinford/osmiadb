@@ -26,7 +26,7 @@ Milestone の順番は、次の考えで決める。
 * 型は、その次に作る。システムビュー、Stream の列、設定項目が、型を使うためである。
 * バックアップと復元は、通常テーブル、シャード抽象、Append-Only テーブルがそろった時点で作る。それより後の機能は、作った Milestone で、復元の照合に加わる。
 * シャード抽象・DDL 分離・ノード共有 CommitLog は、テーブルの直後（[Milestone 11](#milestone-11シャード抽象と-ddl-分離)）で作る。単一ノードでも最初から Multi-Raft と同じシャード構造で動かし、それ以後のすべての機能をシャード境界の上で確かめるためである。
-* ページングと複数索引の交差、および `OFFSET` の廃止は、シャード抽象の直後（[Milestone 12](#milestone-12ページングと複数索引の交差)）で作る。Append-Only テーブル、Stream、DLQ、公式 SDK が最初から同じページングの仕組みを使い、それ以後のテストが `OFFSET` を使わないようにするためである。
+* ページングと `OFFSET` の廃止は、シャード抽象の直後（[Milestone 12](#milestone-12ページング)）で作る。Append-Only テーブル、Stream、DLQ、公式 SDK が最初から同じページングの仕組みを使い、それ以後のテストが `OFFSET` を使わないようにするためである。
 * Append-Only テーブルと列指向ストレージは、その直後（[Milestone 13](#milestone-13append-only-テーブルと列指向ストレージ)）で作る。バックアップ、権限、Stream、Multi-Raft のすべてが最初から 3 つの Store を扱うためである。
 * 認証と権限は、権限の対象になる名前空間とテーブルができた後で、Stream と Consumer より先に作る。それより後の機能は、作った Milestone で、権限の規則まで確かめる。
 * Multi-Raft による複製とシャード移動・分割は、単一ノードの機能がそろった後に作る。シャードごとの Journal の差し替えとノード間通信の追加だけで済むようにするため、それまでは、再生の照合（[検証ハーネス](#検証ハーネス)）で、各シャードの State Machine が決定論的であることを確かめ続ける。
@@ -336,7 +336,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 | | [9：クエリ](#milestone-9クエリ) | [SQL](design/sql.ja.md) |
 | | [10：テーブル](#milestone-10テーブル) | [テーブル](design/tables.ja.md)、[オブジェクトと名前空間](design/objects.ja.md) |
 | | [11：シャード抽象と DDL 分離](#milestone-11シャード抽象と-ddl-分離) | [高可用性構成](design/high-availability.ja.md)、[内部アーキテクチャ](design/architecture.ja.md)、[テナント](design/tenants.ja.md) |
-| | [12：ページングと複数索引の交差](#milestone-12ページングと複数索引の交差) | [API](design/api.ja.md)、[SQL](design/sql.ja.md)、[CLI](design/cli.ja.md) |
+| | [12：ページング](#milestone-12ページング) | [API](design/api.ja.md)、[SQL](design/sql.ja.md)、[CLI](design/cli.ja.md) |
 | | [13：Append-Only テーブルと列指向ストレージ](#milestone-13append-only-テーブルと列指向ストレージ) | [テーブル](design/tables.ja.md)、[列指向ストレージ](design/columnar-storage.ja.md)、[式と関数](design/expressions.ja.md) |
 | 3：永続性の運用 | [14：ディスクの空き](#milestone-14ディスクの空き) | [運用](design/operations.ja.md) |
 | | [15：バックアップと復元](#milestone-15バックアップと復元) | [運用](design/operations.ja.md) |
@@ -635,7 +635,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 **後に回すもの**
 
 * 索引の自動の選択と、索引についての `EXPLAIN` の表示（[Milestone 10](#milestone-10テーブル)）。この Milestone では、主キーだけを使う。
-* `OFFSET` を文法から除くこと（[Milestone 12](#milestone-12ページングと複数索引の交差)）。
+* `OFFSET` を文法から除くこと（[Milestone 12](#milestone-12ページング)）。
 
 **完了の条件**
 
@@ -668,7 +668,6 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * パスとリンクの作成に要る権限（[リンクと権限](design/security.ja.md#リンクと権限)）。すべての文の権限と同じく、[Milestone 16](#milestone-16認証と権限) で作る。
 * `system.statement_stats` の `max_value_bytes` と `max_memory_bytes`（[`system.statement_stats`](design/system-views.ja.md#systemstatement_stats)）。文の統計と同じく、[Milestone 18](#milestone-18実行中のクエリと文の統計) で作る。
 * DML のジョブの、塊ごとのリンクの検査（[Milestone 26](#milestone-26dml-のジョブ)）。
-* `ORDER BY` を考慮した索引の自動選択と、複数索引の交差（[Milestone 12](#milestone-12ページングと複数索引の交差)）。
 
 **完了の条件**
 
@@ -706,15 +705,14 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 異なるシャードのテナントどうしの書き込みが、互いに Adjudicator の直列検証を待たずに並行コミットできる。
 * 場面：共有 CommitLog のグループコミット途中の強制終了。DDL と DML の混在拒否。テナント付き Tx からの共有テーブルアクセス拒否。複数シャードにまたがる `CROSS TENANT` 読み取り `Query`。
 
-### Milestone 12：ページングと複数索引の交差
+### Milestone 12：ページング
 
-`OFFSET` を文法から除き、キー位置へのシークによるページングと、通常テーブルでの複数索引の交差を作る。
+`OFFSET` を文法から除き、リクエストの項目によるページングを作る。
 
 **作るもの**
 
 * `OFFSET` を文法から除き、`SQL_SYNTAX` とする（[SQL のスコープ](design/sql.ja.md#sql-のスコープ)、[行の順序](design/sql.ja.md#行の順序)）。既存のテストと負荷生成から `OFFSET` を除く。
-* `ORDER BY` を考慮した索引の自動選択（逆順走査を含む）、同じ順序キーで並ぶ複数キーの相互シーク交差（Zigzag Merge）と遅延行取得、交差した各キーについての `EXPLAIN` の行と競合範囲の記録（[索引の選び方](design/sql.ja.md#索引の選び方)、[`EXPLAIN`](design/sql.ja.md#explain)、[競合の条件](design/transactions.ja.md#競合の条件)）。
-* `QueryRequest`・`SqlStep` の `page_size` / `page_token` と `QueryResponse`・`StepResult` の `next_page_token` / `prev_page_token` によるページング（主キーの自動補完、双方向走査、トークンの検証、1 ページの走査量上限 `64 MiB`、選択リストの遅延評価）（[ページング](design/api.ja.md#ページング)、[評価の順](design/expressions.ja.md#評価の順)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。通常テーブル（単一テナント・共有テーブル）を対象とし、`proto/osmia/v1/database_service.proto` へ反映する。
+* `QueryRequest`・`SqlStep` の `page_size` / `page_token` と `QueryResponse`・`StepResult` の `next_page_token` / `prev_page_token` によるページング（一意なキーの自動補完、次のページと前のページ、トークンの検証、キーの順に読める読み取りの走査量上限 `64 MiB`、キーの順に読めない読み取りのページング、選択リストの遅延評価）（[ページング](design/api.ja.md#ページング)、[索引の選び方](design/sql.ja.md#索引の選び方)、[評価の順](design/expressions.ja.md#評価の順)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。通常テーブル（単一テナント・共有テーブル）を対象とし、`proto/osmia/v1/database_service.proto` へ反映する。
 * `osmia sql` の `--page-size` と `--page-token`（[`osmia sql`](design/cli.ja.md#osmia-sql)）。
 
 **後に回すもの**
@@ -727,11 +725,11 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 **完了の条件**
 
 * `OFFSET` を書いた文が `SQL_SYNTAX` になる。
-* 索引の照合：単一列索引と 2 列索引を複数張ったテーブルと、索引のないテーブルに同じ行を入れる。複数の等しい条件と `ORDER BY`（昇順・降順・`NULL` を含む）を組み合わせた機械生成クエリ、および全ページを正順・逆順にたどったページングの結果が（索引のないテーブルで `ORDER BY` の末尾に主キーを補ったページングなしの結果と）一致する。
-* 交差に使ったどのキーの範囲への並行書き込みも競合になり、範囲の外への書き込みは競合にならない。`EXPLAIN` の行と `TX_CONFLICT` の `metadata` が一致する。
-* EL-1 の目印に `page_token` を加える。同値の `ORDER BY` キーをまたぐページ境界、ページ間の行の挿入・削除、`prev_page_token` による逆方向走査、`64 MiB` 走査上限での途中返却、不正・別クエリ・別パラメータ・別テナントの `page_token` の拒否（`INVALID_VALUE`）、キー順を満たさない `SELECT` や `CROSS TENANT` でのページングの拒否（`INVALID_REQUEST`）を適合テストで確かめる。
-* 規模の検査：行数とページ位置を 10 倍にしても、索引で絞った 1 ページの走査バイト数と作業メモリがページの位置に比例しない。
-* 場面：ページング途中の対象行の並行挿入・削除。複数索引交差で片方の索引列だけを変える並行 `UPDATE` の競合検出。対話型トランザクション内での同一スナップショットページング。`osmia sql --page-size` によるスナップショット保持時間（5 分）を超える連続抽出。
+* 索引の照合：索引を張ったテーブルと、索引のないテーブルに同じ行を入れる。`WHERE` と `ORDER BY`（昇順・降順・`NULL` を含む）を組み合わせた機械生成クエリについて、全ページを次へたどった結果と、前へたどった結果が、どちらのテーブルでも、`ORDER BY` の末尾に主キーを補ったページングなしの結果と一致する。
+* キーの順に読めるページングでは、そのページが走査した範囲への並行書き込みが競合になり、範囲の外への書き込みは競合にならない。`EXPLAIN` の行と `TX_CONFLICT` の `metadata` が一致する。
+* EL-1 の目印に `page_token` を加える。同値の `ORDER BY` キーをまたぐページ境界、ページ間の行の挿入・削除、`prev_page_token` で前のページを読むこと、`64 MiB` 走査上限での途中返却、キーの順に読めない文のページング、不正・別クエリ・別パラメータ・別テナントの `page_token` の拒否（`INVALID_VALUE`）、`CROSS TENANT` でのページングの拒否（`INVALID_REQUEST`）を適合テストで確かめる。
+* 規模の検査：行数とページ位置を 10 倍にしても、キーの順に読める 1 ページの走査バイト数と作業メモリがページの位置に比例しない。キーの順に読めないページングでは、行数を 10 倍にしても、作業メモリが行数に比例しない。
+* 場面：ページング途中の対象行の並行挿入・削除。対話型トランザクション内での同一スナップショットページング。`osmia sql --page-size` によるスナップショット保持時間（5 分）を超える連続抽出。
 
 ### Milestone 13：Append-Only テーブルと列指向ストレージ
 

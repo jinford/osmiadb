@@ -305,7 +305,7 @@ ORDER BY e.seq;
 * ただし、`NAMED` の衝突の判定と `CANCEL` の対象には、同じトランザクションで `EMIT` したイベントを含める。
 * `dead_letters()` は上の列に加えて DLQ 固有の列を返す（[DLQ のイベントの列](consumers.ja.md#dlq-のイベントの列)）。
 * テナント ID を指定したトランザクションでは、そのテナントのイベントだけが見える。指定していない場合は、すべてのイベントが対象になる。要る権限は、[テナント ID を指定していないトランザクションの文](tenants.ja.md#テナント-id-を指定していないトランザクションの文)にある。
-* 並び順は、[行の順序](sql.ja.md#行の順序)に従う。順番に読むときは `ORDER BY seq` を書く。[ページング](api.ja.md#ページング)（1 つのテナントまたはテナントなしに絞った読み取りに限る）に使える `ORDER BY` は、`FROM <stream>` では `seq`（`seq` 自体が一意なキーになる）、`scheduled_events()` では `visible_at`（同一時刻の順序は `event_id` で定める）とする。
+* 並び順は、[行の順序](sql.ja.md#行の順序)に従う。順番に読むときは `ORDER BY seq` を書く。[ページング](api.ja.md#ページング)で補う一意なキーは、`FROM <stream>` では `seq`、`scheduled_events()` では `event_id` である。キーの順に読める `ORDER BY` は、`FROM <stream>` では `seq` だけのもの、`scheduled_events()` では `visible_at` だけのものである。
 * `seq`、`emitted_at`、`tenant` の範囲を条件に書くと、読む範囲が、その範囲に狭まる。それ以外の条件だけでは、Stream の全体が読む範囲になる。読む範囲は、競合の判定にも使う（[競合の条件](transactions.ja.md#競合の条件)）。
 * `'WORKQUEUE'` の Stream では、まだ消費されていないイベントだけが見える。
 
