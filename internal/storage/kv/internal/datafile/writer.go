@@ -19,8 +19,7 @@ type Options struct {
 	// Version is the format version of the file. It must be FormatVersion1.
 	Version uint32
 	// Fixed are the fixed values of the storage engine. The writer uses
-	// DataBlockSizeTarget, FilterBitsPerKey, LargeValueThreshold, and
-	// SyncInterval.
+	// DataBlockSizeTarget, LargeValueThreshold, and SyncInterval.
 	Fixed base.Fixed
 	// Group gives the group of a key, for the bytes of the large values of
 	// each group.
@@ -68,7 +67,7 @@ type Writer struct {
 	noBlockGuard, noIndexGuard bool
 	// levels are the index blocks that are not written, from the leaves up.
 	levels []indexLevel
-	hashes []uint64
+	filter filterBuilder
 	props  Properties
 	groups map[string]uint64
 }
@@ -181,7 +180,7 @@ func (w *Writer) Add(it base.Item) error {
 	w.props.Items++
 	w.lastKey = append(w.lastKey[:0], it.Key...)
 	if !w.opts.NoFilter {
-		w.hashes = append(w.hashes, keyHash(it.Key))
+		w.filter.add(it.Key)
 	}
 	return nil
 }
@@ -380,11 +379,11 @@ func (w *Writer) finish() (Result, error) {
 		}
 	}
 	if !w.opts.NoFilter {
-		h, err := w.write(block.Seal(buildBloom(w.hashes, w.opts.Fixed.FilterBitsPerKey)))
+		h, err := w.write(block.Seal(w.filter.build()))
 		if err != nil {
 			return Result{}, err
 		}
-		t.Filter, t.FilterMethod = h, Bloom
+		t.Filter, t.FilterMethod = h, FuseAndSuRF
 	}
 	w.props.Largest = slices.Clone(w.lastKey)
 	w.props.Groups = w.sortedGroups()

@@ -168,7 +168,7 @@ func TestAGetOfAKeyThatTheFilterDoesNotHoldReadsNoBlock(t *testing.T) {
 					missed++
 				}
 			}
-			// 10 bits for each key give about 1 percent of false positives.
+			// 8-bit Binary Fuse gives about 0.39 percent of false positives.
 			if !noFilter && missed > 10 {
 				t.Fatalf("%d of 199 gets of keys that the file does not hold read a block, want 10 or fewer", missed)
 			}

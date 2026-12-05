@@ -11,22 +11,29 @@ import (
 // properties: the length of its prefix and the bytes of its large values.
 const groupFieldsSize = 4 + 8
 
+// filterItemOverhead is the most bytes per item that the combined Binary Fuse
+// Filter and depth-bounded SuRF hold: Binary Fuse <= 2 B/item plus SuRF
+// <= 45.6875 B/item (at most 32.5 edges/item in a depth-64 trie plus 1.125
+// suffix bytes/item).
+const filterItemOverhead = 48
+
 // ItemOverhead returns the most bytes beyond its raw bytes that a data file
 // of the Writer holds for one item, with the fixed values f: the fields of
-// the item in its data block, its bits of the filter, a data block and its
+// the item in its data block, its share of the filter, a data block and its
 // handle with a separator of freeSeparator bytes, an index block and its
 // handle with such a separator, and the fields of a group. The package
 // documentation derives it.
 func ItemOverhead(f base.Fixed) int64 {
 	dataBlock := int64(block.DataFixedSize + block.HandleFieldsSize + freeSeparator)
 	indexBlock := int64(block.IndexFixedSize + block.HandleFieldsSize + freeSeparator)
-	return block.ItemFieldsSize + (max(f.FilterBitsPerKey, 0)+7)/8 + dataBlock + indexBlock + groupFieldsSize
+	return block.ItemFieldsSize + filterItemOverhead + dataBlock + indexBlock + groupFieldsSize
 }
 
-// filterFixedSize is the most bytes of a filter block beyond the bits of its
-// keys: the compression method, the header, the 64 bits of the least
-// filter, and the rounding of the bits to whole bytes.
-const filterFixedSize = 1 + 8 + 8 + 1
+// filterFixedSize is the most bytes of a filter block beyond filterItemOverhead
+// bytes per item: the compression method (1), framing lengths (8), Binary Fuse
+// header and small-n segment slack (13 + 128), SuRF header (9), LOUDS-Dense
+// root slack (64), and bitvector rounding slack.
+const filterFixedSize = 512
 
 // FileOverhead returns the most bytes beyond the bytes of its items that a
 // data file of the Writer holds once, with the fixed values f: the tail, the

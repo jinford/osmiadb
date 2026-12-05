@@ -371,9 +371,19 @@ type runIter struct {
 	bounds base.Range
 	// i is the index of the slice of it, and it walks that slice, or is nil.
 	i   int
+	rd  *datafile.Reader
 	it  *datafile.Iter
 	at  bool
 	err error
+}
+
+// mayOverlap reports whether rd may hold a key in probe when the scan or seek
+// has at least one bound.
+func (r *runIter) mayOverlap(rd *datafile.Reader, probe base.Range, hasSeek bool) bool {
+	if len(r.bounds.Lower) == 0 && r.bounds.Upper.IsNone() && !hasSeek {
+		return true
+	}
+	return rd.MayOverlap(probe)
 }
 
 var _ base.Iterator = (*runIter)(nil)
@@ -397,6 +407,17 @@ func (r *runIter) Last() bool {
 	i := len(ss) - 1
 	if r.it == nil || i != r.i {
 		r.i = i
+		return r.settleBack(nil, false)
+	}
+	rng, ok := intersect(ss[r.i].Range, r.bounds)
+	if !ok {
+		return false
+	}
+	if !r.mayOverlap(r.rd, rng, false) {
+		if r.startsAtLower() {
+			return false
+		}
+		r.i--
 		return r.settleBack(nil, false)
 	}
 	if r.it.Last() {
@@ -431,6 +452,21 @@ func (r *runIter) SeekGE(key []byte) bool {
 	if r.it == nil || i != r.i {
 		r.i = i
 		return r.settle(key)
+	}
+	rng, ok := intersect(ss[r.i].Range, r.bounds)
+	if !ok {
+		return false
+	}
+	probe := rng
+	if bytes.Compare(key, probe.Lower) > 0 {
+		probe.Lower = key
+	}
+	if !r.mayOverlap(r.rd, probe, len(key) > 0) {
+		if r.endsAtUpper() {
+			return false
+		}
+		r.i++
+		return r.settle(nil)
 	}
 	if r.it.SeekGE(key) {
 		r.at = true
@@ -470,6 +506,21 @@ func (r *runIter) SeekLT(key []byte) bool {
 	if r.it == nil || i != r.i {
 		r.i = i
 		return r.settleBack(key, true)
+	}
+	rng, ok := intersect(ss[r.i].Range, r.bounds)
+	if !ok {
+		return false
+	}
+	probe := rng
+	if base.CompareUpper(base.UpperAt(key), probe.Upper) < 0 {
+		probe.Upper = base.UpperAt(key)
+	}
+	if !r.mayOverlap(r.rd, probe, true) {
+		if r.startsAtLower() {
+			return false
+		}
+		r.i--
+		return r.settleBack(nil, false)
 	}
 	if r.it.SeekLT(key) {
 		r.at = true
@@ -586,6 +637,18 @@ func (r *runIter) settle(key []byte) bool {
 		if err != nil {
 			return r.fail(err)
 		}
+		probe := rng
+		if key != nil && bytes.Compare(key, probe.Lower) > 0 {
+			probe.Lower = key
+		}
+		if !r.mayOverlap(rd, probe, len(key) > 0) {
+			if r.endsAtUpper() {
+				return false
+			}
+			key = nil
+			continue
+		}
+		r.rd = rd
 		r.it = rd.Iter(rng)
 		var at bool
 		if key == nil {
@@ -636,6 +699,18 @@ func (r *runIter) settleBack(key []byte, hasKey bool) bool {
 		if err != nil {
 			return r.fail(err)
 		}
+		probe := rng
+		if hasKey && base.CompareUpper(base.UpperAt(key), probe.Upper) < 0 {
+			probe.Upper = base.UpperAt(key)
+		}
+		if !r.mayOverlap(rd, probe, hasKey) {
+			if r.startsAtLower() {
+				return false
+			}
+			hasKey = false
+			continue
+		}
+		r.rd = rd
 		r.it = rd.Iter(rng)
 		var at bool
 		if !hasKey {
@@ -664,6 +739,7 @@ func (r *runIter) settleBack(key []byte, hasKey bool) bool {
 // closeIter closes the iterator of the slice, when there is one.
 func (r *runIter) closeIter() error {
 	r.at = false
+	r.rd = nil
 	if r.it == nil {
 		return nil
 	}

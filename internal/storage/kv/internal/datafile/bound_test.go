@@ -121,18 +121,35 @@ func boundCases() []longPrefixCase {
 		out = append(out, longPrefixCase{fmt.Sprintf("runs of %d keys that share %d bytes, after short keys", c.n, c.p), mergedItems(runs, shorts)})
 	}
 	out = append(out, longPrefixCase{"groups of three keys of 4 KiB, after a short key", upperLevelKeys()})
-	var early, alone, refs, groups []base.Item
+	var early, alone, refs, groups, surf63, surf64 []base.Item
 	for i := range 500 {
 		early = append(early, base.Item{Key: append(fmt.Appendf(nil, "%05d", i), bytes.Repeat([]byte{'y'}, maxKey-5)...), Kind: base.KindValue, Value: []byte{}})
 		alone = append(alone, base.Item{Key: fmt.Appendf(nil, "k%09d", i), Kind: base.KindValue, Value: bytes.Repeat([]byte{'v'}, 2040)})
 		refs = append(refs, base.Item{Key: fmt.Appendf(nil, "r%09d", i), Kind: base.KindValueRef, Ref: base.ValueRef{File: 1, Ordinal: uint32(i), Size: 1 << 20}})
 		groups = append(groups, base.Item{Key: fmt.Appendf(nil, "%c%09d", 'A'+i%50, i), Kind: base.KindValue, Value: bytes.Repeat([]byte{'v'}, 16<<10)})
 	}
+	// Adversarial SuRF shapes: pairs sharing 63-byte prefixes (max depth-64
+	// trie edges per key) and 4 KiB keys sharing 64-byte prefixes.
+	for i := range 200 {
+		p63 := append([]byte{byte(i >> 8), byte(i)}, bytes.Repeat([]byte{'p'}, 61)...)
+		surf63 = append(surf63,
+			base.Item{Key: append(slices.Clone(p63), 0, 'x'), Kind: base.KindValue, Value: []byte{}},
+			base.Item{Key: append(slices.Clone(p63), 1, 'y'), Kind: base.KindValue, Value: []byte{}},
+		)
+		p64 := append([]byte{byte(i >> 8), byte(i)}, bytes.Repeat([]byte{'q'}, 62)...)
+		for j := range 4 {
+			k := append(slices.Clone(p64), byte(j))
+			k = append(k, bytes.Repeat([]byte{'z'}, maxKey-len(k))...)
+			surf64 = append(surf64, base.Item{Key: k, Kind: base.KindValue, Value: []byte{}})
+		}
+	}
 	return append(out,
 		longPrefixCase{"keys of 4 KiB that differ early", early},
 		longPrefixCase{"10-byte keys alone in their blocks", alone},
 		longPrefixCase{"value references", refs},
 		longPrefixCase{"large values of 50 groups", sortedUnique(groups)},
+		longPrefixCase{"pairs sharing 63-byte prefixes", surf63},
+		longPrefixCase{"4 KiB keys sharing 64-byte prefixes", surf64},
 	)
 }
 

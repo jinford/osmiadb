@@ -28,8 +28,8 @@ type FilterMethod uint32
 const (
 	// NoFilter is a file with no filter.
 	NoFilter FilterMethod = 0
-	// Bloom is a Bloom filter.
-	Bloom FilterMethod = 1
+	// FuseAndSuRF is a combined 8-bit Binary Fuse Filter and SuRF range filter.
+	FuseAndSuRF FilterMethod = 1
 )
 
 // Tail is the tail of a data file.
@@ -93,9 +93,9 @@ func DecodeTail(b []byte) (Tail, error) {
 		if t.Filter != (block.Handle{}) {
 			return Tail{}, corrupted("a data file with no filter has a filter of %d bytes at the offset %d", t.Filter.Size, t.Filter.Offset)
 		}
-	case Bloom:
+	case FuseAndSuRF:
 		if t.Filter.Size == 0 {
-			return Tail{}, corrupted("a data file with a Bloom filter has a filter of 0 bytes")
+			return Tail{}, corrupted("a data file with a filter has a filter of 0 bytes")
 		}
 		next = t.Filter.Offset
 	default:

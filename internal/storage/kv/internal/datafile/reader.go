@@ -36,7 +36,7 @@ type Reader struct {
 
 	tail   Tail
 	root   block.Index
-	filter *bloom
+	filter *filter
 	props  Properties
 }
 
@@ -80,12 +80,12 @@ func (r *Reader) open(tailChecksum uint32) error {
 	if r.root, err = block.DecodeIndex(body); err != nil {
 		return fmt.Errorf("the root index block: %w", err)
 	}
-	if t.FilterMethod == Bloom {
+	if t.FilterMethod == FuseAndSuRF {
 		body, err := r.readPart(t.Filter)
 		if err != nil {
 			return fmt.Errorf("the filter: %w", err)
 		}
-		f, err := decodeBloom(body)
+		f, err := decodeFilter(body)
 		if err != nil {
 			return err
 		}
@@ -195,6 +195,25 @@ func (r *Reader) Properties() Properties { return r.props }
 // HasFilter reports whether the file has a filter.
 func (r *Reader) HasFilter() bool { return r.filter != nil }
 
+// MayOverlap reports whether the file may hold a key in rng. When it returns
+// false, the file holds no key in rng. It checks the file's key bounds first,
+// then queries SuRF when the file has a filter and rng has at least one bound.
+func (r *Reader) MayOverlap(rng base.Range) bool {
+	if rng.IsEmpty() {
+		return false
+	}
+	if bytes.Compare(r.props.Largest, rng.Lower) < 0 || !rng.Upper.After(r.props.Smallest) {
+		return false
+	}
+	if r.filter == nil {
+		return true
+	}
+	if len(rng.Lower) == 0 && rng.Upper.IsNone() {
+		return true
+	}
+	return r.filter.mayOverlap(rng)
+}
+
 // Get returns the item whose key is key. ok is false when the file has no
 // such item. It asks the filter first, and reads no block when the filter
 // says that the file does not have the key. The item has slices of its own.
@@ -204,7 +223,7 @@ func (r *Reader) Get(key []byte) (item base.Item, ok bool, err error) {
 	if bytes.Compare(key, r.props.Smallest) < 0 || bytes.Compare(key, r.props.Largest) > 0 {
 		return base.Item{}, false, nil
 	}
-	if r.filter != nil && !r.filter.mayContain(keyHash(key)) {
+	if r.filter != nil && !r.filter.mayContain(key) {
 		return base.Item{}, false, nil
 	}
 	it := r.Iter(base.Range{Lower: key, Upper: base.UpperAt(base.KeyAfter(key))})

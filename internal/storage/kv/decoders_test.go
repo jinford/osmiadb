@@ -110,6 +110,11 @@ func TestEachDecoderOfTheDiskHasAFuzzTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	shared, err := filepath.Glob(filepath.Join("..", "internal", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs = append(dirs, shared...)
 	decoders := 0
 	for _, dir := range dirs {
 		got, err := unfuzzed(dir)

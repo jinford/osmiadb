@@ -16,7 +16,6 @@ type Fixed struct {
 	MemtableRangeDeletionsMax int64
 	DataFileSizeTarget        int64
 	DataBlockSizeTarget       int64
-	FilterBitsPerKey          int64
 	BaseSize                  int64
 	LevelMultiplier           int64
 	Level0RunsMax             int64
@@ -53,7 +52,7 @@ type Fixed struct {
 // batches. So a run with the small thresholds flushes full memtables between
 // the checkpoints of a server, and the least amount to split is less than
 // the bytes of such a memtable, so that a flush splits large values. The other values stay: the
-// counts that are already small, the filter, the multiplier, the times,
+// counts that are already small, the multiplier, the times,
 // which a test moves with its clock, and the background speed.
 func LoadFixed(memoryBudget int64) Fixed {
 	small := testport.Threshold
@@ -66,7 +65,6 @@ func LoadFixed(memoryBudget int64) Fixed {
 		MemtableRangeDeletionsMax: small(storagefixed.MemtableRangeDeletionsMax, 4),
 		DataFileSizeTarget:        small(storagefixed.DataFileSizeTarget, 16<<10),
 		DataBlockSizeTarget:       small(storagefixed.DataBlockSizeTarget, 256),
-		FilterBitsPerKey:          storagefixed.FilterBitsPerKey,
 		BaseSize:                  small(storagefixed.BaseSize, 48<<10),
 		LevelMultiplier:           storagefixed.LevelMultiplier,
 		Level0RunsMax:             storagefixed.Level0RunsMax,

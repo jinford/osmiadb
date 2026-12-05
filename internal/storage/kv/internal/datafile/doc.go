@@ -52,7 +52,7 @@
 //	56      4     the size of the extension of the tail
 //	60      4     the checksum of the extension of the tail
 //	64      4     the height of the index: 1 when the root is a leaf
-//	68      4     the method of the filter: 0 for no filter, 1 for Bloom
+//	68      4     the method of the filter: 0 for no filter, 1 for FuseAndSuRF
 //	72      4     the format version
 //
 // The parts follow each other with no gap: the root ends where the filter
@@ -100,24 +100,27 @@
 //
 // # Filter block
 //
-// The filter block is a physical block. The method 1 is a Bloom filter,
-// whose body is:
+// The filter block is a physical block. The method 1 (FuseAndSuRF) combines a
+// deterministic 8-bit Binary Fuse Filter (package binaryfuse) for point
+// lookups with a depth-bounded SuRF (Succinct Range Filter) for range
+// lookups. Its body is:
 //
-//	offset  size  field
-//	0       4     k, the number of probes, from 1 to 30
-//	4       4     e, the length of the extension
-//	8       e     the extension, which this build skips
-//	        m     the bits, m bytes (m is 1 or more)
+//	offset  size   field
+//	0       4      bfLen, the byte length of the Binary Fuse Filter
+//	4       bfLen  the canonical Binary Fuse Filter payload
+//	        sfLen  the canonical SuRF payload (self-delimiting)
+//	        4      extLen, the byte length of the extension
+//	        extLen the extension, which this build skips
 //
-// The hash of a key is the 64-bit FNV-1a of the key, h, mixed in five steps
-// of 64 bits: h ^= h>>33, h *= 0xff51afd7ed558ccd, h ^= h>>33,
-// h *= 0xc4ceb9fe1a85ec53, h ^= h>>33. Its low 32 bits are h1 and its high
-// 32 bits are h2. The probe i, from 0 to k-1, is the bit
-// (h1 + i*h2) mod 32 bits, mod 8m. The bit j is the bit j mod 8 of the byte
-// j/8, from the least significant bit. The writer takes FilterBitsPerKey bits
-// for each item, and 64 bits at least, rounded up to whole bytes, and
-// k = FilterBitsPerKey*69/100 probes, from 1 to 30. A file written into
-// level 6 has no filter.
+// SuRF encodes the minimal distinguishing prefixes of the sorted keys as a
+// Fast Succinct Trie capped at 64 bytes of depth, with LOUDS-Dense top levels
+// (256-bit label and child bitmaps plus a prefix-key bit per dense node),
+// LOUDS-Sparse lower levels (label bytes plus hasChild, louds, and
+// isPrefixKey bitvectors indexed by 64-bit block rank headers), and an 8-bit
+// real suffix (one byte past each leaf's distinguishing prefix). Identical
+// 64-byte prefixes deduplicate into a single depth-64 leaf whose suffix bit is
+// cleared so MayOverlap has zero false negatives on all bounded and unbounded
+// ranges. A file written into level 6 has no filter.
 //
 // # Where blocks end
 //
@@ -183,8 +186,9 @@
 //     level has the largest key in its handle above it: FileOverhead counts
 //     block.IndexFixedSize + block.HandleFieldsSize + base.MaxKeySize bytes
 //     for each of MaxHeight levels.
-//   - The filter has FilterBitsPerKey bits for each item, and at most
-//     filterFixedSize bytes besides.
+//   - The filter holds at most filterItemOverhead (48) bytes per item
+//     (Binary Fuse <= 2 B/item plus SuRF <= 45.6875 B/item across all depth-64
+//     trie shapes) and at most filterFixedSize bytes of fixed overhead.
 //   - The properties have their fixed fields, which FileOverhead counts with
 //     the smallest and the largest key, and, for each group, groupFieldsSize
 //     bytes and its prefix. A group is there only for an item that holds a
@@ -207,10 +211,10 @@
 // of the bytes as it writes them, so the name of the file is known at the
 // end with no second read. The caller renames the file.
 //
-// Besides one block of each level, the writer holds the hash of each key for
-// the filter (8 bytes for each item), and the bytes of large values of each
-// group that has one. Both grow with the items of one file, which the step
-// ends at DataFileSizeTarget.
+// Besides one block of each level, the writer holds the 64-bit hash and
+// deduplicated 65-byte prefix of each key for the filter, and the bytes of
+// large values of each group that has one. Both grow with the items of one
+// file, which the step ends at DataFileSizeTarget.
 //
 // The bytes of a file depend only on the items, the options of the writer,
 // and the format version. A writer reads no clock and no random number, and

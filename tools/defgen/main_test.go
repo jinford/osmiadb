@@ -730,7 +730,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, "defs/storagefixed.txtpb", "memory_limit_divisor: 4", "memory_limit_divisor: 1")
 			},
-			want: "defs/storagefixed.txtpb: item 22: the value block_cache_size divides the memory limit by 1; a share of the memory limit divides it by 2 or more",
+			want: "defs/storagefixed.txtpb: item 21: the value block_cache_size divides the memory limit by 1; a share of the memory limit divides it by 2 or more",
 		},
 		{
 			name: "a share of the memory limit that is not a size",
@@ -751,7 +751,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, "defs/storagefixed.txtpb", "name: \"base_size\"", "name: \"memtable_size\"")
 			},
-			want: "defs/storagefixed.txtpb: item 6: the name \"memtable_size\" is not unique",
+			want: "defs/storagefixed.txtpb: item 5: the name \"memtable_size\" is not unique",
 		},
 		{
 			name: "a fixed value whose name gives the identifier of a share of the memory limit",
