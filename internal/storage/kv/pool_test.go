@@ -280,12 +280,12 @@ func TestPoolBackgroundPacingAcrossTenStoresInSynctest(t *testing.T) {
 			before := stats(t, s).StepBytes[0]
 			writeKeys(t, s, 50, 100)
 			flush(t, s)
+			synctest.Wait()
 			written := stats(t, s).StepBytes[0] - before
 			if d := time.Duration(written) * time.Second / time.Duration(f.BackgroundSpeed); d > maxSinglePace {
 				maxSinglePace = d
 			}
 		}
-		synctest.Wait()
 
 		// Advance just past one store's single flush pace. With a per-store pacer,
 		// all 10 stores would merge concurrently right away; with the shared Pool
@@ -294,19 +294,23 @@ func TestPoolBackgroundPacingAcrossTenStoresInSynctest(t *testing.T) {
 		sleep(t, maxSinglePace+time.Millisecond)
 		synctest.Wait()
 		unmerged := 0
+		var urgentStore *kv.EngineStore
 		for _, s := range stores {
 			if stats(t, s).Level0Runs == 2 {
 				unmerged++
+				if urgentStore == nil {
+					urgentStore = s
+				}
 			}
 		}
 		if unmerged < numStores/2 {
 			t.Fatalf("after %s, only %d/%d stores still wait for paced merge; expected shared Pool throttling", maxSinglePace+time.Millisecond, unmerged, numStores)
 		}
 
-		// An urgent Flush on a store must not wait for the shared background pacer.
-		writeKeys(t, stores[0], 2000, 1)
+		// An urgent Flush on a paced store must not wait for the shared background pacer.
+		writeKeys(t, urgentStore, 2000, 1)
 		at := clock.Real{}.Now()
-		flush(t, stores[0])
+		flush(t, urgentStore)
 		if d := (clock.Real{}).Now().Sub(at); d != 0 {
 			t.Fatalf("urgent Flush during shared pool pace waited %s, want 0", d)
 		}
