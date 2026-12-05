@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/adjudicator"
@@ -641,19 +642,17 @@ func TestMultiViewEquivalence(t *testing.T) {
 	}
 }
 
-func TestMultiViewLimitAndCancelStopsSiblingScans(t *testing.T) {
-	e := newMultiEnv(t)
+func populateMultiItems(e *multiEnv, rowsPerShard int) map[string][]string {
+	e.t.Helper()
 	e.ddl(step("CREATE TABLE items (tn STRING, id INT64, body STRING, PRIMARY KEY (id)) TENANT BY tn"))
-
 	byShard := tenantsAcrossAllDataShards(e.router.placement, 1)
-	// Insert 2,500 rows per shard (20,000 total) to span multiple 1,024-key chunks per shard.
-	const rowsPerShard = 2500
 	for _, sid := range shardmap.DefaultDataShardIDs() {
 		tn := byShard[sid][0]
 		for batchStart := 0; batchStart < rowsPerShard; batchStart += 500 {
 			var b strings.Builder
 			b.WriteString("INSERT INTO items (id, body) VALUES ")
-			for k := 0; k < 500; k++ {
+			count := min(500, rowsPerShard-batchStart)
+			for k := 0; k < count; k++ {
 				if k > 0 {
 					b.WriteByte(',')
 				}
@@ -663,6 +662,14 @@ func TestMultiViewLimitAndCancelStopsSiblingScans(t *testing.T) {
 			e.execTenant(tn, step(b.String()))
 		}
 	}
+	return byShard
+}
+
+func TestMultiViewLimitAndCancelStopsSiblingScans(t *testing.T) {
+	e := newMultiEnv(t)
+	// Insert 2,500 rows per shard (20,000 total) to span multiple 1,024-key chunks per shard.
+	const rowsPerShard = 2500
+	byShard := populateMultiItems(e, rowsPerShard)
 
 	// LIMIT 5 stops after the first chunk and cancels sibling shard scans early.
 	e.resetCounters()
@@ -670,11 +677,16 @@ func TestMultiViewLimitAndCancelStopsSiblingScans(t *testing.T) {
 	if len(got.Rows) != 5 {
 		t.Fatalf("LIMIT 5 returned %d rows, want 5", len(got.Rows))
 	}
+	const maxKeysPerShard = int64(2 * (queryChunkKeys + 1))
 	var totalKeys int64
 	for _, sh := range e.router.dataShards {
-		totalKeys += sh.keysScanned.Load()
+		scanned := sh.keysScanned.Load()
+		totalKeys += scanned
+		if scanned > maxKeysPerShard {
+			t.Errorf("LIMIT 5 scanned %d keys on %s, want at most %d", scanned, sh.id, maxKeysPerShard)
+		}
 	}
-	// At most 1-2 chunks per shard should be read before sibling cancellation stops them.
+	// At most 2 chunks per shard should be read before sibling cancellation stops them.
 	if totalKeys >= int64(len(e.router.dataShards)*rowsPerShard) {
 		t.Errorf("LIMIT 5 scanned %d keys across shards, expected early cancellation below %d", totalKeys, len(e.router.dataShards)*rowsPerShard)
 	}
@@ -709,6 +721,44 @@ func TestMultiViewLimitAndCancelStopsSiblingScans(t *testing.T) {
 		e.execTenant(tn, step(b.String(), params...))
 	}
 	assertSameQuery(t, e, "SELECT tn, id FROM wide")
+}
+
+func TestMultiViewLimitStopsSiblingScansAtChunkBound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newMultiEnv(t)
+		const rowsPerShard = 2500
+		populateMultiItems(e, rowsPerShard)
+
+		e.resetCounters()
+		var waited bool
+		out := &queryRows{
+			Result: exec.Result{Rows: [][]types.Value{}},
+			wait: func() {
+				if !waited {
+					waited = true
+					synctest.Wait()
+				}
+			},
+		}
+		if err := e.query.Query(t.Context(), tenant.ID{}, "SELECT tn, id FROM items LIMIT 5", nil, out); err != nil {
+			t.Fatalf("LIMIT 5 query failed: %v", err)
+		}
+		if len(out.Rows) != 5 {
+			t.Fatalf("LIMIT 5 returned %d rows, want 5", len(out.Rows))
+		}
+		const maxKeysPerShard = int64(2 * (queryChunkKeys + 1))
+		var totalKeys int64
+		for _, sh := range e.router.dataShards {
+			scanned := sh.keysScanned.Load()
+			totalKeys += scanned
+			if scanned > maxKeysPerShard {
+				t.Errorf("LIMIT 5 scanned %d keys on %s, want at most %d", scanned, sh.id, maxKeysPerShard)
+			}
+		}
+		if totalKeys >= int64(len(e.router.dataShards)*rowsPerShard) {
+			t.Errorf("LIMIT 5 scanned %d keys across shards, expected early cancellation below %d", totalKeys, len(e.router.dataShards)*rowsPerShard)
+		}
+	})
 }
 
 type cancelAfterRows struct {
