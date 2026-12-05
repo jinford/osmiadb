@@ -135,9 +135,7 @@ func TestTheWritesOfATransactionHaveALimit(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(createWide())); got.code != 0 {
-				t.Fatalf("CREATE TABLE wide = %v, want its result", got)
-			}
+			cl.execDDL(t, sqlStep(createWide()))
 			tab := stringKeyTable(t, wideNullColumns)
 			// The rows that each batch deletes: those of d for the batch at
 			// the limit, and those of e for the one over it.
@@ -222,9 +220,7 @@ func TestTheRecordOfTheReadsOfATransactionHasALimit(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch("CREATE TABLE empty (id INT64, PRIMARY KEY (id))", "CREATE TABLE keys (id STRING, PRIMARY KEY (id))")); got.code != 0 {
-				t.Fatalf("CREATE TABLE = %v, want its results", got)
-			}
+			cl.execDDL(t, sqlStep("CREATE TABLE empty (id INT64, PRIMARY KEY (id))"), sqlStep("CREATE TABLE keys (id STRING, PRIMARY KEY (id))"))
 			span := access.RowSpan(catalog.PublicID + 1)
 			scan := len(span.Start) + len(span.End)
 			tab := stringKeyTable(t, 0)

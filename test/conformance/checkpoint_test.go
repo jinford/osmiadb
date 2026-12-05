@@ -273,9 +273,7 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, checkpoints := startSmallIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(createNotes)); got.code != 0 {
-				t.Fatalf("ExecuteTx of CREATE TABLE = %v, want a response", got)
-			}
+			cl.execDDL(t, sqlStep(createNotes))
 			if n := checkpoints(); n != 0 {
 				t.Errorf("the server made %v checkpoints before the set amount of WAL, want none", n)
 			}
@@ -368,9 +366,7 @@ func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testin
 		run: func(t *testing.T, c combination) {
 			s, checkpoints := startSmallIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(createNotes)); got.code != 0 {
-				t.Fatalf("ExecuteTx of CREATE TABLE = %v, want a response", got)
-			}
+			cl.execDDL(t, sqlStep(createNotes))
 			const name = "osmia_checkpoint_pending_wal_bytes"
 			body := strings.Repeat("n", pendingBodyBytes)
 			first, prev := 0.0, 0.0
@@ -420,9 +416,7 @@ func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(createWide())); got.code != 0 {
-				t.Fatalf("CREATE TABLE wide = %v, want its result", got)
-			}
+			cl.execDDL(t, sqlStep(createWide()))
 			const name = "osmia_checkpoint_pending_wal_bytes"
 			if pending := gauge(t, s, name); pending <= 0 || pending >= checkpointAmount {
 				t.Fatalf("after CREATE TABLE, %s = %v, want a value under %d", name, pending, checkpointAmount)

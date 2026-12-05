@@ -33,6 +33,7 @@ func TestSQLScriptRollsBackAnOpenTransaction(t *testing.T) {
 	sqlCLI(t, s, "", "-c", createAccounts).wantExit(t, 0)
 	for name, script := range map[string]string{
 		"a failure":          "BEGIN; INSERT INTO accounts (id, owner) VALUES (1, 'x'); SELECT nope FROM accounts; COMMIT;",
+		"DDL in transaction": "BEGIN; INSERT INTO accounts (id, owner) VALUES (1, 'x'); CREATE TABLE other (id INT64, PRIMARY KEY (id)); COMMIT;",
 		"the end":            "BEGIN; INSERT INTO accounts (id, owner) VALUES (1, 'x');",
 		"a BEGIN in a BEGIN": "BEGIN; INSERT INTO accounts (id, owner) VALUES (1, 'x'); BEGIN; COMMIT;",
 	} {

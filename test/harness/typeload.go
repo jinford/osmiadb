@@ -294,13 +294,21 @@ func (l *typeLoad) table(name string) typeTable {
 	return l.tables[i]
 }
 
-// setup returns the statements of the setup: the creation of each table,
-// and the insert of its hot rows.
-func (l *typeLoad) setup(r *rand.Rand) []Step {
-	g := valueGen{r: r}
-	var steps []Step
+// createSteps returns the statements that create the tables of the load.
+func (l *typeLoad) createSteps() []Step {
+	steps := make([]Step, 0, len(l.tables))
 	for _, t := range l.tables {
-		steps = append(steps, Step{SQL: t.create}, insertStep(t, g.rows(t, l.hot[t.name])))
+		steps = append(steps, Step{SQL: t.create})
+	}
+	return steps
+}
+
+// insertSteps returns the statements that insert each table's hot rows.
+func (l *typeLoad) insertSteps(r *rand.Rand) []Step {
+	g := valueGen{r: r}
+	steps := make([]Step, 0, len(l.tables))
+	for _, t := range l.tables {
+		steps = append(steps, insertStep(t, g.rows(t, l.hot[t.name])))
 	}
 	return steps
 }
@@ -349,11 +357,7 @@ func orderBy(t typeTable) string {
 // statements.
 func (p *planner) typeOp(rng *rand.Rand) txOp {
 	l := p.types
-	tn := ""
-	if rng.IntN(2) == 0 {
-		tn = p.tenants[rng.IntN(len(p.tenants))]
-	}
-	batch := func(steps []Step) txOp { return txOp{method: MethodExecuteTx, tenant: tn, steps: steps} }
+	batch := func(steps []Step) txOp { return txOp{method: MethodExecuteTx, steps: steps} }
 	var op txOp
 	switch k := rng.IntN(100); {
 	case k < 45:
@@ -363,7 +367,7 @@ func (p *planner) typeOp(rng *rand.Rand) txOp {
 	case k < 65:
 		op = batch(p.marked(p.typeReads(rng)))
 	case k < 85:
-		op = txOp{method: MethodQuery, tenant: tn, steps: []Step{p.typeRead(rng)}}
+		op = txOp{method: MethodQuery, steps: []Step{p.typeRead(rng)}}
 	case k < 95:
 		op = batch(p.marked(append(p.typeReads(rng), p.typeWrites(rng)...)))
 	default:

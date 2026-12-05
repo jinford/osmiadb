@@ -153,7 +153,7 @@ func fillerOp(i int) txOp {
 // Transaction also has an event for each statement that it sends, which it
 // decides while it runs.
 func (l txLoad) events() int {
-	n := 1
+	n := len(l.setup)
 	for _, w := range l.workers {
 		n += len(w.ops)
 	}
@@ -504,15 +504,20 @@ func (l *serverLives) load(ctx context.Context, p *serverProcess, life serverLif
 			}
 		}()
 	}
-	if err := sendAll(ctx, p.addr, EntryGRPC, 0, l.driver(), []txOp{l.plan.setup}, l.rec); err != nil {
+	setupBefore := len(l.rec.history())
+	if err := sendAll(ctx, p.addr, EntryGRPC, 0, l.driver(), l.plan.setup, l.rec); err != nil {
 		return 0, err
 	}
 	// The fault of the life can land during the setup. A jump of the clock
 	// can also land there, after the start of the setup batch, and stop a
 	// server whose leader time goes back with the clock.
 	stops := fault || len(life.clock) > 0
-	if h := l.rec.history(); h[len(h)-1].Type != string(OK) && (!stops || !p.waitExit(stopWait)) {
-		return 0, fmt.Errorf("the setup batch of the load did not succeed: %s", h[len(h)-1].Error)
+	if len(l.run.defects) == 0 {
+		for _, ev := range l.rec.history()[setupBefore:] {
+			if ev.Type != typeInvoke && ev.Type != typeStep && ev.Type != string(OK) && (!stops || !p.waitExit(stopWait)) {
+				return 0, fmt.Errorf("the setup of the load did not succeed: %s", ev.Error)
+			}
+		}
 	}
 	if l.exited(p) {
 		return 0, nil

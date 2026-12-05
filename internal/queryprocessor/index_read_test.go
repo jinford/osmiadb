@@ -17,18 +17,19 @@ import (
 // The tables of the tests of the reads by an index: plain has no index,
 // and idx has the same columns and rows, with an index of a column that
 // allows NULL, an index in descending order, and a multi-valued index.
-var createTwins = func() []Step {
+var createTwinsDDL, createTwinsDML = func() ([]Step, []Step) {
 	const columns = " (id INT64, s Nullable(STRING), n INT64, tags Array(STRING), PRIMARY KEY (id))"
 	const rows = " (id, s, n, tags) VALUES (1, 'a', 1, ARRAY['x']), (2, 'b', 2, ARRAY['x', 'y']), (3, NULL, 3, ARRAY[]), (4, 'a', 2, ARRAY['y', 'y']), (5, 'c', 1, ARRAY['z', 'x', 'y']), (6, NULL, 2, ARRAY['z'])"
 	return []Step{
-		step("CREATE TABLE plain" + columns),
-		step("CREATE TABLE idx" + columns),
-		step("CREATE INDEX by_s ON idx (s)"),
-		step("CREATE INDEX by_n ON idx (n DESC, s)"),
-		step("CREATE INDEX by_tags ON idx (tags, n)"),
-		step("INSERT INTO plain" + rows),
-		step("INSERT INTO idx" + rows),
-	}
+			step("CREATE TABLE plain" + columns),
+			step("CREATE TABLE idx" + columns),
+			step("CREATE INDEX by_s ON idx (s)"),
+			step("CREATE INDEX by_n ON idx (n DESC, s)"),
+			step("CREATE INDEX by_tags ON idx (tags, n)"),
+		}, []Step{
+			step("INSERT INTO plain" + rows),
+			step("INSERT INTO idx" + rows),
+		}
 }()
 
 // A read by an index returns the rows that the same read of a table without
@@ -39,7 +40,8 @@ var createTwins = func() []Step {
 // reads by an index.
 func TestAReadByAnIndexReturnsTheRowsOfAReadWithoutIt(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, createTwins...)
+	batch(t, l, createTwinsDDL...)
+	batch(t, l, createTwinsDML...)
 	for _, where := range []string{
 		"s = 'a'",
 		"s IS NULL",
@@ -85,7 +87,8 @@ func TestAReadByAnIndexReturnsTheRowsOfAReadWithoutIt(t *testing.T) {
 // last. A correlated subquery reads so for each row around it.
 func TestAReadByAnIndexInTheOrderOfOrderByReturnsTheRowsInThatOrder(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, createTwins...)
+	batch(t, l, createTwinsDDL...)
+	batch(t, l, createTwinsDML...)
 	for _, q := range []string{
 		"SELECT id FROM %s WHERE n > 1 ORDER BY n DESC, s, id",
 		"SELECT id FROM %s WHERE n = 2 ORDER BY s, id",
@@ -110,7 +113,8 @@ func TestAReadByAnIndexInTheOrderOfOrderByReturnsTheRowsInThatOrder(t *testing.T
 // through an entry.
 func TestAReadByAnIndexRecordsItsEntriesAndItsRows(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, createTwins...)
+	batch(t, l, createTwinsDDL...)
+	batch(t, l, createTwinsDML...)
 	tab := tableOf(t, l, "idx")
 	tx := begin(t, l)
 	runIn(t, tx, step("SELECT id FROM idx WHERE s = 'b'"))
@@ -174,7 +178,8 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 				step("CREATE INDEX by_s ON d (s)"),
 				step("CREATE INDEX by_tags ON d (tags)"),
 				step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"),
-				step("INSERT INTO d (id, s, v, tags) VALUES (1, 'a', 0, ARRAY['x']), (2, 'b', 0, ARRAY['y']), (3, NULL, 0, ARRAY[])"))
+			)
+			batch(t, l, step("INSERT INTO d (id, s, v, tags) VALUES (1, 'a', 0, ARRAY['x']), (2, 'b', 0, ARRAY['y']), (3, NULL, 0, ARRAY[])"))
 			a := begin(t, l)
 			steps := []Step{step(c.a)}
 			if strings.HasPrefix(c.a, "SELECT") {
@@ -204,9 +209,19 @@ func TestAReadByAnIndexOfATenantReadsTheRowsOfTheTenant(t *testing.T) {
 	batch(t, l,
 		step("CREATE TABLE docs (id INT64, s STRING, tn STRING, PRIMARY KEY (id)) TENANT BY tn"),
 		step("CREATE INDEX by_s ON docs (s)"),
-		step("INSERT INTO docs (id, s, tn) VALUES (1, 'a', 'x'), (2, 'a', 'y'), (3, 'b', 'x'), (4, 'a', 'x')"))
+	)
 	x, err := tenant.Parse("x", "the tenant of the test")
 	if err != nil {
+		t.Fatal(err)
+	}
+	y, err := tenant.Parse("y", "the tenant of the test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ExecuteTx(t.Context(), x, []Step{step("INSERT INTO docs (id, s) VALUES (1, 'a'), (3, 'b'), (4, 'a')")}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ExecuteTx(t.Context(), y, []Step{step("INSERT INTO docs (id, s) VALUES (2, 'a')")}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	const sql = "SELECT id FROM docs WHERE s = 'a' ORDER BY id"
@@ -220,32 +235,35 @@ func TestAReadByAnIndexOfATenantReadsTheRowsOfTheTenant(t *testing.T) {
 	if got := res[1].Rows; len(got) != 1 || !types.Equal(got[0][3], str("INDEX")) || !types.Equal(got[0][4], str("by_s")) {
 		t.Errorf("EXPLAIN in the tenant x = %v, want a read by the index by_s", got)
 	}
-	everyTenant := batch(t, l, step(sql), step("EXPLAIN "+sql))
-	if want := [][]types.Value{row(i64(1).InTenant("x")), row(i64(2).InTenant("y")), row(i64(4).InTenant("x"))}; !reflect.DeepEqual(everyTenant[0].Rows, want) {
-		t.Errorf("the rows of every tenant with s = 'a' = %v, want %v", everyTenant[0].Rows, want)
+	everyTenant := query(t, l, sql)
+	if want := [][]types.Value{row(i64(1).InTenant("x")), row(i64(2).InTenant("y")), row(i64(4).InTenant("x"))}; !reflect.DeepEqual(everyTenant.Rows, want) {
+		t.Errorf("the rows of every tenant with s = 'a' = %v, want %v", everyTenant.Rows, want)
 	}
-	if got := everyTenant[1].Rows; len(got) != 1 || !types.Equal(got[0][3], str("PRIMARY KEY")) || got[0][5].Len() != 0 {
+	explainedAll := query(t, l, "EXPLAIN "+sql)
+	if got := explainedAll.Rows; len(got) != 1 || !types.Equal(got[0][3], str("PRIMARY KEY")) || got[0][5].Len() != 0 {
 		t.Errorf("EXPLAIN without a tenant = %v, want a read of the whole table by the primary key", got)
 	}
 }
 
 // A batch reads by an index that it created, over the rows that it wrote
-// before and after the index, and over the rows that it changed.
+// and changed.
 func TestABatchReadsByTheIndexThatItCreated(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	res := batch(t, l,
+	batch(t, l,
 		step("CREATE TABLE d (id INT64, s STRING, PRIMARY KEY (id))"),
-		step("INSERT INTO d (id, s) VALUES (1, 'a'), (2, 'b')"),
 		step("CREATE INDEX by_s ON d (s)"),
+	)
+	res := batch(t, l,
+		step("INSERT INTO d (id, s) VALUES (1, 'a'), (2, 'b')"),
 		step("INSERT INTO d (id, s) VALUES (3, 'a')"),
 		step("UPDATE d SET s = 'a' WHERE id = 2"),
 		step("DELETE FROM d WHERE id = 1"),
 		step("SELECT id FROM d WHERE s = 'a' ORDER BY id"),
 		step("EXPLAIN SELECT id FROM d WHERE s = 'a'"))
-	if want := [][]types.Value{row(i64(2)), row(i64(3))}; !reflect.DeepEqual(res[6].Rows, want) {
-		t.Errorf("the rows with s = 'a' in the batch = %v, want %v", res[6].Rows, want)
+	if want := [][]types.Value{row(i64(2)), row(i64(3))}; !reflect.DeepEqual(res[4].Rows, want) {
+		t.Errorf("the rows with s = 'a' in the batch = %v, want %v", res[4].Rows, want)
 	}
-	if got := res[7].Rows; len(got) != 1 || !types.Equal(got[0][4], str("by_s")) {
+	if got := res[5].Rows; len(got) != 1 || !types.Equal(got[0][4], str("by_s")) {
 		t.Errorf("EXPLAIN in the batch = %v, want a read by the index by_s", got)
 	}
 }

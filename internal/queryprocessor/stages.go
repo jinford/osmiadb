@@ -30,9 +30,10 @@ type statementTx interface {
 
 // prepare binds the parsed statement in the catalog of tx, with the tenant
 // ID of tx and the types that the values params give, and returns its plan.
-// It fails with TYPE_MISMATCH when the elements of an Array or the entries
-// of a Map in a value have different types.
-func prepare(tx statementTx, parsed *syntax.Parsed, params []types.Value) (plan.Plan, error) {
+// query is true when running via Query RPC, false for ExecuteTx and
+// Transaction. It fails with TYPE_MISMATCH when the elements of an Array or the
+// entries of a Map in a value have different types.
+func prepare(tx statementTx, parsed *syntax.Parsed, params []types.Value, query bool) (plan.Plan, error) {
 	typs := make([]types.Type, len(params))
 	for i, v := range params {
 		t, err := types.TypeOf(v)
@@ -45,7 +46,7 @@ func prepare(tx statementTx, parsed *syntax.Parsed, params []types.Value) (plan.
 	// the transaction, and those reads have no source.
 	reads := catalog.Get(func(key []byte) ([]byte, bool, error) { return tx.Get(nil, key) })
 	c := bind.Catalog{Uses: tx.Catalog(), Reads: reads, Snapshot: tx.SnapshotCatalog()}
-	s, err := bind.Bind(parsed, c, bind.Request{Params: typs, Tenant: tx.Tenant()})
+	s, err := bind.Bind(parsed, c, bind.Request{Params: typs, Tenant: tx.Tenant(), Query: query})
 	if err != nil {
 		return nil, err
 	}

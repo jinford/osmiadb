@@ -184,9 +184,7 @@ func TestStopWaitLetsABatchInProgressCommitAndRefusesNewRequests(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startStopTest(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch("CREATE TABLE t (id INT64, PRIMARY KEY (id))")); got.code != 0 {
-				t.Fatalf("the batch that creates the table = %v, want its results", got)
-			}
+			cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 			later := connectedClient(t, s, c.entryPoint)
 			got, res := heldBatch(t, cl, control, sqlBatch("INSERT INTO t (id) VALUES (1)", "SELECT * FROM t"), func() {
 				sigterm(t, s)
@@ -242,9 +240,7 @@ func TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit(t *testing.T) {
 			s, control := startStopTest(t, c.configuration)
 			control(`{"op":"fault","kind":"clock","name":"stop_wait","on":true}`)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch("CREATE TABLE t (id INT64, PRIMARY KEY (id))")); got.code != 0 {
-				t.Fatalf("the batch that creates the table = %v, want its results", got)
-			}
+			cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 			control(`{"op":"fault","kind":"disk","name":"` + faultStall + `","on":true}`)
 			var (
 				res *osmiav1.ExecuteTxResponse

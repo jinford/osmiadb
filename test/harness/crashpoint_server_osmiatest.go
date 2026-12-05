@@ -217,11 +217,13 @@ func recordServerLoad(ctx context.Context, addr, marksPath string, s Seed, rec *
 	rec.mark = m.mark
 	plan := crashTxLoad(s)
 	driver := len(plan.workers)
-	if err := sendAll(ctx, addr, EntryGRPC, 0, driver, []txOp{plan.setup}, rec); err != nil {
+	if err := sendAll(ctx, addr, EntryGRPC, 0, driver, plan.setup, rec); err != nil {
 		return err
 	}
-	if h := rec.history(); h[len(h)-1].Type != string(OK) {
-		return fmt.Errorf("the setup batch of the crash scenario did not succeed: %s", h[len(h)-1].Error)
+	for _, ev := range rec.history() {
+		if ev.Type != typeInvoke && ev.Type != typeStep && ev.Type != string(OK) {
+			return fmt.Errorf("the setup of the crash scenario did not succeed: %s", ev.Error)
+		}
 	}
 	err = runTxWorkers(ctx, addr, 0, plan.workers, rec)
 	rec.mu.Lock()

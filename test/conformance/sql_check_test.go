@@ -51,10 +51,8 @@ func TestACheckConstraintRejectsARowThatMakesItFalse(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
-				sqlStep(createCheckedOrders),
-				sqlStep("INSERT INTO orders (id, amount, discount, lo, hi) VALUES (1, 0, NULL, 1, 1), (2, 10, 49, 1, 2)"),
-			)
+			cl.execDDL(t, sqlStep(createCheckedOrders))
+			cl.batch(t, sqlStep("INSERT INTO orders (id, amount, discount, lo, hi) VALUES (1, 0, NULL, 1, 1), (2, 10, 49, 1, 2)"))
 			amount := wantCheckViolation("public.orders", "_amount_check")
 			discount := wantCheckViolation("public.orders", "_discount_check")
 			ordered := wantCheckViolation("public.orders", "ordered")
@@ -95,7 +93,7 @@ func TestACheckConstraintRejectsARowThatMakesItFalse(t *testing.T) {
 			cl.fails(t, amount, sqlStep("INSERT INTO orders (id, amount, discount, lo, hi) VALUES (4, -1, NULL, 1, 1)"))
 			cl.fails(t, ordered, sqlStep("UPDATE orders SET hi = -1 WHERE id = 3"))
 
-			cl.batch(t, sqlStep("CREATE TABLE ratios (id INT64, d INT64, PRIMARY KEY (id), CHECK (10 / d > 1))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE ratios (id INT64, d INT64, PRIMARY KEY (id), CHECK (10 / d > 1))"))
 			cl.fails(t, failure{code: connect.CodeOutOfRange, reason: "DIVISION_BY_ZERO"}, sqlStep("INSERT INTO ratios (id, d) VALUES (1, 0)"))
 			cl.fails(t, wantCheckViolation("public.ratios", "_d_check"), sqlStep("INSERT INTO ratios (id, d) VALUES (1, 10)"))
 			cl.batch(t, sqlStep("INSERT INTO ratios (id, d) VALUES (1, 2)"))
@@ -114,7 +112,7 @@ func TestACheckConstraintReadsTheTenantColumn(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE notes (tenant_id STRING, id INT64, owner STRING, PRIMARY KEY (id), CHECK (owner <> tenant_id)) TENANT BY tenant_id"))
+			cl.execDDL(t, sqlStep("CREATE TABLE notes (tenant_id STRING, id INT64, owner STRING, PRIMARY KEY (id), CHECK (owner <> tenant_id)) TENANT BY tenant_id"))
 			cl.batchIn(t, "t1", sqlStep("INSERT INTO notes (id, owner) VALUES (1, 't2')"))
 			cl.failsIn(t, "t1", wantCheckViolation("public.notes", "_tenant_id_owner_check"), sqlStep("INSERT INTO notes (id, owner) VALUES (2, 't1')"))
 		},
@@ -139,26 +137,26 @@ func TestCreateTableNamesItsCheckConstraints(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			// The condition reads b before a, and the name has the order of
 			// the table. The second constraint on the same columns gets 1.
-			cl.batch(t, sqlStep("CREATE TABLE pairs (id INT64, a INT64, b INT64, PRIMARY KEY (id), CHECK (b > a), CHECK (a + b > 0))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE pairs (id INT64, a INT64, b INT64, PRIMARY KEY (id), CHECK (b > a), CHECK (a + b > 0))"))
 			cl.batch(t, sqlStep("INSERT INTO pairs (id, a, b) VALUES (1, 1, 2)"))
 			cl.fails(t, wantCheckViolation("public.pairs", "_a_b_check"), sqlStep("INSERT INTO pairs (id, a, b) VALUES (2, 2, 1)"))
 			cl.fails(t, wantCheckViolation("public.pairs", "_a_b_check1"), sqlStep("INSERT INTO pairs (id, a, b) VALUES (2, -2, -1)"))
 
-			cl.batch(t, sqlStep("CREATE TABLE closed (id INT64, PRIMARY KEY (id), CHECK (1 > 2), CHECK (id > 0))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE closed (id INT64, PRIMARY KEY (id), CHECK (1 > 2), CHECK (id > 0))"))
 			cl.fails(t, wantCheckViolation("public.closed", "_check"), sqlStep("INSERT INTO closed (id) VALUES (1)"))
 
 			// The name _<56 letters>_check has 63 bytes, and a second
 			// constraint on the column would be _<56 letters>_check1.
 			long := strings.Repeat("c", 56)
-			cl.batch(t, sqlStep(fmt.Sprintf("CREATE TABLE edge (id INT64, %s INT64, PRIMARY KEY (id), CHECK (%s > 0))", long, long)))
+			cl.execDDL(t, sqlStep(fmt.Sprintf("CREATE TABLE edge (id INT64, %s INT64, PRIMARY KEY (id), CHECK (%s > 0))", long, long)))
 			cl.fails(t, wantCheckViolation("public.edge", "_"+long+"_check"), sqlStep("INSERT INTO edge (id, "+long+") VALUES (1, 0)"))
 			invalidValue := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
-			cl.fails(t, invalidValue, sqlStep(fmt.Sprintf("CREATE TABLE over (id INT64, %s INT64, PRIMARY KEY (id), CHECK (%s > 0), CHECK (%s < 9))", long, long, long)))
-			cl.fails(t, invalidValue, sqlStep("CREATE TABLE over (id INT64, "+strings.Repeat("d", 31)+" INT64, "+strings.Repeat("e", 31)+" INT64, PRIMARY KEY (id), CHECK ("+strings.Repeat("d", 31)+" < "+strings.Repeat("e", 31)+"))"))
-			cl.fails(t, invalidValue, sqlStep("CREATE TABLE over (id INT64, PRIMARY KEY (id), CONSTRAINT _id_check CHECK (id > 0))"))
-			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "constraint", "objectName": "over.k"}},
+			cl.execDDLFails(t, invalidValue, sqlStep(fmt.Sprintf("CREATE TABLE over (id INT64, %s INT64, PRIMARY KEY (id), CHECK (%s > 0), CHECK (%s < 9))", long, long, long)))
+			cl.execDDLFails(t, invalidValue, sqlStep("CREATE TABLE over (id INT64, "+strings.Repeat("d", 31)+" INT64, "+strings.Repeat("e", 31)+" INT64, PRIMARY KEY (id), CHECK ("+strings.Repeat("d", 31)+" < "+strings.Repeat("e", 31)+"))"))
+			cl.execDDLFails(t, invalidValue, sqlStep("CREATE TABLE over (id INT64, PRIMARY KEY (id), CONSTRAINT _id_check CHECK (id > 0))"))
+			cl.execDDLFails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "constraint", "objectName": "over.k"}},
 				sqlStep("CREATE TABLE over (id INT64, n INT64, PRIMARY KEY (id), CONSTRAINT k UNIQUE (n), CONSTRAINT k CHECK (n > 0))"))
-			cl.batch(t, sqlStep(fmt.Sprintf("CREATE TABLE over (id INT64, %s INT64, PRIMARY KEY (id), CHECK (%s > 0), CONSTRAINT second CHECK (%s < 9))", long, long, long)))
+			cl.execDDL(t, sqlStep(fmt.Sprintf("CREATE TABLE over (id INT64, %s INT64, PRIMARY KEY (id), CHECK (%s > 0), CONSTRAINT second CHECK (%s < 9))", long, long, long)))
 			cl.fails(t, wantCheckViolation("public.over", "second"), sqlStep("INSERT INTO over (id, "+long+") VALUES (1, 9)"))
 		},
 	})
@@ -178,7 +176,7 @@ func TestCreateTableChecksTheConditionOfACheckConstraint(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE other (id INT64, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE other (id INT64, PRIMARY KEY (id))"))
 			const head = "CREATE TABLE over (id INT64, PRIMARY KEY (id), CHECK ("
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
 			for _, tc := range []struct {
@@ -202,7 +200,7 @@ func TestCreateTableChecksTheConditionOfACheckConstraint(t *testing.T) {
 				if strings.Contains(tc.cond, "$1") || strings.Contains(tc.cond, "?") {
 					step.Params = []*osmiav1.Value{int64Value(1)}
 				}
-				cl.fails(t, tc.want, step)
+				cl.execDDLFails(t, tc.want, step)
 			}
 			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM over"})
 			checkFailure(t, "Query of a table that the failed batches created", got, missingTable("over"))
@@ -229,8 +227,9 @@ func TestATableHasAtMost64CheckConstraints(t *testing.T) {
 				}
 				return b.String() + ")"
 			}
-			cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}, sqlStep(create(65)))
-			cl.batch(t, sqlStep(create(64)), sqlStep("INSERT INTO many (id, n) VALUES (1, 64)"))
+			cl.execDDLFails(t, failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}, sqlStep(create(65)))
+			cl.execDDL(t, sqlStep(create(64)))
+			cl.batch(t, sqlStep("INSERT INTO many (id, n) VALUES (1, 64)"))
 			cl.fails(t, wantCheckViolation("public.many", "_n_check"), sqlStep("INSERT INTO many (id, n) VALUES (2, 0)"))
 			cl.fails(t, wantCheckViolation("public.many", "_n_check63"), sqlStep("INSERT INTO many (id, n) VALUES (2, 63)"))
 		},
@@ -254,7 +253,7 @@ func TestACheckConditionOverTheComputedValueLimitFails(t *testing.T) {
 			body := strings.Repeat("a", computedMaxBytes/2)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE doubled (id INT64, body STRING, PRIMARY KEY (id), CHECK (byte_length(body || body) > 0))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE doubled (id INT64, body STRING, PRIMARY KEY (id), CHECK (byte_length(body || body) > 0))"))
 			over := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "computed_value"}}
 			cl.fails(t, over, sqlStep("INSERT INTO doubled (id, body) VALUES (1, ?)", stringValue(body)))
 			cl.batch(t, sqlStep("INSERT INTO doubled (id, body) VALUES (1, 'a')"))

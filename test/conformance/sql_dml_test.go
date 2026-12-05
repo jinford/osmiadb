@@ -54,14 +54,42 @@ func checkFailure(t *testing.T, what string, got outcome, want failure) {
 func (c *client) fails(t *testing.T, want failure, steps ...*osmiav1.SqlStep) {
 	t.Helper()
 	got := c.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: steps})
-	if want.reason != "" {
-		want.metadata = maps.Clone(want.metadata)
-		if want.metadata == nil {
-			want.metadata = map[string]string{}
-		}
-		want.metadata["stepIndex"] = strconv.Itoa(len(steps) - 1)
+	checkFailure(t, "ExecuteTx of "+steps[len(steps)-1].GetSql(), got, stepFailure(want, len(steps)))
+}
+
+// stepFailure returns want with stepIndex set to n-1 when want has a reason.
+func stepFailure(want failure, n int) failure {
+	if want.reason == "" {
+		return want
 	}
-	checkFailure(t, "ExecuteTx of "+steps[len(steps)-1].GetSql(), got, want)
+	want.metadata = maps.Clone(want.metadata)
+	if want.metadata == nil {
+		want.metadata = map[string]string{}
+	}
+	want.metadata["stepIndex"] = strconv.Itoa(n - 1)
+	return want
+}
+
+// execDDL runs the statements steps directly over ExecuteTx, and returns their
+// results. It always uses ExecuteTx so tests running across all send modes can
+// issue DDL without sending it over an interactive Transaction.
+func (c *client) execDDL(t *testing.T, steps ...*osmiav1.SqlStep) []*osmiav1.StepResult {
+	t.Helper()
+	res, err := c.db.ExecuteTx(t.Context(), &osmiav1.ExecuteTxRequest{Statements: steps})
+	got := record(t, "ExecuteTx", res, err)
+	if got.code != 0 || len(res.GetResults()) != len(steps) {
+		t.Fatalf("ExecuteTx of %q = %v, want %d results", steps[0].GetSql(), got, len(steps))
+	}
+	return res.GetResults()
+}
+
+// execDDLFails runs the statements steps directly over ExecuteTx, and fails
+// the test when the batch does not fail with want at its last statement.
+func (c *client) execDDLFails(t *testing.T, want failure, steps ...*osmiav1.SqlStep) {
+	t.Helper()
+	res, err := c.db.ExecuteTx(t.Context(), &osmiav1.ExecuteTxRequest{Statements: steps})
+	got := record(t, "ExecuteTx", res, err)
+	checkFailure(t, "ExecuteTx of "+steps[len(steps)-1].GetSql(), got, stepFailure(want, len(steps)))
 }
 
 // rowList returns each row in the form of Protobuf JSON, in the order of
@@ -168,8 +196,8 @@ func TestInsertUpdateAndDeleteChangeTheRows(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t, sqlStep(createItems))
 			res := cl.batch(t,
-				sqlStep(createItems),
 				sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', 10), (2, 'b', NULL), (?, ?, ?)", int64Value(3), stringValue("c"), int64Value(30)),
 				sqlStep("INSERT INTO items (name, id) VALUES ('d', 4)"),
 				sqlStep("UPDATE items SET qty = qty + 1 WHERE id >= 2"),
@@ -177,13 +205,13 @@ func TestInsertUpdateAndDeleteChangeTheRows(t *testing.T) {
 				sqlStep("DELETE FROM items WHERE name = 'd'"),
 				sqlStep("SELECT * FROM items"),
 			)
-			for i, want := range []uint64{0, 3, 1, 3, 1, 1} {
+			for i, want := range []uint64{3, 1, 3, 1, 1} {
 				if res[i].GetCount() != want {
 					t.Errorf("the statement %d of the batch has the count %d, want %d", i+1, res[i].GetCount(), want)
 				}
 			}
 			after := []*osmiav1.Row{item(1, "a", ptr(10)), item(2, "b", nil), item(3, "c", ptr(31))}
-			checkResult(t, "SELECT in the batch", res[6], itemsColumns, after, false)
+			checkResult(t, "SELECT in the batch", res[5], itemsColumns, after, false)
 			cl.checkBoth(t, "SELECT * FROM items", nil, itemsColumns, after, false)
 
 			// Every row takes the key of the next row, which moves too.
@@ -228,8 +256,8 @@ func TestSelectFiltersSortsAndLimitsTheRows(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t, sqlStep(createItems))
 			cl.batch(t,
-				sqlStep(createItems),
 				sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'b', 5), (2, 'a', NULL), (3, 'c', 5), (4, 'a', 1), (5, 'B', 7)"),
 			)
 			ids := func(ids ...int64) []*osmiav1.Row {
@@ -303,7 +331,7 @@ func TestAMissingColumnIsNotFound(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createItems))
+			cl.execDDL(t, sqlStep(createItems))
 			want := failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "column", "objectName": "items.nope"}}
 			for _, sql := range []string{
 				"SELECT nope FROM items",
@@ -318,7 +346,7 @@ func TestAMissingColumnIsNotFound(t *testing.T) {
 				cl.fails(t, want, sqlStep(sql))
 			}
 			want.metadata["objectName"] = "other.nope"
-			cl.fails(t, want, sqlStep("CREATE TABLE other (id INT64, PRIMARY KEY (nope))"))
+			cl.execDDLFails(t, want, sqlStep("CREATE TABLE other (id INT64, PRIMARY KEY (nope))"))
 		},
 	})
 }

@@ -69,10 +69,15 @@ const exprOpOneIn = 4
 // idQuery is the Query of uuidv7() and NOW() without FROM.
 const idQuery = "SELECT uuidv7() AS u, NOW() AS t"
 
-// exprSetup returns the statements of the setup of the load of the
-// expressions: the creation of its tables, and the insert of the rows at the
-// hot keys of exTable.
-func exprSetup(r *rand.Rand) []Step {
+// exprCreateSteps returns the statements that create the tables of the load
+// of the expressions.
+func exprCreateSteps() []Step {
+	return []Step{{SQL: createExTable}, {SQL: createGenTable}}
+}
+
+// exprInsertSteps returns the statement that inserts the rows at the hot
+// keys of exTable.
+func exprInsertSteps(r *rand.Rand) []Step {
 	g := exValues{r: r}
 	var tuples []string
 	var params []Value
@@ -82,8 +87,6 @@ func exprSetup(r *rand.Rand) []Step {
 		params = append(params, g.row()...)
 	}
 	return []Step{
-		{SQL: createExTable},
-		{SQL: createGenTable},
 		{SQL: "INSERT INTO " + exTable + " (k, " + strings.Join(exColumns, ", ") + ") VALUES " + strings.Join(tuples, ", "), Params: params},
 	}
 }

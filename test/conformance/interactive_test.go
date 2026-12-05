@@ -180,7 +180,8 @@ func TestAnInteractiveTransactionReadsItsOwnWritesAndCommits(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, name STRING, PRIMARY KEY (id))"), sqlStep("INSERT INTO t (id, name) VALUES (1, 'a')"))
+		cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, name STRING, PRIMARY KEY (id))"))
+		cl.batch(t, sqlStep("INSERT INTO t (id, name) VALUES (1, 'a')"))
 		columns := []*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "name", Type: "STRING"}}
 
 		tx := cl.begin(t, &osmiav1.BeginTx{})
@@ -229,7 +230,7 @@ func TestAFailedStatementAbortsTheInteractiveTransaction(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+		cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 		for _, f := range []struct {
 			step *osmiav1.SqlStep
 			want failure
@@ -269,7 +270,8 @@ func TestAConflictAbortsAnInteractiveTransactionWithTxConflict(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"), sqlStep("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO t (id) VALUES (1)"))
+		cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"), sqlStep("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
+		cl.batch(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
 
 		a := cl.begin(t, &osmiav1.BeginTx{})
 		a.run(t, sqlStep("SELECT * FROM t WHERE id = 1"))
@@ -290,7 +292,7 @@ func TestAConflictAbortsAnInteractiveTransactionWithTxConflict(t *testing.T) {
 
 		writer := cl.begin(t, &osmiav1.BeginTx{})
 		writer.run(t, sqlStep("INSERT INTO u (id) VALUES (1)"))
-		cl.batch(t, sqlStep("DROP TABLE u"))
+		cl.execDDL(t, sqlStep("DROP TABLE u"))
 		got := writer.commit(t)
 		checkFailure(t, "CommitTx of a write into a dropped table", got, missingTable("u"))
 		if n := interactiveCount(t, s, "osmia_tx_conflicts_total"); n != 1 {
@@ -314,7 +316,7 @@ func TestTheMessagesOfAStreamOfTransactionComeInOrder(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+		cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 		invalid := failure{connect.CodeInvalidArgument, "INVALID_REQUEST", map[string]string{}}
 
 		tx := cl.begin(t, &osmiav1.BeginTx{})
@@ -422,7 +424,7 @@ func TestAnInteractiveTransactionAbortsWhenTheClientLeaves(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+		cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 
 		tx := cl.begin(t, &osmiav1.BeginTx{})
 		tx.run(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
@@ -463,7 +465,7 @@ func TestAnInteractiveTransactionAbortsAtTheDeadlineOfItsStream(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+		cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 		header := http.Header{"Grpc-Timeout": {strconv.FormatInt(streamDeadline.Milliseconds(), 10) + "m"}}
 		var protocols http.Protocols
 		protocols.SetUnencryptedHTTP2(true)
@@ -494,7 +496,7 @@ func TestAnIdleInteractiveTransactionGetsSnapshotExpiredPastTheLimit(t *testing.
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s, control := startControlledIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+		cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 		advance := stopClock(t, c.configuration, cl, control)
 		expired := failure{connect.CodeResourceExhausted, "SNAPSHOT_EXPIRED", map[string]string{}}
 
@@ -537,7 +539,7 @@ func TestInteractiveTransactionsCountInTheLimitOfTransactionsInProgress(t *testi
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+		cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 		txs := make([]*txStream, maxInProgress)
 		for i := range txs {
 			txs[i] = cl.begin(t, &osmiav1.BeginTx{})
@@ -573,7 +575,7 @@ func TestStopWaitLetsAnInteractiveTransactionInProgressCommit(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s, _ := startStopTest(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+		cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 		later := connectedClient(t, s, c.entryPoint)
 		tx := cl.begin(t, &osmiav1.BeginTx{})
 		tx.run(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
@@ -613,7 +615,7 @@ func TestTheSizeLimitHoldsForEachResponseOfTheStream(t *testing.T) {
 		// statement with the bytes that the encoding of its value adds, so
 		// a statement can return the four rows.
 		quarter := strings.Repeat("q", responseMaxBytes/4-4)
-		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, v STRING, PRIMARY KEY (id))"))
+		cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, v STRING, PRIMARY KEY (id))"))
 		for id := int64(1); id <= 4; id++ {
 			cl.batch(t, sqlStep("INSERT INTO t (id, v) VALUES (?, ?)", int64Value(id), stringValue(quarter)))
 		}

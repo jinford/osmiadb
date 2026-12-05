@@ -52,7 +52,7 @@ func TestAnUpsertInsertsARowOrChangesTheRowOfItsKey(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createCounters))
+			cl.execDDL(t, sqlStep(createCounters))
 			for _, want := range []int64{1, 2} {
 				checkResult(t, "the upsert of the counter a of t1", cl.batchIn(t, "t1", sqlStep(upsertCounter, stringValue("t1"), stringValue("a")))[0], valueColumn, int64Rows(want), true)
 			}
@@ -107,7 +107,7 @@ func TestAnUpsertFindsTheRowOfAUniqueConstraint(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE users (id INT64 AUTO_INCREMENT, email Nullable(STRING), name STRING, logins INT64, PRIMARY KEY (id), UNIQUE (email))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE users (id INT64 AUTO_INCREMENT, email Nullable(STRING), name STRING, logins INT64, PRIMARY KEY (id), UNIQUE (email))"))
 			const login = "INSERT INTO users (email, name, logins) VALUES (?, ?, 1) ON CONFLICT (email) DO UPDATE SET logins = users.logins + 1, name = excluded.name RETURNING id, name, logins"
 			columns := []*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "name", Type: "STRING"}, {Name: "logins", Type: "INT64"}}
 			user := func(id int64, name string, logins int64) *osmiav1.Row {
@@ -156,12 +156,8 @@ func TestAnUpsertKeepsTheRulesOfTheTable(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
-				sqlStep("CREATE TABLE shelves (id INT64, PRIMARY KEY (id))"),
-				sqlStep("CREATE TABLE stock (id INT64, shelf REF(shelves), price INT64, qty INT64, total INT64 AS (price * qty) STORED, PRIMARY KEY (id), CONSTRAINT qty_min CHECK (qty >= 0))"),
-				sqlStep("INSERT INTO shelves (id) VALUES (1), (2)"),
-				sqlStep("INSERT INTO stock (id, shelf, price, qty) VALUES (1, 1, 10, 5)"),
-			)
+			cl.execDDL(t, sqlStep("CREATE TABLE shelves (id INT64, PRIMARY KEY (id))"), sqlStep("CREATE TABLE stock (id INT64, shelf REF(shelves), price INT64, qty INT64, total INT64 AS (price * qty) STORED, PRIMARY KEY (id), CONSTRAINT qty_min CHECK (qty >= 0))"))
+			cl.batch(t, sqlStep("INSERT INTO shelves (id) VALUES (1), (2)"), sqlStep("INSERT INTO stock (id, shelf, price, qty) VALUES (1, 1, 10, 5)"))
 			columns := []*osmiav1.Column{{Name: "qty", Type: "INT64"}, {Name: "total", Type: "INT64"}, {Name: "price", Type: "INT64"}}
 			res := cl.batch(t, sqlStep("INSERT INTO stock (id, shelf, price, qty) VALUES (1, 2, 20, 3) ON CONFLICT (id) DO UPDATE SET qty = stock.qty - excluded.qty, shelf = excluded.shelf WHERE excluded.total = 60 RETURNING qty, total, price"))
 			checkResult(t, "the upsert that takes 3 from the stock", res[0], columns, []*osmiav1.Row{values(int64Value(2), int64Value(20), int64Value(10))}, true)
@@ -212,7 +208,7 @@ func TestAnUpsertChecksItsConflictTargetAndItsSet(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
+			cl.execDDL(t,
 				sqlStep("CREATE TABLE pairs (a INT64, b INT64, c INT64, d INT64 AS (c + 1) STORED, PRIMARY KEY (a, b), UNIQUE (c))"),
 				sqlStep("CREATE TABLE excluded (id INT64, n INT64, PRIMARY KEY (id))"),
 			)
@@ -261,7 +257,7 @@ func TestConcurrentUpsertsOfOneKeyChangeTheRowOfTheOther(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
+			cl.execDDL(t,
 				sqlStep("CREATE TABLE hits (page STRING, n INT64, PRIMARY KEY (page))"),
 				sqlStep("CREATE TABLE tags (id INT64, label STRING, n INT64, PRIMARY KEY (id), UNIQUE (label))"),
 			)
@@ -296,7 +292,7 @@ func TestConcurrentInteractiveUpsertsOfOneKeyConflict(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE hits (page STRING, n INT64, PRIMARY KEY (page))"))
+		cl.execDDL(t, sqlStep("CREATE TABLE hits (page STRING, n INT64, PRIMARY KEY (page))"))
 		const hit = "INSERT INTO hits (page, n) VALUES ('p', 1) ON CONFLICT (page) DO UPDATE SET n = hits.n + excluded.n RETURNING n"
 		first := cl.begin(t, &osmiav1.BeginTx{})
 		second := cl.begin(t, &osmiav1.BeginTx{})

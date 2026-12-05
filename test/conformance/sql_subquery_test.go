@@ -272,15 +272,15 @@ func TestASubqueryConflictsOnTheRangesThatTheRowsAroundItNarrow(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(
-				"CREATE TABLE orders (id INT64, PRIMARY KEY (id))",
-				"CREATE TABLE lines (order_id INT64, n INT64, PRIMARY KEY (order_id, n))",
-				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO orders (id) VALUES (1), (2)",
-				"INSERT INTO lines (order_id, n) VALUES (1, 1), (2, 1), (5, 1)",
-			)); got.code != 0 {
-				t.Fatalf("the batch that creates the tables = %v, want its results", got)
-			}
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE orders (id INT64, PRIMARY KEY (id))"),
+				sqlStep("CREATE TABLE lines (order_id INT64, n INT64, PRIMARY KEY (order_id, n))"),
+				sqlStep("CREATE TABLE log (id INT64, PRIMARY KEY (id))"),
+			)
+			cl.batch(t,
+				sqlStep("INSERT INTO orders (id) VALUES (1), (2)"),
+				sqlStep("INSERT INTO lines (order_id, n) VALUES (1, 1), (2, 1), (5, 1)"),
+			)
 			const (
 				exists = "SELECT o.id FROM orders AS o WHERE EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id)"
 				first  = "SELECT o.id FROM orders AS o WHERE (SELECT l.n FROM lines AS l WHERE l.order_id = o.id AND l.n = 1) = 1"
@@ -387,7 +387,7 @@ func TestTheValuesThatAStatementKeepsOfASubqueryCountInTheWorkingMemory(t *testi
 			third := blobBody(t, tbl, 3, "c", statementMemoryMaxBytes-len(k1)-len(v1)+1, true)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createBlobs))
+			cl.execDDL(t, sqlStep(createBlobs))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(first)))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (2, ?)", stringValue(second)))
 			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (3, ?)", stringValue(third)))

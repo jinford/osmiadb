@@ -48,7 +48,7 @@ func (c *txChecker) checkErrors() error {
 			switch {
 			case !ok:
 				runs = false
-			case slices.Equal(tables, []string{markerTable}) && want&ruleFailures == 0:
+			case (slices.Equal(tables, []string{markerTable}) || slices.Equal(tables, []string{tenantMarkerTable})) && want&ruleFailures == 0:
 				continue
 			}
 			for _, name := range tables {

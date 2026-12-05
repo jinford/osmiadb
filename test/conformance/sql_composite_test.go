@@ -51,8 +51,12 @@ func TestElementsEntriesAndFieldsOfCompositeValues(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createDocs), sqlStep(insertDocs),
+			cl.execDDL(t,
+				sqlStep(createDocs),
 				sqlStep("CREATE TABLE point (id INT64, point Struct(x INT64), x INT64, PRIMARY KEY (id))"),
+			)
+			cl.batch(t,
+				sqlStep(insertDocs),
 				sqlStep("INSERT INTO point (id, point, x) VALUES (1, STRUCT(3), 2)"))
 			yes, no, null := boolValue(true), boolValue(false), nullValue()
 			type item struct {

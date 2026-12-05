@@ -41,7 +41,7 @@ func TestAQueryRequestOverTheSizeLimitFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, s STRING, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, s STRING, PRIMARY KEY (id))"))
 			if got, res := cl.query(t, sizedQuery(t, requestMaxBytes)); got.code != 0 || len(res.GetRows()) != 0 {
 				t.Errorf("Query of %d bytes = %v, want a result with no row", requestMaxBytes, got)
 			}

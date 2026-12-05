@@ -93,10 +93,12 @@ const (
 	// SceneTenantsOverlap is a batch with a tenant ID that overlaps a batch
 	// of another worker with another tenant ID.
 	SceneTenantsOverlap = "batches_of_tenants_overlap"
-	// SceneTenantAndPlainTables is a batch that succeeded, and wrote rows
-	// of a table with a tenant column and of a table of the data without
-	// one.
-	SceneTenantAndPlainTables = "tenant_and_plain_tables_in_one_batch"
+	// SceneDDLDMLMixRejected is an ExecuteTx batch that mixes DDL with a
+	// query or DML statement and fails with INVALID_REQUEST.
+	SceneDDLDMLMixRejected = "ddl_dml_mix_rejected"
+	// SceneTenantSharedRejected is a request with a tenant ID that accesses a
+	// shared table and fails with INVALID_REQUEST.
+	SceneTenantSharedRejected = "tenant_shared_table_rejected"
 	// ScenePurgeAndWrites is a batch with PURGE TENANT that overlaps a batch
 	// of another worker that writes rows, with the tenant ID of the purge.
 	ScenePurgeAndWrites = "purge_and_writes_of_its_tenant_overlap"
@@ -186,7 +188,7 @@ var batchScenes = []string{SceneRetried, SceneSerialized, SceneMergeWithOlderSna
 var TxSceneNames = []string{
 	SceneKillInCommit, SceneSharedSync, SceneRetried, SceneSerialized, SceneTxConflict,
 	SceneBatchUnknown, SceneKillInCheckpoint, SceneDDLAndDML, SceneCreatesOfOneName,
-	SceneTenantsOverlap, SceneTenantAndPlainTables, ScenePurgeAndWrites, SceneKillAfterPurge,
+	SceneTenantsOverlap, SceneDDLDMLMixRejected, SceneTenantSharedRejected, ScenePurgeAndWrites, SceneKillAfterPurge,
 	SceneInteractiveConflict, SceneCutAfterCommit, SceneResendUnknown, SceneSameKeyAtOnce,
 	SceneResendAfterTTL, SceneBeginWaitsForKey, SceneSameKeyOtherTenant,
 }
@@ -290,7 +292,7 @@ func CountScenes(h []Event, commits []Commit) Scenes {
 // no end overlaps each later operation of its life.
 func countTxScenes(ops []Op, events int) Scenes {
 	s := Scenes{
-		SceneTxConflict: 0, SceneBatchUnknown: 0, SceneDDLAndDML: 0, SceneCreatesOfOneName: 0, SceneTenantsOverlap: 0, SceneTenantAndPlainTables: 0, ScenePurgeAndWrites: 0,
+		SceneTxConflict: 0, SceneBatchUnknown: 0, SceneDDLAndDML: 0, SceneCreatesOfOneName: 0, SceneTenantsOverlap: 0, SceneDDLDMLMixRejected: 0, SceneTenantSharedRejected: 0, ScenePurgeAndWrites: 0,
 		SceneInteractiveConflict: 0, SceneCutInRequest: 0, SceneCutAfterCommit: 0,
 	}
 	type batch struct {
@@ -315,6 +317,9 @@ func countTxScenes(ops []Op, events int) Scenes {
 		if op.Request.Method == MethodTransaction && op.Reason == reasons.TxConflict.Reason() {
 			s[SceneInteractiveConflict]++
 		}
+		if tenantSharedRejected(op) {
+			s[SceneTenantSharedRejected]++
+		}
 		if op.Request.Method != MethodExecuteTx {
 			continue
 		}
@@ -328,8 +333,8 @@ func countTxScenes(ops []Op, events int) Scenes {
 		if b.end < 0 {
 			b.end = events
 		}
-		if tenantAndPlainRows(op) {
-			s[SceneTenantAndPlainTables]++
+		if ddlDMLMixRejected(op) {
+			s[SceneDDLDMLMixRejected]++
 		}
 		for _, step := range op.Request.Steps {
 			switch {
@@ -344,7 +349,7 @@ func countTxScenes(ops []Op, events int) Scenes {
 				if tn := purgedTenant(op.Request, step); tn != "" {
 					b.purged = append(b.purged, tn)
 				}
-			case strings.HasPrefix(step.SQL, "INSERT INTO "+markerTable+" "):
+			case strings.HasPrefix(step.SQL, "INSERT INTO "+markerTable+" "), strings.HasPrefix(step.SQL, "INSERT INTO "+tenantMarkerTable+" "):
 			case strings.HasPrefix(step.SQL, "INSERT INTO "), strings.HasPrefix(step.SQL, "UPDATE "), strings.HasPrefix(step.SQL, "DELETE FROM "):
 				b.rows = true
 			}
@@ -422,40 +427,54 @@ func countKillsAfterPurge(c *txChecker, killed []int) uint64 {
 	return n
 }
 
-// tenantAndPlainRows reports whether op is a batch that succeeded, and wrote
-// rows of a table with a tenant column and of a table of the data without
-// one: an INSERT, an UPDATE, or a DELETE of each kind of table whose count
-// is not 0.
-func tenantAndPlainRows(op Op) bool {
-	if op.Outcome != OK || op.Response == nil || len(op.Response.Results) != len(op.Request.Steps) {
+// ddlDMLMixRejected reports whether op is an ExecuteTx batch that mixes
+// DDL with a non-DDL statement and failed with INVALID_REQUEST.
+func ddlDMLMixRejected(op Op) bool {
+	if op.Outcome != Fail || op.Reason != reasons.InvalidRequest.Reason() || op.Request.Method != MethodExecuteTx {
 		return false
 	}
-	var tenant, plain bool
-	for j, step := range op.Request.Steps {
-		name := writtenTable(step.SQL)
-		if name == "" || name == markerTable || op.Response.Results[j].Count == 0 {
+	var ddl, other bool
+	for _, step := range op.Request.Steps {
+		p, err := syntax.Parse(step.SQL)
+		if err != nil {
 			continue
 		}
-		if isTenantTable(name) {
-			tenant = true
-		} else {
-			plain = true
+		switch p.Statement.(type) {
+		case *syntax.CreateTable, *syntax.DropTable, *syntax.CreateIndex, *syntax.CreateSchema, *syntax.DropSchema:
+			ddl = true
+		default:
+			other = true
 		}
 	}
-	return tenant && plain
+	return ddl && other
 }
 
-// writtenTable returns the table whose rows the statement sql of the load
-// writes with INSERT, UPDATE, or DELETE, or "" for another statement.
-func writtenTable(sql string) string {
-	for _, prefix := range []string{"INSERT INTO ", "UPDATE ", "DELETE FROM "} {
-		if rest, ok := strings.CutPrefix(sql, prefix); ok {
-			if f := strings.Fields(rest); len(f) > 0 {
-				return f[0]
+// tenantSharedRejected reports whether op is a request with a tenant ID that
+// accesses a shared table and failed with INVALID_REQUEST.
+func tenantSharedRejected(op Op) bool {
+	if op.Outcome != Fail || op.Reason != reasons.InvalidRequest.Reason() || op.Request.Tenant == "" {
+		return false
+	}
+	for _, step := range op.Request.Steps {
+		p, err := syntax.Parse(step.SQL)
+		if err != nil {
+			continue
+		}
+		s := p.Statement
+		if ex, ok := s.(*syntax.Explain); ok {
+			s = ex.Statement
+		}
+		tables, ok := rowStatement(s)
+		if !ok {
+			continue
+		}
+		for _, name := range tables {
+			if !isTenantTable(name) {
+				return true
 			}
 		}
 	}
-	return ""
+	return false
 }
 
 // createdTable returns the name of the table that the statement CREATE TABLE

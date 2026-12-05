@@ -49,12 +49,12 @@ func wantIDs(t *testing.T, what string, l *Processor, want ...int64) {
 func TestAnAutoIncrementColumnNumbersTheRowsFromOne(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
+	batch(t, l, step(createCounted))
 	res := batch(t, l,
-		step(createCounted),
 		step("INSERT INTO counted (name) VALUES ('a'), ('b') RETURNING id"),
 		step("INSERT INTO counted (name) SELECT name FROM counted ORDER BY id"),
 	)
-	wantRows(t, "RETURNING", res[1], [][]types.Value{{i64(1)}, {i64(2)}})
+	wantRows(t, "RETURNING", res[0], [][]types.Value{{i64(1)}, {i64(2)}})
 	wantIDs(t, "after the first rows", l, 1, 2, 3, 4)
 	batch(t, l,
 		step("INSERT INTO counted (id, name) VALUES (10, 'x')"),
@@ -125,7 +125,8 @@ func TestLastInsertValueGivesTheLastRowOfTheTransaction(t *testing.T) {
 func TestABatchThatRunsAgainTakesNewNumbers(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createCounted), step("INSERT INTO counted (name) VALUES ('first')"))
+	batch(t, l, step(createCounted))
+	batch(t, l, step("INSERT INTO counted (name) VALUES ('first')"))
 	// The batch reads the row that the other batch changes after the read,
 	// so its first run conflicts.
 	runs := 0
@@ -208,7 +209,8 @@ func TestANewTermGivesNoNumberOfTheTermBefore(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t, true)
 		l := startLeader(t, e)
-		batch(t, l, step(createCounted), step("INSERT INTO counted (name) VALUES ('a'), ('b')"))
+		batch(t, l, step(createCounted))
+	batch(t, l, step("INSERT INTO counted (name) VALUES ('a'), ('b')"))
 		next := startLeader(t, e)
 		batch(t, next, step("INSERT INTO counted (name) VALUES ('c')"))
 		wantIDs(t, "after the commits of two terms", next, 1, 2, 3)
@@ -256,7 +258,7 @@ func TestPurgeTenantDeletesTheCountersOfTheTenantAndTruncateKeepsThem(t *testing
 	in("b", insert)
 	in("a", step("TRUNCATE TABLE notes"))
 	wantRows(t, "the INSERT after TRUNCATE TABLE", in("a", insert)[0], [][]types.Value{{i64(3)}})
-	batch(t, l, step("PURGE TENANT 'a'"))
+	in("a", step("PURGE TENANT 'a'"))
 	wantRows(t, "the INSERT after PURGE TENANT", in("a", insert)[0], [][]types.Value{{i64(1)}})
 	wantRows(t, "the INSERT of the other tenant", in("b", insert)[0], [][]types.Value{{i64(2)}})
 }
@@ -274,14 +276,26 @@ func TestATransactionThatTakesANumberAfterAPurgeOfTheCounterConflicts(t *testing
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t, true)
 		l := startLeader(t, e)
-		batch(t, l, step(createNotes), step("INSERT INTO notes (tenant_id, body) VALUES ('a', 'x'), ('a', 'y')"))
-		old := openInteractive(t, l)
+		ta, err := tenant.Parse("a", "the tenant of the test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch(t, l, step(createNotes))
+		if _, err := l.ExecuteTx(t.Context(), ta, []Step{step("INSERT INTO notes (body) VALUES ('x'), ('y')")}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		old := openInteractiveIn(t, l, ta)
 		wantRows(t, "the rows of the snapshot", old.execute(t, "SELECT count(*) FROM notes"), [][]types.Value{{i64(2)}})
-		batch(t, l, step("PURGE TENANT 'a'"))
-		old.in <- openStep{sql: "INSERT INTO notes (tenant_id, body) VALUES ('a', 'z')"}
+		if _, err := l.ExecuteTx(t.Context(), ta, []Step{step("PURGE TENANT 'a'")}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		old.in <- openStep{sql: "INSERT INTO notes (body) VALUES ('z')"}
 		wantReason(t, "the INSERT after the purge of the counter", (<-old.out).err, reasons.TxConflict)
 		wantReason(t, "the end of the transaction", old.end(Rollback), reasons.TxConflict)
-		res := batch(t, l, step("INSERT INTO notes (tenant_id, body) VALUES ('a', 'z') RETURNING id"))
+		res, err := l.ExecuteTx(t.Context(), ta, []Step{step("INSERT INTO notes (body) VALUES ('z') RETURNING id")}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if got := res[0].Rows[0][0].AsInt64(); got < 1 {
 			t.Errorf("the INSERT after the purge took the number %d", got)
 		}
@@ -294,9 +308,20 @@ func TestATransactionThatTakesANumberAfterAPurgeOfTheCounterConflicts(t *testing
 func TestABatchThatTakesANumberAfterAPurgeOfTheCounterRunsAgain(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createNotes), step("INSERT INTO notes (tenant_id, body) VALUES ('a', 'x'), ('a', 'y')"))
-	l.adj.(*testAdjudicator).beforeTake = func() { batch(t, l, step("PURGE TENANT 'a'")) }
-	res, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO notes (tenant_id, body) VALUES ('a', 'z') RETURNING id")}, nil, nil)
+	ta, err := tenant.Parse("a", "the tenant of the test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch(t, l, step(createNotes))
+	if _, err := l.ExecuteTx(t.Context(), ta, []Step{step("INSERT INTO notes (body) VALUES ('x'), ('y')")}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	l.adj.(*testAdjudicator).beforeTake = func() {
+		if _, err := l.ExecuteTx(t.Context(), ta, []Step{step("PURGE TENANT 'a'")}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := l.ExecuteTx(t.Context(), ta, []Step{step("INSERT INTO notes (body) VALUES ('z') RETURNING id")}, nil, nil)
 	if err != nil {
 		t.Fatalf("the batch that takes a number after the purge of the counter: %v", err)
 	}
@@ -336,10 +361,14 @@ type openResult struct {
 // openInteractive begins an interactive transaction on l, which waits for
 // the statements of the test. The test calls it in a bubble of synctest.
 func openInteractive(t *testing.T, l *Processor) *openTx {
+	return openInteractiveIn(t, l, tenant.ID{})
+}
+
+func openInteractiveIn(t *testing.T, l *Processor, tn tenant.ID) *openTx {
 	o := &openTx{in: make(chan openStep), out: make(chan openResult), done: make(chan error, 1)}
 	//testcheck:allow each caller runs in a bubble of testing/synctest, which waits for the goroutine
 	go func() {
-		o.done <- l.Transaction(t.Context(), Begin{}, func(it *Interactive) (End, error) {
+		o.done <- l.Transaction(t.Context(), Begin{Tenant: tn}, func(it *Interactive) (End, error) {
 			for s := range o.in {
 				if s.sql == "" {
 					return s.end, nil

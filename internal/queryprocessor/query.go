@@ -53,7 +53,7 @@ func (r *reader) query(ctx context.Context, req *account.Request, parsed *syntax
 	q := &queryRead{snapshot: s, view: s.View}
 	q.acct = req.Transaction(func() error { return r.snapshots.check(s.entry, holderQuery) })
 	r.snapshots.watch(s.entry, holderQuery, q.expire)
-	p, err := prepare(q, parsed, params)
+	p, err := prepare(q, parsed, params, true)
 	if err == nil {
 		err = exec.Stream(q, q.acct.Statement(), p, params, r.lead, out)
 	}

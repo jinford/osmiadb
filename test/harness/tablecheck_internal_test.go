@@ -15,7 +15,10 @@ import (
 
 // The operations of ruleRequests, by their numbers in the history.
 const (
-	rSetup = iota
+	rDDL = iota
+	rSetupShared
+	rSetupTA
+	rSetupTB
 	rPaths
 	rChildren
 	rChildPaths
@@ -43,34 +46,40 @@ func ruleRequests() []txOp {
 		return txOp{method: MethodQuery, steps: []Step{step(sql, params...)}}
 	}
 	batch := func(tn string, steps ...Step) txOp { return txOp{method: MethodExecuteTx, tenant: tn, steps: steps} }
-	setup := []Step{{SQL: createMarkerTable}}
+	ddl := []Step{{SQL: createMarkerTable}, {SQL: createTenantMarkerTable}}
 	for _, sql := range createRuleTables {
-		setup = append(setup, Step{SQL: sql})
+		ddl = append(ddl, Step{SQL: sql})
 	}
-	setup = append(setup,
-		step("INSERT INTO np (id, u, c, w) VALUES (?, ?, ?, ?), (?, ?, ?, ?)", i(0), i(0), i(0), s("a"), i(1), i(1), i(1), s("b")),
-		step("INSERT INTO nc (id, p, w) VALUES (?, ?, ?)", i(10), i(0), s("c")),
-		step("INSERT INTO ap (g, n, w) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)", s("ta"), i(100), s("a1"), s("ta"), i(90), s("a2"), s("tb"), i(100), s("b1")),
-		step("INSERT INTO ac (g, p, k, w) VALUES (?, ?, ?, ?), (?, ?, ?, ?)", s("ta"), i(1), i(0), s("x"), s("tb"), i(1), i(0), s("y")),
-		step("INSERT INTO em (g, id, m, w) VALUES (?, ?, ?, ?), (?, ?, ?, ?), (?, ?, ?, ?), (?, ?, ?, ?)",
-			s("ta"), i(0), null, s("e0"), s("ta"), i(1), i(0), s("e1"), s("ta"), i(2), i(0), s("e2"), s("ta"), i(3), i(1), s("e3")),
-		markerStep(1))
 	return []txOp{
-		rSetup:      batch("", setup...),
+		rDDL: {method: MethodExecuteTx, steps: ddl, key: ddlMarkerKey(10)},
+		rSetupShared: batch("",
+			step("INSERT INTO np (id, u, c, w) VALUES (?, ?, ?, ?), (?, ?, ?, ?)", i(0), i(0), i(0), s("a"), i(1), i(1), i(1), s("b")),
+			step("INSERT INTO nc (id, p, w) VALUES (?, ?, ?)", i(10), i(0), s("c")),
+			markerStep(1)),
+		rSetupTA: batch("ta",
+			step("INSERT INTO ap (n, w) VALUES (?, ?), (?, ?)", i(100), s("a1"), i(90), s("a2")),
+			step("INSERT INTO ac (p, k, w) VALUES (?, ?, ?)", i(1), i(0), s("x")),
+			step("INSERT INTO em (id, m, w) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?), (?, ?, ?)",
+				i(0), null, s("e0"), i(1), i(0), s("e1"), i(2), i(0), s("e2"), i(3), i(1), s("e3")),
+			markerStepIn("ta", 11)),
+		rSetupTB: batch("tb",
+			step("INSERT INTO ap (n, w) VALUES (?, ?)", i(100), s("b1")),
+			step("INSERT INTO ac (p, k, w) VALUES (?, ?, ?)", i(1), i(0), s("y")),
+			markerStepIn("tb", 12)),
 		rPaths:      query(pathsAndChildren),
 		rChildren:   query("SELECT x.g, x.id, x.n, x.d, ARRAY(SELECT c.k FROM ac AS c WHERE c.p = x.id ORDER BY k) AS ks FROM ap AS x"),
 		rChildPaths: query("SELECT c.g, c.p, c.p.n, c.p.d FROM ac AS c"),
 		rIn:         query("SELECT c.id FROM nc AS c WHERE c.p IN (SELECT x.id FROM np AS x WHERE x.c = ?)", i(0)),
 		rUnique:     batch("", step("INSERT INTO np (id, u, c, w) VALUES (?, ?, ?, ?)", i(5), i(1), i(0), s("f")), markerStep(2)),
-		rCheck:      batch("ta", step("UPDATE ap SET n = n + ?, w = ? WHERE id = ?", i(-200), s("f"), i(1)), markerStep(3)),
-		rReference:  batch("tb", step("INSERT INTO ac (p, k, w) VALUES (?, ?, ?)", i(2), i(5), s("f")), markerStep(4)),
+		rCheck:      batch("ta", step("UPDATE ap SET n = n + ?, w = ? WHERE id = ?", i(-200), s("f"), i(1)), markerStepIn("ta", 3)),
+		rReference:  batch("tb", step("INSERT INTO ac (p, k, w) VALUES (?, ?, ?)", i(2), i(5), s("f")), markerStepIn("tb", 4)),
 		rDependents: batch("", step("DELETE FROM np WHERE id = ?", i(0)), markerStep(5)),
 		rNumbers: batch("ta",
 			step("INSERT INTO ap (n, w) VALUES (?, ?), (?, ?) RETURNING id, n, d", i(100), s("a3"), i(80), s("a4")),
 			step("UPDATE ap SET n = n + ?, w = ? WHERE id = ? RETURNING id, n, d", i(10), s("a1"), i(1)),
-			markerStep(6)),
+			markerStepIn("ta", 6)),
 		rIndexed: batch("", step("UPDATE np SET c = ?, u = ?, w = ? WHERE id = ?", i(2), null, s("b"), i(1)), markerStep(7)),
-		rManager: batch("ta", step("DELETE FROM em WHERE id = ? OR m = ?", i(1), i(1)), markerStep(8)),
+		rManager: batch("ta", step("DELETE FROM em WHERE id = ? OR m = ?", i(1), i(1)), markerStepIn("ta", 8)),
 		rAfter:   query("SELECT x.id, x.u, x.c FROM np AS x WHERE x.c = ?", i(2)),
 	}
 }
@@ -184,10 +193,10 @@ func TestCheckTransactionsReportsAnErrorOfARuleThatNoStateGives(t *testing.T) {
 		reason  string
 		message string
 	}{
-		{"a unique value that no row has", rUnique, 1, Int64Value(7), "UNIQUE_VIOLATION", "operation 5 failed with UNIQUE_VIOLATION"},
-		{"an amount that keeps the CHECK", rCheck, 0, Int64Value(0), "CHECK_VIOLATION", "operation 6 failed with CHECK_VIOLATION"},
-		{"a link to a row of the tenant", rReference, 0, Int64Value(1), "REFERENCE_VIOLATION", "operation 7 failed with REFERENCE_VIOLATION"},
-		{"the delete of a row that no link names", rDependents, 0, Int64Value(1), "DEPENDENTS_EXIST", "operation 8 failed with DEPENDENTS_EXIST"},
+		{"a unique value that no row has", rUnique, 1, Int64Value(7), "UNIQUE_VIOLATION", "operation 8 failed with UNIQUE_VIOLATION"},
+		{"an amount that keeps the CHECK", rCheck, 0, Int64Value(0), "CHECK_VIOLATION", "operation 9 failed with CHECK_VIOLATION"},
+		{"a link to a row of the tenant", rReference, 0, Int64Value(1), "REFERENCE_VIOLATION", "operation 10 failed with REFERENCE_VIOLATION"},
+		{"the delete of a row that no link names", rDependents, 0, Int64Value(1), "DEPENDENTS_EXIST", "operation 11 failed with DEPENDENTS_EXIST"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ops, commits, _ := ruleScript(t)
@@ -247,7 +256,7 @@ func TestCheckTransactionsReportsAGeneratedColumnOfAnotherValue(t *testing.T) {
 		}
 		return ms
 	})
-	checkReports(t, ops, commits, "TX-3", "operation 9", "and its statements write")
+	checkReports(t, ops, commits, "TX-3", "operation 12", "and its statements write")
 }
 
 // An entry that lacks a write of an entry of an index, or that writes an
@@ -264,7 +273,7 @@ func TestCheckTransactionsReportsTheEntriesOfAnIndexThatNoStatementWrites(t *tes
 	edited[k] = editEntry(t, commits[k], func(ms []logentry.Mutation) []logentry.Mutation {
 		return slices.DeleteFunc(ms, isEntry)
 	})
-	checkReports(t, ops, edited, "TX-2", "operation 10", "does not write the entry")
+	checkReports(t, ops, edited, "TX-2", "operation 13", "does not write the entry")
 	edited[k] = editEntry(t, commits[k], func(ms []logentry.Mutation) []logentry.Mutation {
 		for _, eff := range ms {
 			if isEntry(eff) {
@@ -275,7 +284,7 @@ func TestCheckTransactionsReportsTheEntriesOfAnIndexThatNoStatementWrites(t *tes
 		t.Fatal("the entry of the UPDATE writes no entry of the index")
 		return ms
 	})
-	checkReports(t, ops, edited, "TX-2", "operation 10", "which no statement of the batch writes")
+	checkReports(t, ops, edited, "TX-2", "operation 13", "which no statement of the batch writes")
 }
 
 // An entry that writes a counter of an AUTO_INCREMENT column whose numbers
@@ -293,7 +302,7 @@ func TestCheckTransactionsReportsACounterThatNoStatementTakes(t *testing.T) {
 	commits[k] = editEntry(t, commits[k], func(ms []logentry.Mutation) []logentry.Mutation {
 		return append(ms, logentry.TablePut{Key: []byte(key), Value: []byte{8, 9}})
 	})
-	checkReports(t, ops, commits, "TX-2", "operation 10", "which no statement of the batch takes numbers from")
+	checkReports(t, ops, commits, "TX-2", "operation 13", "which no statement of the batch takes numbers from")
 }
 
 // A counter that gives a number of a committed row again breaks the rule

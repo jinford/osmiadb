@@ -962,7 +962,9 @@ func TestEachPairOfOperatorsFollowsThePrecedence(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, precTable()...)
+			steps := precTable()
+			cl.execDDL(t, steps[0])
+			cl.batch(t, steps[1:]...)
 			run := func(expr string) outcome {
 				t.Helper()
 				o, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT " + expr + " AS v FROM p"})

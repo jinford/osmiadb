@@ -109,11 +109,15 @@ import (
 // that inserts rows into a dropped table fails with OBJECT_NOT_FOUND, so it
 // does not commit after the drop either.
 
-// markerTable is the table that holds the marker of each batch that writes.
-const markerTable = "marker"
-
-// createMarkerTable is the statement that creates markerTable.
-const createMarkerTable = "CREATE TABLE " + markerTable + " (id INT64, PRIMARY KEY (id))"
+// markerTable holds the marker of each shared batch that writes, and
+// tenantMarkerTable holds the marker of each tenant batch that writes.
+const (
+	markerTable             = "marker"
+	tenantMarkerTable       = "tn_marker"
+	ddlMarkerPrefix         = "ddl-m-"
+	createMarkerTable       = "CREATE TABLE " + markerTable + " (id INT64, PRIMARY KEY (id))"
+	createTenantMarkerTable = "CREATE TABLE " + tenantMarkerTable + " (g STRING, id INT64, PRIMARY KEY (id)) TENANT BY g"
+)
 
 // dataColumns are the columns of each table of the data of the load: the
 // key, the marker of the batch that wrote the row last, a value that can be
@@ -131,7 +135,9 @@ const tenantTablePrefix = "tn"
 
 // isTenantTable reports whether the table name of the load has a tenant
 // column.
-func isTenantTable(name string) bool { return strings.HasPrefix(name, tenantTablePrefix) }
+func isTenantTable(name string) bool {
+	return strings.HasPrefix(name, tenantTablePrefix) || slices.Contains(ruleTenantTables, name)
+}
 
 // insertColumns are the columns that an insert of the load writes, and
 // tenantInsertColumns those of an insert into a table with a tenant column
@@ -174,8 +180,9 @@ type txLoad struct {
 	// the names of the tables of the data with a tenant column, which no
 	// batch drops.
 	tables, dropped, tenantTables []string
-	// setup is the batch that creates the tables before the workers start.
-	setup txOp
+	// setup are the batches that create the tables and populate initial rows
+	// before the workers start.
+	setup []txOp
 	// workers holds the entry point and the requests of each worker.
 	workers []txWorker
 }
@@ -217,6 +224,9 @@ type txOp struct {
 	// wait is the time for which the client waits before it sends the
 	// request.
 	wait time.Duration
+	// probe says that the request is an intentional boundary test that
+	// expects INVALID_REQUEST.
+	probe bool
 }
 
 // planner makes the requests of the load. It gives each batch that writes
@@ -279,17 +289,34 @@ func newTxLoad(seed Seed) txLoad {
 	p.types = newTypeLoad(typeShape, p.hot)
 	p.rules = newRuleLoad(seed.Rand(streamRuleShape), p.contended)
 	l := txLoad{tables: p.tables, dropped: p.dropped, tenantTables: p.tenantTables, types: p.types}
-	setup := []Step{{SQL: createMarkerTable}}
-	for _, name := range slices.Concat(p.tables[:created], p.tenantTables[:setupTenantTables]) {
-		setup = append(setup, Step{SQL: createData(name, false)}, p.hotRows(name))
+	ddlSteps := []Step{{SQL: createMarkerTable}, {SQL: createTenantMarkerTable}}
+	for _, name := range slices.Concat(p.tables[:created], p.tenantTables[:setupTenantTables], p.dropped) {
+		ddlSteps = append(ddlSteps, Step{SQL: createData(name, false)})
 	}
-	for _, name := range p.dropped {
-		setup = append(setup, Step{SQL: createData(name, false)})
+	ddlSteps = append(ddlSteps, p.types.createSteps()...)
+	ddlSteps = append(ddlSteps, exprCreateSteps()...)
+	ddlSteps = append(ddlSteps, ruleCreateSteps()...)
+
+	var sharedSteps []Step
+	for _, name := range p.tables[:created] {
+		sharedSteps = append(sharedSteps, p.hotRows(name, ""))
 	}
-	setup = append(setup, p.types.setup(typeShape)...)
-	setup = append(setup, exprSetup(seed.Rand(streamExprShape))...)
-	setup = append(setup, p.ruleSetup()...)
-	l.setup = txOp{method: MethodExecuteTx, steps: p.marked(setup)}
+	sharedSteps = append(sharedSteps, p.types.insertSteps(typeShape)...)
+	sharedSteps = append(sharedSteps, exprInsertSteps(seed.Rand(streamExprShape))...)
+	sharedSteps = append(sharedSteps, p.ruleSharedSetup()...)
+
+	l.setup = []txOp{
+		p.ddlOp(ddlSteps),
+		{method: MethodExecuteTx, steps: p.marked(sharedSteps)},
+	}
+	for _, tn := range p.tenants {
+		var tenantSteps []Step
+		for _, name := range p.tenantTables[:setupTenantTables] {
+			tenantSteps = append(tenantSteps, p.hotRows(name, tn))
+		}
+		tenantSteps = append(tenantSteps, p.ruleTenantSetup(tn)...)
+		l.setup = append(l.setup, txOp{method: MethodExecuteTx, tenant: tn, steps: p.markedIn(tn, tenantSteps)})
+	}
 	for w := range workers {
 		rng := seed.Rand(streamWorker + uint64(w))
 		modes := seed.Rand(streamSendModes + uint64(w))
@@ -369,62 +396,72 @@ func selectAll(name string) Step { return Step{SQL: "SELECT * FROM " + name} }
 // from rng. created is the number of the tables that the setup creates.
 func (p *planner) next(rng *rand.Rand, created int) txOp {
 	k := rng.IntN(100)
-	// A batch that creates or drops a table has no tenant ID: a transaction
-	// with a tenant ID runs no DDL.
+	// A batch that runs DDL has no tenant ID.
 	tn := ""
 	if k < 91 && rng.IntN(2) == 0 {
 		tn = p.tenants[rng.IntN(len(p.tenants))]
 	}
 	batch := func(steps []Step) txOp { return txOp{method: MethodExecuteTx, tenant: tn, steps: steps} }
+	scope := p.tablesFor(tn)
 	switch {
 	case k < 50:
-		return batch(p.marked(p.writes(rng, tn)))
+		return batch(p.markedIn(tn, p.writes(rng, tn)))
 	case k < 62:
 		if rng.IntN(4) == 0 {
-			return batch(p.reads(rng, p.all()))
+			return batch(p.reads(rng, scope))
 		}
-		return batch(p.marked(p.reads(rng, p.all())))
+		return batch(p.markedIn(tn, p.reads(rng, scope)))
 	case k < 72:
-		return batch(p.marked(append(p.reads(rng, p.all()), p.writes(rng, tn)...)))
+		return batch(p.markedIn(tn, append(p.reads(rng, scope), p.writes(rng, tn)...)))
 	case k < 86:
-		return txOp{method: MethodQuery, tenant: tn, steps: []Step{p.read(rng, p.all())}}
+		readScope := p.tenantTables
+		if tn == "" {
+			readScope = p.all()
+		}
+		return txOp{method: MethodQuery, tenant: tn, steps: []Step{p.read(rng, readScope)}}
 	case k < 91:
-		return batch(p.marked(p.removal(rng, tn)))
-	case k < 95:
+		return batch(p.markedIn(tn, p.removal(rng, tn)))
+	case k < 93:
+		// Probe boundary rejections without a marker: alternating DDL+DML mix
+		// and tenant access to a shared table.
+		if rng.IntN(2) == 0 {
+			s, _ := p.insert(rng, p.tables[0], 0, "")
+			return txOp{method: MethodExecuteTx, steps: []Step{{SQL: createData(p.dropped[0], true)}, s}, probe: true}
+		}
+		return txOp{method: MethodExecuteTx, tenant: p.tenants[rng.IntN(len(p.tenants))], steps: []Step{selectAll(p.tables[0])}, probe: true}
+	case k < 96:
 		// A table that the setup does not create, or the last table that it
 		// creates, so that some of the creates find the name taken.
 		name := p.tables[created-1+rng.IntN(len(p.tables)-created+1)]
 		if rng.IntN(3) == 0 {
 			name = p.tenantTables[setupTenantTables-1+rng.IntN(len(p.tenantTables)-setupTenantTables+1)]
 		}
-		steps := []Step{{SQL: createData(name, rng.IntN(2) == 0)}}
+		return p.ddlOp([]Step{{SQL: createData(name, rng.IntN(2) == 0)}})
+	}
+	return p.ddlOp(p.dropOrCreate(rng))
+}
+
+// removal returns statements that remove rows in a batch with the tenant ID
+// tn, or with none when tn is "": a truncate of a table in scope (sometimes
+// with FOR TENANT when tn is non-empty), or a purge of tn when tn is
+// non-empty. An insert into the same table sometimes follows.
+func (p *planner) removal(rng *rand.Rand, tn string) []Step {
+	if tn == "" {
+		name := p.tables[rng.IntN(len(p.tables))]
+		steps := []Step{{SQL: "TRUNCATE TABLE " + name}}
 		if rng.IntN(2) == 0 {
 			s, _ := p.insert(rng, name, 0, "")
 			steps = append(steps, s)
 		}
-		return batch(p.marked(steps))
+		return steps
 	}
-	return batch(p.marked(p.dropOrCreate(rng)))
-}
-
-// removal returns statements that remove rows in a batch with the tenant ID
-// tn, or with none when tn is "": a truncate of a table that no batch drops,
-// sometimes with FOR TENANT on a table with a tenant column, or a purge of a
-// tenant, which is tn in a batch with a tenant ID. An insert into a table
-// sometimes follows.
-func (p *planner) removal(rng *rand.Rand, tn string) []Step {
-	names := slices.Concat(p.tables, p.tenantTables)
-	name := names[rng.IntN(len(names))]
-	named := tn
-	if named == "" {
-		named = p.tenants[rng.IntN(len(p.tenants))]
-	}
+	name := p.tenantTables[rng.IntN(len(p.tenantTables))]
 	var steps []Step
 	switch k := rng.IntN(4); {
 	case k < 2:
-		steps = []Step{{SQL: "PURGE TENANT ?", Params: []Value{StringValue(named)}}}
-	case k < 3 && isTenantTable(name):
-		steps = []Step{{SQL: "TRUNCATE TABLE " + name + " FOR TENANT ?", Params: []Value{StringValue(named)}}}
+		steps = []Step{{SQL: "PURGE TENANT ?", Params: []Value{StringValue(tn)}}}
+	case k < 3:
+		steps = []Step{{SQL: "TRUNCATE TABLE " + name + " FOR TENANT ?", Params: []Value{StringValue(tn)}}}
 	default:
 		steps = []Step{{SQL: "TRUNCATE TABLE " + name}}
 	}
@@ -435,35 +472,38 @@ func (p *planner) removal(rng *rand.Rand, tn string) []Step {
 	return steps
 }
 
-// dropOrCreate returns statements that drop or create a table of p.dropped:
-// a drop, sometimes with IF EXISTS; a create, sometimes with IF NOT EXISTS,
-// and sometimes with an insert; or a drop with IF EXISTS, a create, and an
-// insert.
+// dropOrCreate returns pure DDL statements that drop or create a table of
+// p.dropped.
 func (p *planner) dropOrCreate(rng *rand.Rand) []Step {
 	name := p.dropped[rng.IntN(len(p.dropped))]
 	switch k := rng.IntN(100); {
 	case k < 35:
 		return []Step{dropData(name, rng.IntN(2) == 0)}
 	case k < 75:
-		steps := []Step{{SQL: createData(name, rng.IntN(2) == 0)}}
-		if rng.IntN(2) == 0 {
-			s, _ := p.insert(rng, name, 0, "")
-			steps = append(steps, s)
-		}
-		return steps
+		return []Step{{SQL: createData(name, rng.IntN(2) == 0)}}
 	}
-	s, _ := p.insert(rng, name, 0, "")
-	return []Step{dropData(name, true), {SQL: createData(name, false)}, s}
+	return []Step{dropData(name, true), {SQL: createData(name, false)}}
 }
 
-// table returns a table of the data that no batch drops, with a tenant
-// column or without one. In a contended load, it is the first table, which
-// the setup creates.
-func (p *planner) table(rng *rand.Rand) string {
-	if p.contended {
-		return p.tables[0]
+// tablesFor returns the data tables in the scope of tn: tenantTables when tn
+// is non-empty, or shared tables when tn is "".
+func (p *planner) tablesFor(tn string) []string {
+	if tn != "" {
+		return p.tenantTables
 	}
-	names := slices.Concat(p.tables, p.tenantTables)
+	return slices.Concat(p.tables, p.dropped)
+}
+
+// tableFor returns a permanent data table in the scope of tn. In a contended
+// load, it returns the first table of that scope.
+func (p *planner) tableFor(rng *rand.Rand, tn string) string {
+	names := p.tables
+	if tn != "" {
+		names = p.tenantTables
+	}
+	if p.contended {
+		return names[0]
+	}
 	return names[rng.IntN(len(names))]
 }
 
@@ -540,12 +580,12 @@ func (p *planner) read(rng *rand.Rand, names []string) Step {
 // statements on a hot key of a table with a tenant column write the row of
 // each tenant at that key.
 func (p *planner) writes(rng *rand.Rand, tn string) []Step {
-	name := p.table(rng)
+	name := p.tableFor(rng, tn)
 	switch k := rng.IntN(100); {
 	case k < 50:
 		var steps []Step
 		row := 0
-		all := p.all()
+		all := p.tablesFor(tn)
 		for range 1 + rng.IntN(2) {
 			s, n := p.insert(rng, all[rng.IntN(len(all))], row, tn)
 			row += n
@@ -567,28 +607,16 @@ func (p *planner) writes(rng *rand.Rand, tn string) []Step {
 	return []Step{{SQL: "DELETE FROM " + name + " WHERE k = ?", Params: []Value{p.hotKey(rng)}}}
 }
 
-// hotRows returns a statement that inserts a row at each hot key into the
-// table name, in a batch without a tenant ID. Into a table with a tenant
-// column, it inserts a row of each tenant at each hot key.
-func (p *planner) hotRows(name string) Step {
+// hotRows returns a statement that inserts a row at each hot key into name,
+// scoped to tn when non-empty.
+func (p *planner) hotRows(name, _ string) Step {
 	var tuples []string
 	var params []Value
-	tenants, columns := []string{""}, insertColumns
-	if isTenantTable(name) {
-		tenants, columns = p.tenants, tenantInsertColumns
+	for k := range p.hot {
+		tuples = append(tuples, "(?, ?, ?, ?)")
+		params = append(params, Int64Value(int64(k)), p.writer(), NullValue(), Int64Value(startAmount))
 	}
-	for _, tn := range tenants {
-		for k := range p.hot {
-			if tn != "" {
-				tuples = append(tuples, "(?, ?, ?, ?, ?)")
-				params = append(params, StringValue(tn))
-			} else {
-				tuples = append(tuples, "(?, ?, ?, ?)")
-			}
-			params = append(params, Int64Value(int64(k)), p.writer(), NullValue(), Int64Value(startAmount))
-		}
-	}
-	return Step{SQL: "INSERT INTO " + name + " " + columns + " VALUES " + strings.Join(tuples, ", "), Params: params}
+	return Step{SQL: "INSERT INTO " + name + " " + insertColumns + " VALUES " + strings.Join(tuples, ", "), Params: params}
 }
 
 // insert returns a statement that inserts one or two rows into the table
@@ -628,24 +656,67 @@ func (p *planner) insert(rng *rand.Rand, name string, row int, tn string) (Step,
 	return Step{SQL: "INSERT INTO " + name + " " + columns + " VALUES " + strings.Join(tuples, ", "), Params: params}, n
 }
 
+// ddlMarkerKey returns the idempotency key that carries the marker m of a
+// DDL batch.
+func ddlMarkerKey(m int64) string {
+	return fmt.Sprintf("%s%d", ddlMarkerPrefix, m)
+}
+
+// parseDDLMarker returns the marker of the idempotency key key when it has
+// ddlMarkerPrefix.
+func parseDDLMarker(key string) (int64, bool) {
+	rest, ok := strings.CutPrefix(key, ddlMarkerPrefix)
+	if !ok {
+		return 0, false
+	}
+	m, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil || m <= 0 {
+		return 0, false
+	}
+	return m, true
+}
+
+// markerStep returns the statement that inserts the marker m into markerTable.
+func markerStep(m int64) Step {
+	return Step{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(m)}}
+}
+
+// markerStepIn returns the statement that inserts the marker m into
+// tenantMarkerTable when tn is non-empty, or markerTable otherwise.
+func markerStepIn(tn string, m int64) Step {
+	if tn != "" {
+		return Step{SQL: "INSERT INTO " + tenantMarkerTable + " (id) VALUES (?)", Params: []Value{Int64Value(m)}}
+	}
+	return markerStep(m)
+}
+
 // marked returns steps with the insert of the next marker at the end.
 func (p *planner) marked(steps []Step) []Step {
 	p.markers++
 	return append(steps, markerStep(p.markers))
 }
 
-// markerStep returns the statement that inserts the marker m.
-func markerStep(m int64) Step {
-	return Step{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(m)}}
+// markedIn returns steps with the insert of the next marker at the end in
+// the scope of tn.
+func (p *planner) markedIn(tn string, steps []Step) []Step {
+	p.markers++
+	return append(steps, markerStepIn(tn, p.markers))
+}
+
+// ddlOp returns an ExecuteTx request for pure DDL steps, identified by a
+// DDL marker idempotency key.
+func (p *planner) ddlOp(steps []Step) txOp {
+	p.markers++
+	return txOp{method: MethodExecuteTx, steps: steps, key: ddlMarkerKey(p.markers)}
 }
 
 // finalReads returns the requests that read every table of the load after
-// the load: a Query of each table of the data, of markerTable, of each
-// table of the types, in the order of its key, and of the tables of the
-// expressions, with the Query of uuidv7() and NOW().
+// the load: a Query of each table of the data, of markerTable and
+// tenantMarkerTable, of each table of the types, in the order of its key,
+// and of the tables of the expressions, with the Query of uuidv7() and NOW().
 func (l txLoad) finalReads() []txOp {
 	var ops []txOp
-	for _, name := range slices.Concat([]string{markerTable}, l.tables, l.dropped, l.tenantTables) {
+	for _, name := range slices.Concat([]string{markerTable, tenantMarkerTable}, l.tables, l.dropped, l.tenantTables) {
 		ops = append(ops, txOp{method: MethodQuery, steps: []Step{selectAll(name)}})
 	}
 	return slices.Concat(ops, l.types.finalReads(), exprFinalReads(), ruleFinalReads())
@@ -976,7 +1047,7 @@ func (c *serverClient) sendRequest(ctx context.Context, req *Request, p txOp) (E
 	defer cancel()
 	if p.cut == nil {
 		res, sendErr := c.send(opCtx, req)
-		return requestEnd(res, sendErr, false)
+		return requestEnd(res, sendErr, false, p.probe)
 	}
 	//testcheck:allow the client cuts its connection at a time in the middle of the request, as a client that goes away does
 	at, stopAt := context.WithTimeout(context.Background(), p.cut.delay)
@@ -985,19 +1056,29 @@ func (c *serverClient) sendRequest(ctx context.Context, req *Request, p txOp) (E
 	stop := context.AfterFunc(at, func() { cutErr <- c.cut() })
 	res, sendErr := c.send(opCtx, req)
 	if stop() {
-		return requestEnd(res, sendErr, false)
+		return requestEnd(res, sendErr, false, p.probe)
 	}
 	if err := <-cutErr; err != nil {
 		return Event{}, err
 	}
-	return requestEnd(res, sendErr, true)
+	return requestEnd(res, sendErr, true, p.probe)
 }
 
 // requestEnd returns the end of the operation of a batch or a Query that
 // ended with the response res or the error sendErr. cut says that the client
 // cut its connection while the request ran.
-func requestEnd(res *Response, sendErr error, cut bool) (Event, error) {
+func requestEnd(res *Response, sendErr error, cut, probe bool) (Event, error) {
 	o, code, reason, err := outcomeOf(sendErr)
+	if probe {
+		if ce, ok := errors.AsType[*connect.Error](sendErr); ok {
+			if r, rerr := reasonOf(ce); rerr == nil && r == reasons.InvalidRequest.Reason() {
+				return Event{Type: string(Fail), Code: ce.Code().String(), Reason: r, Cut: cut, Error: sendErr.Error()}, nil
+			}
+		}
+		if o == OK {
+			return Event{}, fmt.Errorf("a boundary probe succeeded instead of failing with INVALID_REQUEST")
+		}
+	}
 	if err != nil {
 		return Event{}, err
 	}

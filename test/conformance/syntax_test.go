@@ -67,9 +67,7 @@ func TestASyntaxErrorHasTheOffsetInTheStatement(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: createAccounts}}}); got.code != 0 {
-				t.Fatalf("ExecuteTx of CREATE TABLE = %v, want a response", got)
-			}
+			cl.execDDL(t, sqlStep(createAccounts))
 			for _, e := range syntaxErrors() {
 				got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{
 					{Sql: "INSERT INTO accounts (id, owner, active) VALUES (1, 'a', NULL)"},
@@ -127,7 +125,7 @@ func TestANestedTypeThatTheDBDoesNotHaveIsASyntaxError(t *testing.T) {
 				// inner is the offset of the type inside, in typ.
 				inner := strings.Index(typ, nt.at)
 				create := "CREATE TABLE prices (id INT64, price " + typ + ", PRIMARY KEY (id))"
-				cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "SQL_SYNTAX", metadata: map[string]string{"sqlOffset": strconv.Itoa(strings.Index(create, typ) + inner)}},
+				cl.execDDLFails(t, failure{code: connect.CodeInvalidArgument, reason: "SQL_SYNTAX", metadata: map[string]string{"sqlOffset": strconv.Itoa(strings.Index(create, typ) + inner)}},
 					sqlStep("CREATE TABLE others (id INT64, PRIMARY KEY (id))"),
 					sqlStep(create))
 				cast := "SELECT CAST(NULL AS " + typ + ")"
@@ -162,9 +160,7 @@ func TestAStatementOverTheSizeLimitFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: createAccounts}}}); got.code != 0 {
-				t.Fatalf("ExecuteTx of CREATE TABLE = %v, want a response", got)
-			}
+			cl.execDDL(t, sqlStep(createAccounts))
 			at, over := paddedSelect(statementMaxBytes), paddedSelect(statementMaxBytes+1)
 			got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: at}}})
 			if got.code != 0 || len(res.GetResults()) != 1 {
@@ -233,9 +229,7 @@ func TestAStatementOverTheNestingLimitFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: createAccounts}}}); got.code != 0 {
-				t.Fatalf("ExecuteTx of CREATE TABLE = %v, want a response", got)
-			}
+			cl.execDDL(t, sqlStep(createAccounts))
 			got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: nestedInsert(1, statementMaxDepth)}}})
 			if got.code != 0 || len(res.GetResults()) != 1 || res.GetResults()[0].GetCount() != 1 {
 				t.Errorf("ExecuteTx of an INSERT that nests %d levels = %v, want the count 1", statementMaxDepth, got)

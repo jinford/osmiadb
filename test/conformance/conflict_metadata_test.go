@@ -61,11 +61,16 @@ func TestTxConflictNamesTheReadThatConflicted(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		steps := make([]*osmiav1.SqlStep, len(conflictTables))
+		var ddlSteps, dmlSteps []*osmiav1.SqlStep
 		for i, sql := range conflictTables {
-			steps[i] = sqlStep(sql)
+			if i < 8 {
+				ddlSteps = append(ddlSteps, sqlStep(sql))
+			} else {
+				dmlSteps = append(dmlSteps, sqlStep(sql))
+			}
 		}
-		cl.batch(t, steps...)
+		cl.execDDL(t, ddlSteps...)
+		cl.batch(t, dmlSteps...)
 		for i, tc := range []struct {
 			name string
 			// reads are the statements of the transaction before its write
@@ -130,7 +135,8 @@ func TestABatchWhoseReadByAnIndexConflictsCommitsWhenItRunsAgain(t *testing.T) {
 		sends:          batchOnly("the server runs a batch again after a conflict, and an interactive transaction gets TX_CONFLICT"),
 		run: func(t *testing.T, c combination) {
 			r := startRetryServer(t, c)
-			r.cl.batch(t, sqlStep("CREATE TABLE x (id INT64, k INT64, n INT64, PRIMARY KEY (id))"), sqlStep("CREATE INDEX x_k ON x (k)"), sqlStep("INSERT INTO x (id, k, n) VALUES (1, 7, 0)"))
+			r.cl.execDDL(t, sqlStep("CREATE TABLE x (id INT64, k INT64, n INT64, PRIMARY KEY (id))"), sqlStep("CREATE INDEX x_k ON x (k)"))
+			r.cl.batch(t, sqlStep("INSERT INTO x (id, k, n) VALUES (1, 7, 0)"))
 			got, res := heldBatch(t, r.cl, r.control, sqlBatch("UPDATE x SET n = n + 1 WHERE k = 7"), func() {
 				r.cl.batch(t, sqlStep("UPDATE x SET n = n + 10 WHERE id = 1"))
 			})

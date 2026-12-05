@@ -121,7 +121,8 @@ func keysIn(t *testing.T, state kv.Reader, lower, upper []byte) []string {
 func TestTheEntryOfADropDeletesTheRangesOfTheTable(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
+	batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
 	id := definitionIn(t, lastState(t, e), "t").ID
 	if got := keysIn(t, lastState(t, e), access.RowSpan(id).Start, access.RowSpan(id).End); len(got) != 2 {
 		t.Fatalf("the table has %d rows before the drop, want 2", len(got))
@@ -156,7 +157,8 @@ func TestTheEntryOfADropDeletesTheRangesOfTheTable(t *testing.T) {
 func TestTheEntryOfATruncateDeletesTheRowsAndKeepsTheCounters(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
+	batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
 	tbl := definitionIn(t, lastState(t, e), "t")
 	batch(t, l, step("TRUNCATE TABLE t"), step("INSERT INTO t (id, name, ok) VALUES (3, 'c', NULL)"))
 
@@ -189,7 +191,7 @@ func TestABatchThatDropsItsNewTableWritesNoRow(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
 	before := highestID(t, lastState(t, e))
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"), step("DROP TABLE t"))
+	batch(t, l, step(createT), step("DROP TABLE t"))
 	id := before + 1
 	rows := access.RowSpan(id)
 	for _, eff := range lastEntry(t, e).Mutations {
@@ -249,7 +251,8 @@ func TestTheIDOfADroppedTableIsNotGivenAgain(t *testing.T) {
 func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL), (2, 'b', NULL)"))
+	batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL), (2, 'b', NULL)"))
 	tbl := definitionIn(t, lastState(t, e), "t")
 	key := func(id int64) []byte {
 		k, _, err := access.Table{Def: tbl}.EncodeRow(row(i64(id), str("x"), types.Null()))
@@ -306,7 +309,8 @@ func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	s, err := l.snapshot(t.Context(), l.journal.CommittedLSN(), false)
 	if err != nil {
 		t.Fatal(err)
@@ -319,12 +323,12 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 	}()
 	runIn := func(sql string) {
 		t.Helper()
-		parsed, err := parse(sql, 0, statements.RpcTransaction, tenant.ID{})
+		parsed, err := parse(sql, 0, statements.RpcExecuteTx, tenant.ID{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		acct := tx.Statement(0)
-		p, err := prepare(tx, parsed, nil)
+		p, err := prepare(tx, parsed, nil, false)
 		if err != nil {
 			t.Fatalf("%s: %v", sql, err)
 		}
@@ -382,7 +386,8 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 func TestAWriterOfADroppedTableFailsAndDoesNotRunAgain(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	steps := []Step{step("INSERT INTO t (id, name, ok) VALUES (2, 'b', NULL)")}
 	a := begin(t, l)
 	runIn(t, a, steps...)
@@ -404,7 +409,8 @@ func TestAWriterOfADroppedTableFailsAndDoesNotRunAgain(t *testing.T) {
 func TestAReaderOfADroppedTableCommits(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 	a := begin(t, l)
 	res := runIn(t, a, step("SELECT * FROM t"), step("UPDATE t SET name = 'b' WHERE id = 9"))
 	checkRows(t, "the SELECT of A", res[0], [][]types.Value{{i64(1), str("a"), types.Null()}})
@@ -435,7 +441,8 @@ func TestAReaderOfADroppedTableThatWroteConflicts(t *testing.T) {
 		{"DELETE FROM t WHERE id = 9", true},
 		{"SELECT * FROM t WHERE id > 5 AND id < 3", false},
 	} {
-		batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
+		batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"))
 		id := uint64(tableOf(t, l, "t").ID)
 		steps := []Step{step(c.read), step("INSERT INTO u (id) VALUES (?)", i64(int64(i)))}
 		a := begin(t, l)
@@ -459,4 +466,126 @@ func TestAReaderOfADroppedTableThatWroteConflicts(t *testing.T) {
 			t.Errorf("%s: u has the rows %v after the run of A alone, want none", c.read, got.Rows)
 		}
 	}
+}
+
+// DDL and authentication statements run only in ExecuteTx with no tenant ID
+// and cannot mix with query or DML statements. Interactive Transaction
+// rejects them with INVALID_REQUEST, and Query/ExecuteTx/Transaction enforce
+// single-shard tenant vs shared-table boundaries.
+func TestSingleShardAndDDLSeparationBoundaries(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l,
+		step("CREATE TABLE shared (id INT64, name STRING, PRIMARY KEY (id))"),
+		step("CREATE TABLE tenanted (tn STRING, id INT64, name STRING, PRIMARY KEY (id)) TENANT BY tn"),
+	)
+	ta, err := tenant.Parse("a", "the tenant of the test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ExecuteTx(t.Context(), ta, []Step{step("INSERT INTO tenanted (id, name) VALUES (1, 'a1')")}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	batch(t, l, step("INSERT INTO shared (id, name) VALUES (1, 's1')"))
+
+	wantInvalid := func(name string, err error, wantStep string) {
+		t.Helper()
+		wantReason(t, name, err, reasons.InvalidRequest)
+		if wantStep != "" {
+			if de, ok := errors.AsType[*dberr.Error](err); !ok || stepIndex(t, de) != wantStep {
+				t.Errorf("%s: got stepIndex %v, want %q", name, err, wantStep)
+			}
+		}
+	}
+
+	// 1. Interactive Transaction rejects DDL and auth with INVALID_REQUEST.
+	for _, sql := range []string{
+		"CREATE TABLE x (id INT64, PRIMARY KEY (id))",
+		"DROP TABLE shared",
+		"CREATE SCHEMA ns",
+		"GRANT SELECT ON shared TO r",
+	} {
+		err := l.Transaction(t.Context(), Begin{}, func(it *Interactive) (End, error) {
+			if _, err := it.Execute(step("INSERT INTO shared (id, name) VALUES (2, 's2')")); err != nil {
+				return Rollback, err
+			}
+			_, err := it.Execute(step(sql))
+			return Rollback, err
+		})
+		wantInvalid("interactive "+sql, err, "")
+	}
+	if got := query(t, l, "SELECT * FROM shared"); len(got.Rows) != 1 {
+		t.Errorf("shared has %d rows after aborted interactive DDL, want 1", len(got.Rows))
+	}
+
+	// 2. ExecuteTx rejects DDL/auth mixed with query/DML in either order, with exact stepIndex.
+	for _, c := range []struct {
+		name     string
+		steps    []Step
+		wantStep string
+	}{
+		{"DDL then INSERT", []Step{step("CREATE TABLE m1 (id INT64, PRIMARY KEY (id))"), step("INSERT INTO shared (id, name) VALUES (2, 'x')")}, "1"},
+		{"INSERT then DDL", []Step{step("INSERT INTO shared (id, name) VALUES (2, 'x')"), step("CREATE TABLE m2 (id INT64, PRIMARY KEY (id))")}, "1"},
+		{"DDL then SELECT", []Step{step("CREATE TABLE m3 (id INT64, PRIMARY KEY (id))"), step("SELECT * FROM shared")}, "1"},
+		{"SELECT then DROP", []Step{step("SELECT * FROM shared"), step("DROP TABLE shared")}, "1"},
+		{"DDL then EXPLAIN", []Step{step("CREATE TABLE m4 (id INT64, PRIMARY KEY (id))"), step("EXPLAIN SELECT * FROM shared")}, "1"},
+		{"INSERT then GRANT", []Step{step("INSERT INTO shared (id, name) VALUES (2, 'x')"), step("GRANT SELECT ON shared TO r")}, "1"},
+	} {
+		_, err := l.ExecuteTx(t.Context(), tenant.ID{}, c.steps, nil, nil)
+		wantInvalid("mix "+c.name, err, c.wantStep)
+	}
+
+	// 3. Multi-DDL atomicity: CREATE TABLE + CREATE INDEX in one ExecuteTx succeeds.
+	batch(t, l,
+		step("CREATE TABLE indexed (id INT64, v INT64, PRIMARY KEY (id))"),
+		step("CREATE INDEX by_v ON indexed (v)"),
+	)
+	if def := definitionIn(t, lastState(t, e), "indexed"); len(def.Indexes) != 1 {
+		t.Errorf("indexed has %d indexes, want 1", len(def.Indexes))
+	}
+
+	// 4. DDL with non-empty tenant is rejected with INVALID_REQUEST.
+	_, err = l.ExecuteTx(t.Context(), ta, []Step{step("CREATE TABLE td (id INT64, PRIMARY KEY (id))")}, nil, nil)
+	wantInvalid("DDL with tenant", err, "0")
+
+	// 5. Tenant ExecuteTx / Transaction / Query reject shared tables.
+	for _, sql := range []string{
+		"SELECT * FROM shared",
+		"INSERT INTO shared (id, name) VALUES (2, 'x')",
+		"UPDATE shared SET name = 'y' WHERE id = 1",
+		"DELETE FROM shared WHERE id = 1",
+		"TRUNCATE TABLE shared",
+		"EXPLAIN SELECT * FROM shared",
+	} {
+		_, err := l.ExecuteTx(t.Context(), ta, []Step{step(sql)}, nil, nil)
+		wantInvalid("tenant ExecuteTx "+sql, err, "0")
+	}
+	err = l.Query(t.Context(), ta, "SELECT * FROM shared", nil, &queryRows{})
+	wantInvalid("tenant Query shared", err, "")
+
+	// 6. No-tenant ExecuteTx / Transaction reject TENANT BY tables, PURGE TENANT, system.table_tenants.
+	for _, sql := range []string{
+		"SELECT * FROM tenanted",
+		"INSERT INTO tenanted (tn, id, name) VALUES ('a', 2, 'x')",
+		"UPDATE tenanted SET name = 'y' WHERE id = 1",
+		"DELETE FROM tenanted WHERE id = 1",
+		"TRUNCATE TABLE tenanted",
+		"TRUNCATE TABLE tenanted FOR TENANT 'a'",
+		"PURGE TENANT 'a'",
+		"SELECT * FROM system.table_tenants",
+		"EXPLAIN SELECT * FROM tenanted",
+	} {
+		_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step(sql)}, nil, nil)
+		wantInvalid("no-tenant ExecuteTx "+sql, err, "0")
+	}
+
+	// 7. No-tenant Query allows CROSS TENANT SELECT / EXPLAIN SELECT, rejects EXPLAIN DML on TENANT BY.
+	if got := query(t, l, "SELECT * FROM tenanted"); len(got.Rows) != 1 {
+		t.Errorf("CROSS TENANT Query returned %d rows, want 1", len(got.Rows))
+	}
+	if got := query(t, l, "EXPLAIN SELECT * FROM tenanted"); len(got.Rows) != 1 {
+		t.Errorf("CROSS TENANT EXPLAIN SELECT returned %d rows, want 1", len(got.Rows))
+	}
+	err = l.Query(t.Context(), tenant.ID{}, "EXPLAIN INSERT INTO tenanted (tn, id, name) VALUES ('a', 2, 'x')", nil, &queryRows{})
+	wantInvalid("no-tenant Query EXPLAIN INSERT tenanted", err, "")
 }

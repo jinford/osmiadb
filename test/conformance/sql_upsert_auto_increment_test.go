@@ -28,7 +28,7 @@ func TestAWrittenValueRaisesTheCounterOfAnAutoIncrementColumn(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createNumberedOrders), sqlStep(createNumberedNotes))
+			cl.execDDL(t, sqlStep(createNumberedOrders), sqlStep(createNumberedNotes))
 			insert := "INSERT INTO orders (item) VALUES ('n') RETURNING id"
 
 			r := cl.batch(t,
@@ -79,7 +79,7 @@ func TestAnInteractiveUpdateRaisesTheCounter(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep(createNumberedNotes))
+		cl.execDDL(t, sqlStep(createNumberedNotes))
 		insert := sqlStep("INSERT INTO notes (body) VALUES ('n') RETURNING id")
 		tx := cl.begin(t, &osmiav1.BeginTx{Tenant: "t1"})
 		checkResult(t, "the first INSERT", tx.run(t, insert), idColumn, int64Rows(1), true)
@@ -106,7 +106,7 @@ func TestAnUpsertChangesTheRowOfATenant(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE profiles (id STRING, name STRING, PRIMARY KEY (id)) TENANT BY id"))
+			cl.execDDL(t, sqlStep("CREATE TABLE profiles (id STRING, name STRING, PRIMARY KEY (id)) TENANT BY id"))
 			const upsert = "INSERT INTO profiles (name) VALUES (?) ON CONFLICT (id) DO UPDATE SET name = excluded.name"
 			cl.batchIn(t, "t1", sqlStep(upsert, stringValue("a")))
 			cl.batchIn(t, "t1", sqlStep(upsert, stringValue("b")))
@@ -131,7 +131,7 @@ func TestTheRowThatAnUpsertWouldInsertIsValid(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE users (id INT64 AUTO_INCREMENT, email STRING, name STRING, logins INT64, PRIMARY KEY (id), UNIQUE (email), CONSTRAINT logins_min CHECK (logins >= 1))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE users (id INT64 AUTO_INCREMENT, email STRING, name STRING, logins INT64, PRIMARY KEY (id), UNIQUE (email), CONSTRAINT logins_min CHECK (logins >= 1))"))
 			const login = "INSERT INTO users (email, name, logins) VALUES (?, 'N', 1) ON CONFLICT (email) DO UPDATE SET logins = users.logins + 1 RETURNING id"
 			r := cl.batch(t,
 				sqlStep(login, stringValue("a")),

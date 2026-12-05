@@ -16,16 +16,8 @@ func indexedTables(t *testing.T, cl *client) {
 	t.Helper()
 	const columns = " (id INT64, s Nullable(STRING), n INT64, tags Array(STRING), PRIMARY KEY (id)"
 	const rows = " (id, s, n, tags) VALUES (1, 'a', 1, ARRAY['x']), (2, 'b', 2, ARRAY['x', 'y']), (3, NULL, 3, ARRAY[]), (4, 'a', 2, ARRAY['y', 'y']), (5, 'c', 1, ARRAY['z', 'x', 'y']), (6, NULL, 2, ARRAY['z'])"
-	cl.batch(t,
-		sqlStep("CREATE TABLE plain"+columns+")"),
-		sqlStep("CREATE TABLE docs"+columns+", CONSTRAINT u_n_id UNIQUE (n, id), UNIQUE (id, s))"),
-		sqlStep("CREATE INDEX by_s ON docs (s)"),
-		sqlStep("CREATE INDEX by_n ON docs (n DESC, s)"),
-		sqlStep("CREATE INDEX a_n ON docs (n)"),
-		sqlStep("CREATE INDEX by_tags ON docs (tags, n)"),
-		sqlStep("INSERT INTO plain"+rows),
-		sqlStep("INSERT INTO docs"+rows),
-	)
+	cl.execDDL(t, sqlStep("CREATE TABLE plain"+columns+")"), sqlStep("CREATE TABLE docs"+columns+", CONSTRAINT u_n_id UNIQUE (n, id), UNIQUE (id, s))"), sqlStep("CREATE INDEX by_s ON docs (s)"), sqlStep("CREATE INDEX by_n ON docs (n DESC, s)"), sqlStep("CREATE INDEX a_n ON docs (n)"), sqlStep("CREATE INDEX by_tags ON docs (tags, n)"))
+	cl.batch(t, sqlStep("INSERT INTO plain"+rows), sqlStep("INSERT INTO docs"+rows))
 }
 
 // keyRead returns the row of EXPLAIN of a read of the table public.table by
@@ -195,15 +187,13 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(
-				"CREATE TABLE d (id INT64, s Nullable(STRING), v INT64, tags Array(STRING), PRIMARY KEY (id), UNIQUE (v, id))",
-				"CREATE INDEX by_s ON d (s)",
-				"CREATE INDEX by_tags ON d (tags)",
-				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO d (id, s, v, tags) VALUES (1, 'a', 0, ARRAY['x']), (2, 'b', 0, ARRAY['y']), (3, NULL, 0, ARRAY[])",
-			)); got.code != 0 {
-				t.Fatalf("the batch that creates the tables = %v, want its results", got)
-			}
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE d (id INT64, s Nullable(STRING), v INT64, tags Array(STRING), PRIMARY KEY (id), UNIQUE (v, id))"),
+				sqlStep("CREATE INDEX by_s ON d (s)"),
+				sqlStep("CREATE INDEX by_tags ON d (tags)"),
+				sqlStep("CREATE TABLE log (id INT64, PRIMARY KEY (id))"),
+			)
+			cl.batch(t, sqlStep("INSERT INTO d (id, s, v, tags) VALUES (1, 'a', 0, ARRAY['x']), (2, 'b', 0, ARRAY['y']), (3, NULL, 0, ARRAY[])"))
 			const (
 				byS    = "SELECT id FROM d WHERE s = 'a'"
 				byTags = "SELECT id FROM d WHERE has(tags, 'x')"

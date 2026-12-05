@@ -149,7 +149,7 @@ func TestNowIsTheTimeAtWhichTheTransactionBegan(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE at (id INT64, at TIMESTAMP, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE at (id INT64, at TIMESTAMP, PRIMARY KEY (id))"))
 			advance := stopClock(t, c.configuration, cl, control)
 
 			r := cl.batch(t, sqlStep("SELECT NOW() AS a, now() AS b"), sqlStep("INSERT INTO at (id, at) VALUES (1, NOW())"), sqlStep("SELECT NOW() AS a, NOW() AS b"))
@@ -183,7 +183,7 @@ func TestNowStaysInAnInteractiveTransactionWhileTheClockMoves(t *testing.T) {
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s, control := startControlledIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
-		cl.batch(t, sqlStep("CREATE TABLE at (id INT64, at TIMESTAMP, PRIMARY KEY (id))"))
+		cl.execDDL(t, sqlStep("CREATE TABLE at (id INT64, at TIMESTAMP, PRIMARY KEY (id))"))
 		advance := stopClock(t, c.configuration, cl, control)
 
 		tx := cl.begin(t, &osmiav1.BeginTx{})
@@ -212,7 +212,8 @@ func TestNowAndUUIDsAreNewInEachRunOfABatch(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE w (id INT64, n INT64, at TIMESTAMP, u UUID, PRIMARY KEY (id))"), sqlStep("INSERT INTO w (id, n, at, u) VALUES (1, 0, NOW(), uuidv7())"))
+			cl.execDDL(t, sqlStep("CREATE TABLE w (id INT64, n INT64, at TIMESTAMP, u UUID, PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO w (id, n, at, u) VALUES (1, 0, NOW(), uuidv7())"))
 			advance := stopClock(t, c.configuration, cl, control)
 			got, res := heldBatch(t, cl, control, sqlBatch("UPDATE w SET n = n + 1, at = NOW(), u = uuidv7() WHERE id = 1"), func() {
 				advance(time.Minute)
@@ -247,7 +248,7 @@ func TestUUIDFunctionsGiveANewValueAtEachEvaluation(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE ids (id UUID, n INT64, v UUID, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE ids (id UUID, n INT64, v UUID, PRIMARY KEY (id))"))
 
 			r := cl.mustGenerate(t,
 				sqlStep("SELECT uuidv7() AS a, UUIDV7() AS b, uuidv4() AS c, uuidv4() AS d"),
@@ -368,7 +369,7 @@ var idRounds = []time.Time{
 // rounds, it reads the UUIDs of the INSERTs.
 func generateWhileTheClockGoesBack(t *testing.T, cl *client, control func(string)) []*idTx {
 	t.Helper()
-	cl.batch(t, sqlStep("CREATE TABLE ids (id UUID, worker INT64, seq INT64, PRIMARY KEY (id))"))
+	cl.execDDL(t, sqlStep("CREATE TABLE ids (id UUID, worker INT64, seq INT64, PRIMARY KEY (id))"))
 	var (
 		returned atomic.Int64
 		mu       sync.Mutex
@@ -505,7 +506,7 @@ func TestUUIDv7AfterARestartIsGreaterThanEachCommittedValue(t *testing.T) {
 				return s, newClient(t, s, c.entryPoint), func(req string) { ask(req) }
 			}
 			s, cl, control := start()
-			cl.batch(t, sqlStep("CREATE TABLE ids (id UUID, life INT64, at TIMESTAMP, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE ids (id UUID, life INT64, at TIMESTAMP, PRIMARY KEY (id))"))
 			setClock(control, clockT0)
 			for range 3 {
 				cl.mustGenerate(t, sqlStep("INSERT INTO ids (id, life, at) VALUES (uuidv7(), 1, NOW()), (uuidv7(), 1, NOW())"))

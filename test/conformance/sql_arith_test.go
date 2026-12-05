@@ -190,11 +190,9 @@ func TestArithmeticGivesTheValueOfItsRule(t *testing.T) {
 
 			// The operators on the values of columns and parameters. A row
 			// of NULL gives NULL for each.
-			cl.batch(t,
-				sqlStep("CREATE TABLE nums (id INT64, i Nullable(INT64), u Nullable(UINT64), d Nullable(DECIMAL(12, 2)), f Nullable(FLOAT64), "+
-					"ts Nullable(TIMESTAMP('Asia/Tokyo')), dt Nullable(DATE), iv Nullable(INTERVAL), PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO nums (id, i, u, d, f, ts, dt, iv) VALUES (1, 7, 7, 10.25, 2.5, '2026-01-15T09:00:00', '2026-01-15', '1 day'), (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL)"),
-			)
+			cl.execDDL(t, sqlStep("CREATE TABLE nums (id INT64, i Nullable(INT64), u Nullable(UINT64), d Nullable(DECIMAL(12, 2)), f Nullable(FLOAT64), "+
+				"ts Nullable(TIMESTAMP('Asia/Tokyo')), dt Nullable(DATE), iv Nullable(INTERVAL), PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO nums (id, i, u, d, f, ts, dt, iv) VALUES (1, 7, 7, 10.25, 2.5, '2026-01-15T09:00:00', '2026-01-15', '1 day'), (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL)"))
 			const selectNums = "SELECT id, -i AS a, i * ? AS b, 2 * u AS c, d * 1.08 AS e, d * ? AS p, -d AS g, f / 2 AS h, ts + iv AS k, dt - iv AS m, iv * i AS n, abs(i - 10) AS o FROM nums ORDER BY id"
 			numsColumns := []*osmiav1.Column{
 				{Name: "id", Type: int64Type}, {Name: "a", Type: "Nullable(INT64)"}, {Name: "b", Type: "Nullable(INT64)"}, {Name: "c", Type: "Nullable(UINT64)"},
@@ -247,7 +245,8 @@ func TestArithmeticFailsWithTheErrorOfItsRule(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createItems), sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', 0)"))
+			cl.execDDL(t, sqlStep(createItems))
+			cl.batch(t, sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', 0)"))
 			write := sqlStep("UPDATE items SET name = 'changed'")
 			outOfRange := failure{code: connect.CodeOutOfRange, reason: "VALUE_OUT_OF_RANGE"}
 			for _, sql := range []string{

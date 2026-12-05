@@ -18,9 +18,11 @@ func TestTheIndexOfAGeneratedColumnHasTheValuesOfItsExpression(t *testing.T) {
 	batch(t, l,
 		step("CREATE TABLE people (id INT64, addr Struct(city STRING, zip Nullable(STRING)), attrs Map(STRING, STRING), "+
 			"city STRING AS (addr.city) STORED, color Nullable(STRING) AS (attrs['color']) STORED, PRIMARY KEY (id))"),
-		step("INSERT INTO people (id, addr, attrs) VALUES (1, STRUCT('Tokyo', NULL), MAP['color' => 'red'])"),
 		step("CREATE INDEX by_city ON people (city)"),
 		step("CREATE INDEX by_color ON people (color DESC, city)"),
+	)
+	batch(t, l,
+		step("INSERT INTO people (id, addr, attrs) VALUES (1, STRUCT('Tokyo', NULL), MAP['color' => 'red'])"),
 		step("INSERT INTO people (attrs, id, addr) VALUES (MAP[], 2, STRUCT('Osaka', '530'))"),
 	)
 	check := func(when string, want ...[]types.Value) {

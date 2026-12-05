@@ -90,7 +90,7 @@ func TestTheHistoryOfTheCommittedWritesHasALimit(t *testing.T) {
 			for over := range 2 {
 				s, control := startControlledIn(t, c.configuration)
 				cl := newClient(t, s, c.entryPoint)
-				cl.batch(t, sqlStep("CREATE TABLE y (id STRING, PRIMARY KEY (id))"), sqlStep("CREATE TABLE x (id INT64, PRIMARY KEY (id))"))
+				cl.execDDL(t, sqlStep("CREATE TABLE y (id STRING, PRIMARY KEY (id))"), sqlStep("CREATE TABLE x (id INT64, PRIMARY KEY (id))"))
 				ids := keysOfSize(t, tab, maxHistoryBytes+over)
 				first, _ := rowBytes(t, tab, ids[0])
 				dropped := first * min(historyRowsPerBatch, len(ids))

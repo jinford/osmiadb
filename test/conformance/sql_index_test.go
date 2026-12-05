@@ -55,25 +55,27 @@ func TestCreateIndexIndexesTheTableOfItsBatch(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			res := cl.batch(t,
+			res := cl.execDDL(t,
 				sqlStep(createIndexedDocs),
-				sqlStep("INSERT INTO docs (id, s, tags) VALUES (1, 'a', ARRAY['x', 'y', 'x']), (2, NULL, ARRAY[])"),
 				sqlStep("CREATE INDEX by_s ON docs (s DESC, id)"),
 				sqlStep("CREATE INDEX IF NOT EXISTS by_s ON docs (tags)"),
 				sqlStep("CREATE INDEX by_tags ON docs (tags ASC)"),
+			)
+			for i, r := range res {
+				if r.GetCount() != 0 || r.GetRows() != nil {
+					t.Errorf("the result of the CREATE INDEX/TABLE %d is %v, want the count 0 and no rows", i, r)
+				}
+			}
+			dml := cl.batch(t,
+				sqlStep("INSERT INTO docs (id, s, tags) VALUES (1, 'a', ARRAY['x', 'y', 'x']), (2, NULL, ARRAY[])"),
 				sqlStep("INSERT INTO docs (id, s, tags) VALUES (3, 'b', ARRAY['z'])"),
 				sqlStep("SELECT * FROM docs"),
 			)
-			for _, i := range []int{2, 3, 4} {
-				if res[i].GetCount() != 0 || res[i].GetRows() != nil {
-					t.Errorf("the result of the CREATE INDEX %d is %v, want the count 0 and no rows", i, res[i])
-				}
-			}
-			checkResult(t, "SELECT after CREATE INDEX", res[6], indexedDocsColumns, []*osmiav1.Row{indexedDoc(1, strPtr("a"), "x", "y", "x"), indexedDoc(2, nil), indexedDoc(3, strPtr("b"), "z")}, false)
+			checkResult(t, "SELECT after CREATE INDEX", dml[2], indexedDocsColumns, []*osmiav1.Row{indexedDoc(1, strPtr("a"), "x", "y", "x"), indexedDoc(2, nil), indexedDoc(3, strPtr("b"), "z")}, false)
+			cl.execDDL(t, sqlStep("CREATE INDEX IF NOT EXISTS by_tags ON docs (s)"))
 			cl.batch(t,
 				sqlStep("UPDATE docs SET s = 'c', tags = ARRAY['w'] WHERE id = 1"),
 				sqlStep("DELETE FROM docs WHERE id = 2"),
-				sqlStep("CREATE INDEX IF NOT EXISTS by_tags ON docs (s)"),
 			)
 			want := []*osmiav1.Row{indexedDoc(1, strPtr("c"), "w"), indexedDoc(3, strPtr("b"), "z")}
 			cl.checkBoth(t, "SELECT * FROM docs", nil, indexedDocsColumns, want, false)
@@ -100,7 +102,7 @@ func TestCreateIndexChecksItsDefinition(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createIndexedDocs), sqlStep("CREATE INDEX by_s ON docs (s)"))
+			cl.execDDL(t, sqlStep(createIndexedDocs), sqlStep("CREATE INDEX by_s ON docs (s)"))
 
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
 			unimplemented := failure{code: connect.CodeUnimplemented}
@@ -123,20 +125,20 @@ func TestCreateIndexChecksItsDefinition(t *testing.T) {
 				{nil, "CREATE INDEX By_upper ON every (n)", failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}},
 				{nil, "CREATE INDEX by_n ON every (n DESC) IN BACKGROUND", invalid},
 			} {
-				cl.fails(t, tc.want, sqlSteps(append(append([]string{createAll}, tc.before...), tc.sql)...)...)
+				cl.execDDLFails(t, tc.want, sqlSteps(append(append([]string{createAll}, tc.before...), tc.sql)...)...)
 			}
 			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM every"})
 			checkFailure(t, "Query of a table that the failed batches created", got, missingTable("every"))
-			cl.batch(t, sqlStep(createAll), sqlStep("CREATE INDEX by_all ON every (a1 DESC, n, id)"))
+			cl.execDDL(t, sqlStep(createAll), sqlStep("CREATE INDEX by_all ON every (a1 DESC, n, id)"))
 
 			for _, sql := range []string{
 				"CREATE INDEX by_tags ON docs (tags)",
 				"CREATE INDEX by_tags ON docs (tags) IN BACKGROUND",
 			} {
-				cl.fails(t, unimplemented, sqlStep(sql))
+				cl.execDDLFails(t, unimplemented, sqlStep(sql))
 			}
-			cl.fails(t, missingTable("nope"), sqlStep("CREATE INDEX by_a ON nope (a)"))
-			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "index", "objectName": "docs.by_s"}}, sqlStep("CREATE INDEX by_s ON docs (tags)"))
+			cl.execDDLFails(t, missingTable("nope"), sqlStep("CREATE INDEX by_a ON nope (a)"))
+			cl.execDDLFails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "index", "objectName": "docs.by_s"}}, sqlStep("CREATE INDEX by_s ON docs (tags)"))
 		},
 	})
 }
@@ -195,24 +197,24 @@ func TestAnIndexEntryOverTheLimitOfAKeyFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
+			cl.execDDL(t,
 				sqlStep("CREATE TABLE strs (id INT64, s STRING, PRIMARY KEY (id))"),
 				sqlStep("CREATE INDEX by_s ON strs (s)"),
-				sqlStep("INSERT INTO strs (id, s) VALUES (1, ?)", stringValue(at)),
+				sqlStep("CREATE TABLE late (id INT64, s STRING, PRIMARY KEY (id))"),
+				sqlStep("CREATE INDEX by_s ON late (s)"),
 			)
+			cl.batch(t, sqlStep("INSERT INTO strs (id, s) VALUES (1, ?)", stringValue(at)))
 			cl.batch(t, sqlStep("INSERT INTO strs (id, s) VALUES (2, 'b')"), sqlStep("UPDATE strs SET s = ? WHERE id = 2", stringValue(at[1:]+"c")))
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
 			cl.fails(t, invalid, sqlStep("INSERT INTO strs (id, s) VALUES (4, ?)", stringValue(over)))
 			cl.fails(t, invalid, sqlStep("INSERT INTO strs (id, s) VALUES (3, 'z')"), sqlStep("UPDATE strs SET s = ? WHERE id = 1", stringValue(over)))
-			cl.fails(t, invalid,
-				sqlStep("CREATE TABLE late (id INT64, s STRING, PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO late (id, s) VALUES (1, ?)", stringValue(over)),
-				sqlStep("CREATE INDEX by_s ON late (s)"))
+			cl.fails(t, invalid, sqlStep("INSERT INTO late (id, s) VALUES (1, ?)", stringValue(over)))
 			if r := cl.batch(t, sqlStep("SELECT id FROM strs"))[0]; r.GetCount() != 2 {
 				t.Errorf("SELECT after the failed batches has the count %d, want 2", r.GetCount())
 			}
-			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM late"})
-			checkFailure(t, "Query of a table that a failed batch created", got, missingTable("late"))
+			if r := cl.batch(t, sqlStep("SELECT id FROM late"))[0]; r.GetCount() != 0 {
+				t.Errorf("SELECT of late after failed INSERT has the count %d, want 0", r.GetCount())
+			}
 		},
 	})
 }
@@ -356,8 +358,9 @@ func TestATableHasAtMost64Indexes(t *testing.T) {
 			for i := range 64 {
 				sqls = append(sqls, fmt.Sprintf("CREATE INDEX i%d ON many (n, id)", i))
 			}
-			cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}, sqlSteps(append(sqls, "CREATE INDEX i64 ON many (id)")...)...)
-			cl.batch(t, sqlSteps(append(sqls, "INSERT INTO many (id, n) VALUES (1, 2)")...)...)
+			cl.execDDLFails(t, failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}, sqlSteps(append(sqls, "CREATE INDEX i64 ON many (id)")...)...)
+			cl.execDDL(t, sqlSteps(sqls...)...)
+			cl.batch(t, sqlStep("INSERT INTO many (id, n) VALUES (1, 2)"))
 			cl.checkBoth(t, "SELECT * FROM many", nil, []*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "n", Type: "INT64"}}, []*osmiav1.Row{values(int64Value(1), int64Value(2))}, false)
 		},
 	})

@@ -36,6 +36,7 @@ const (
 	opKeyL
 	opKeyJOfTenant
 	opPurgeTenant
+	opReinsertL
 	opKeyLAgain
 	// scriptLen is the number of the operations of scriptRequests.
 	scriptLen
@@ -74,11 +75,11 @@ func scriptRequests() []txOp {
 		return []Step{{SQL: "UPDATE t0 SET n = ?, w = ? WHERE k = ?", Params: []Value{Int64Value(n - 5), StringValue("g"), Int64Value(1)}}, marker(12)}, false
 	}
 	return []txOp{
-		opSetup:           batch(Step{SQL: createMarkerTable}, Step{SQL: createData("t0", false)}, marker(1)),
+		opSetup:           {method: MethodExecuteTx, steps: []Step{{SQL: createMarkerTable}, {SQL: createTenantMarkerTable}, {SQL: createData("t0", false)}, {SQL: createData("tn0", false)}}, key: ddlMarkerKey(1)},
 		opInsertA:         batch(insert("t0", row(1, "a", NullValue()), row(2, "a", BoolValue(true))), marker(2)),
 		opQueryAfterA:     query(selectAll("t0")),
 		opReadThenInsertB: batch(keys(2, 10), insert("t0", row(3, "b", BoolValue(false))), marker(3)),
-		opCreateC:         batch(Step{SQL: createData("t1", true)}, insert("t1", row(1, "c", NullValue())), marker(4)),
+		opCreateC:         {method: MethodExecuteTx, steps: []Step{{SQL: createData("t1", true)}}, key: ddlMarkerKey(4)},
 		opQueryC:          query(selectAll("t1")),
 		opDuplicateD:      batch(insert("t0", row(1, "d", NullValue())), marker(5)),
 		opQueryMissing:    query(selectAll("t2")),
@@ -90,16 +91,17 @@ func scriptRequests() []txOp {
 		opCutI:            {method: MethodTransaction, steps: []Step{insert("t0", row(5, "i", NullValue())), marker(14)}, cut: &txCut{step: 2}},
 		// J and K go again with their keys, and get their first responses
 		// replayed. L goes again after PURGE TENANT of its tenant removed
-		// the record of its key, so it runs again, and fails on its row.
-		// The key of J in another tenant is another key.
+		// the record of its key, so it runs again. The key of J in another
+		// tenant is another key.
 		opKeyJ:         keyJ,
 		opProbe:        batch(marker(16)),
 		opKeyJAgain:    keyJ,
 		opKeyK:         keyK,
 		opKeyKAgain:    keyK,
 		opKeyL:         keyL,
-		opKeyJOfTenant: {method: MethodExecuteTx, tenant: "a", steps: []Step{insert("t0", row(9, "j", NullValue())), marker(19)}, key: "key-j"},
-		opPurgeTenant:  batch(Step{SQL: "PURGE TENANT ?", Params: []Value{StringValue("a")}}, marker(20)),
+		opKeyJOfTenant: {method: MethodExecuteTx, tenant: "a", steps: []Step{insert("tn0", row(9, "j", NullValue())), markerStepIn("a", 19)}, key: "key-j"},
+		opPurgeTenant:  {method: MethodExecuteTx, tenant: "a", steps: []Step{{SQL: "PURGE TENANT ?", Params: []Value{StringValue("a")}}, markerStepIn("a", 20)}},
+		opReinsertL:    {method: MethodExecuteTx, tenant: "a", steps: []Step{insert("tn0", row(8, "p", NullValue())), markerStepIn("a", 21)}},
 		opKeyLAgain:    keyL,
 	}
 }
@@ -116,13 +118,13 @@ var (
 		markerStep(17),
 	}, key: "key-k"}
 	keyL = txOp{method: MethodExecuteTx, tenant: "a", steps: []Step{
-		{SQL: "INSERT INTO t0 " + insertColumns + " VALUES (?, ?, ?, ?)", Params: []Value{Int64Value(8), StringValue("l"), NullValue(), Int64Value(startAmount)}},
-		markerStep(18),
+		{SQL: "INSERT INTO tn0 " + insertColumns + " VALUES (?, ?, ?, ?)", Params: []Value{Int64Value(8), StringValue("l"), NullValue(), Int64Value(startAmount)}},
+		markerStepIn("a", 18),
 	}, key: "key-l"}
 )
 
 // scriptOutcomes are the outcomes of the operations of scriptRequests.
-var scriptOutcomes = []Outcome{OK, OK, OK, OK, OK, OK, Fail, Fail, OK, OK, OK, OK, Fail, Fail, OK, OK, OK, OK, OK, OK, OK, OK, Fail}
+var scriptOutcomes = []Outcome{OK, OK, OK, OK, OK, OK, Fail, Fail, OK, OK, OK, OK, Fail, Fail, OK, OK, OK, OK, OK, OK, OK, OK, OK, Fail}
 
 // scriptRun runs scriptRequests on a server, and returns the history and the
 // commits.

@@ -187,15 +187,15 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(
-				"CREATE TABLE t (id INT64, PRIMARY KEY (id))",
-				"CREATE TABLE u (id INT64, PRIMARY KEY (id))",
-				"CREATE TABLE w (id INT64, n INT64, PRIMARY KEY (id))",
-				"INSERT INTO t (id) VALUES (1)",
-				"INSERT INTO w (id, n) VALUES (1, 0)",
-			)); got.code != 0 {
-				t.Fatalf("the batch that creates the tables = %v, want its results", got)
-			}
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"),
+				sqlStep("CREATE TABLE u (id INT64, PRIMARY KEY (id))"),
+				sqlStep("CREATE TABLE w (id INT64, n INT64, PRIMARY KEY (id))"),
+			)
+			cl.batch(t,
+				sqlStep("INSERT INTO t (id) VALUES (1)"),
+				sqlStep("INSERT INTO w (id, n) VALUES (1, 0)"),
+			)
 			// wantW returns the check of a batch A that commits with the
 			// count count in its first result, after which the table w has
 			// the rows rows, each an id and its n.
@@ -215,7 +215,7 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 					}
 				}
 			}
-			want := txCounts{commits: 1, commitTimes: 1}
+			want := txCounts{commits: 2, commitTimes: 2}
 			for _, cc := range []conflictCase{
 				{
 					name:     "a scan, and an insert into its table",
@@ -360,9 +360,8 @@ func TestAQueryDoesNotWaitForABatchAndReadsTheLastCommit(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch("CREATE TABLE t (id INT64, PRIMARY KEY (id))", "INSERT INTO t (id) VALUES (1)")); got.code != 0 {
-				t.Fatalf("the batch that creates the table = %v, want its results", got)
-			}
+			cl.execDDL(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO t (id) VALUES (1)"))
 			read := func(what string, ids ...int64) {
 				t.Helper()
 				got, res := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM t"})

@@ -52,14 +52,19 @@ const (
 // in the whole run.
 const longTTL = time.Hour
 
-// opMarker returns the marker that the last statement of op inserts. ok is
-// false when op does not end with the insert of a marker.
+// opMarker returns the marker of op, from a DDL marker idempotency key or from
+// the insert of a marker at the end of op.
 func opMarker(op txOp) (m int64, ok bool) {
+	if op.tenant == "" {
+		if m, ok := parseDDLMarker(op.key); ok {
+			return m, true
+		}
+	}
 	if len(op.steps) == 0 {
 		return 0, false
 	}
 	last := op.steps[len(op.steps)-1]
-	if !strings.HasPrefix(last.SQL, "INSERT INTO "+markerTable+" ") || len(last.Params) != 1 || last.Params[0].Int64 == nil {
+	if (!strings.HasPrefix(last.SQL, "INSERT INTO "+markerTable+" ") && !strings.HasPrefix(last.SQL, "INSERT INTO "+tenantMarkerTable+" ")) || len(last.Params) != 1 || last.Params[0].Int64 == nil {
 		return 0, false
 	}
 	return *last.Params[0].Int64, true
@@ -82,7 +87,7 @@ func (p *planner) addKeys(seed Seed, l *txLoad) {
 		var ops []txOp
 		for _, op := range l.workers[w].ops {
 			m, marked := opMarker(op)
-			if !marked || op.decide != nil || rng.IntN(keyedOneIn) != 0 {
+			if !marked || op.decide != nil || op.key != "" || rng.IntN(keyedOneIn) != 0 {
 				ops = append(ops, op)
 				continue
 			}

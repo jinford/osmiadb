@@ -23,7 +23,10 @@ const (
 
 // The operations of tenantRequests, by their numbers in the history.
 const (
-	opTenantSetup = iota
+	opTenantDDL = iota
+	opTenantSetupPlain
+	opTenantSetupA
+	opTenantSetupB
 	opInsertInA
 	opQueryInA
 	opUpdateInB
@@ -40,7 +43,10 @@ const (
 
 // The markers of the batches of tenantRequests.
 const (
-	markerTenantSetup = iota + 1
+	markerTenantDDL = iota + 1
+	markerTenantSetupPlain
+	markerTenantSetupA
+	markerTenantSetupB
 	markerInsertInA
 	markerUpdateInB
 	markerDeleteInB
@@ -52,19 +58,11 @@ const (
 )
 
 // tenantRequests are requests that one worker sends one after the other, on
-// the table t0 without a tenant column and the table tn0 with one. The setup
-// inserts the rows of the keys 1 and 2 of the tenants A and B into tn0. A
-// inserts its row 3 and a row of t0, B changes its row 1 and deletes its
-// row 2, and A truncates tn0, which removes only the rows of A, and inserts
-// its row 5. Then a batch without a tenant ID truncates t0. B inserts its
-// row 6, and truncates tn0 for itself with FOR TENANT. A batch without a
-// tenant ID purges A, which removes the row 5 of A. The column w of each row
-// holds the marker of the batch that wrote it.
+// the table t0 without a tenant column and the table tn0 with one.
 func tenantRequests() []txOp {
 	in := func(tn string, steps ...Step) txOp { return txOp{method: MethodExecuteTx, tenant: tn, steps: steps} }
-	marker := func(m int64) Step {
-		return Step{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(m)}}
-	}
+	marker := func(m int64) Step { return markerStep(m) }
+	markerIn := func(tn string, m int64) Step { return markerStepIn(tn, m) }
 	row := func(k int64, m int64) []Value {
 		return []Value{Int64Value(k), StringValue(fmt.Sprintf("m%d", m)), NullValue(), Int64Value(startAmount)}
 	}
@@ -75,28 +73,23 @@ func tenantRequests() []txOp {
 		}
 		return s
 	}
-	tenantRows := Step{SQL: "INSERT INTO tn0 " + tenantInsertColumns + " VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?), (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)"}
-	for _, tn := range []string{tenantA, tenantB} {
-		for k := range int64(2) {
-			tenantRows.Params = append(tenantRows.Params, append([]Value{StringValue(tn)}, row(k+1, markerTenantSetup)...)...)
-		}
-	}
 	key := Step{SQL: "SELECT * FROM tn0 WHERE k >= ? AND k < ?", Params: []Value{Int64Value(0), Int64Value(10)}}
 	return []txOp{
-		opTenantSetup: in("", Step{SQL: createMarkerTable}, Step{SQL: createData("t0", false)}, Step{SQL: createData("tn0", false)},
-			tenantRows, insert("t0", row(1, markerTenantSetup)), marker(markerTenantSetup)),
-		opInsertInA: in(tenantA, insert("tn0", row(3, markerInsertInA)), insert("t0", row(2, markerInsertInA)), marker(markerInsertInA)),
-		opQueryInA:  {method: MethodQuery, tenant: tenantA, steps: []Step{selectAll("tn0")}},
-		opUpdateInB: in(tenantB, Step{SQL: "UPDATE tn0 SET n = n + ?, w = ? WHERE k = ?", Params: []Value{Int64Value(5), StringValue(fmt.Sprintf("m%d", markerUpdateInB)), Int64Value(1)}},
-			marker(markerUpdateInB)),
-		opDeleteInB:        in(tenantB, Step{SQL: "DELETE FROM tn0 WHERE k = ?", Params: []Value{Int64Value(2)}}, marker(markerDeleteInB)),
-		opTruncateInA:      in(tenantA, Step{SQL: "TRUNCATE TABLE tn0"}, insert("tn0", row(5, markerTruncateInA)), marker(markerTruncateInA)),
+		opTenantDDL:        {method: MethodExecuteTx, steps: []Step{{SQL: createMarkerTable}, {SQL: createTenantMarkerTable}, {SQL: createData("t0", false)}, {SQL: createData("tn0", false)}}, key: ddlMarkerKey(markerTenantDDL)},
+		opTenantSetupPlain: in("", insert("t0", row(1, markerTenantSetupPlain)), marker(markerTenantSetupPlain)),
+		opTenantSetupA:     in(tenantA, insert("tn0", row(1, markerTenantSetupA), row(2, markerTenantSetupA)), markerIn(tenantA, markerTenantSetupA)),
+		opTenantSetupB:     in(tenantB, insert("tn0", row(1, markerTenantSetupB), row(2, markerTenantSetupB)), markerIn(tenantB, markerTenantSetupB)),
+		opInsertInA:        in(tenantA, insert("tn0", row(3, markerInsertInA)), markerIn(tenantA, markerInsertInA)),
+		opQueryInA:         {method: MethodQuery, tenant: tenantA, steps: []Step{selectAll("tn0")}},
+		opUpdateInB:        in(tenantB, Step{SQL: "UPDATE tn0 SET n = n + ?, w = ? WHERE k = ?", Params: []Value{Int64Value(5), StringValue(fmt.Sprintf("m%d", markerUpdateInB)), Int64Value(1)}}, markerIn(tenantB, markerUpdateInB)),
+		opDeleteInB:        in(tenantB, Step{SQL: "DELETE FROM tn0 WHERE k = ?", Params: []Value{Int64Value(2)}}, markerIn(tenantB, markerDeleteInB)),
+		opTruncateInA:      in(tenantA, Step{SQL: "TRUNCATE TABLE tn0"}, insert("tn0", row(5, markerTruncateInA)), markerIn(tenantA, markerTruncateInA)),
 		opReadInB:          in(tenantB, key),
 		opTruncatePlain:    in("", Step{SQL: "TRUNCATE TABLE t0"}, marker(markerTruncatePlain)),
 		opQueryEveryTenant: {method: MethodQuery, steps: []Step{selectAll("tn0")}},
-		opInsertInB:        in(tenantB, insert("tn0", row(6, markerInsertInB)), marker(markerInsertInB)),
-		opTruncateForB:     in(tenantB, Step{SQL: "TRUNCATE TABLE tn0 FOR TENANT ?", Params: []Value{StringValue(tenantB)}}, marker(markerTruncateForB)),
-		opPurgeA:           in("", Step{SQL: "PURGE TENANT ?", Params: []Value{StringValue(tenantA)}}, marker(markerPurgeA)),
+		opInsertInB:        in(tenantB, insert("tn0", row(6, markerInsertInB)), markerIn(tenantB, markerInsertInB)),
+		opTruncateForB:     in(tenantB, Step{SQL: "TRUNCATE TABLE tn0 FOR TENANT ?", Params: []Value{StringValue(tenantB)}}, markerIn(tenantB, markerTruncateForB)),
+		opPurgeA:           in(tenantA, Step{SQL: "PURGE TENANT ?", Params: []Value{StringValue(tenantA)}}, markerIn(tenantA, markerPurgeA)),
 		opQueryAfterPurge:  {method: MethodQuery, steps: []Step{selectAll("tn0")}},
 	}
 }
@@ -201,7 +194,7 @@ func TestCheckTransactionsReportsAReadOfAnotherTenant(t *testing.T) {
 func TestCheckTransactionsReportsAWriteOfAnotherTenant(t *testing.T) {
 	ops, commits, _, _ := tenantScript(t)
 	keyA := tenantRowKey(t, commits, "tn0", tenantA, 1)
-	_, valueA := putIn(t, commits[commitOf(t, commits, markerTenantSetup)], keySpan(keyA))
+	_, valueA := putIn(t, commits[commitOf(t, commits, markerTenantSetupA)], keySpan(keyA))
 	update := commitOf(t, commits, markerUpdateInB)
 	for _, tc := range []struct {
 		name  string
@@ -258,9 +251,9 @@ func TestCheckTransactionsReportsATruncateThatTheEntryDoesNotDo(t *testing.T) {
 func TestCheckRemovedKeysReportsARowThatATruncateLeaves(t *testing.T) {
 	_, commits, state, layers := tenantScript(t)
 	keyA := tenantRowKey(t, commits, "tn0", tenantA, 1)
-	_, valueA := putIn(t, commits[commitOf(t, commits, markerTenantSetup)], keySpan(keyA))
+	_, valueA := putIn(t, commits[commitOf(t, commits, markerTenantSetupA)], keySpan(keyA))
 	plain := rowSpanOf(t, commits, "t0")
-	rowT0, valueT0 := putIn(t, commits[commitOf(t, commits, markerTenantSetup)], plain)
+	rowT0, valueT0 := putIn(t, commits[commitOf(t, commits, markerTenantSetupPlain)], plain)
 	truncateA := commits[commitOf(t, commits, markerTruncateInA)]
 	truncatePlain := commits[commitOf(t, commits, markerTruncatePlain)]
 	for _, tc := range []struct {

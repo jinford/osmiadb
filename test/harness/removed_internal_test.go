@@ -20,39 +20,46 @@ import (
 
 // opDropC is the operation of dropRequests that drops the table t1, which
 // opCreateC created.
-const opDropC = scriptLen
+const opDropC = scriptLen + 1
 
-// The markers of the batches of dropRequests that drop a table.
+// The markers of the batches of dropRequests that drop or repopulate a table.
 const (
 	markerDropC      = 8
 	markerRecreateT0 = 11
+	markerInsertC    = 22
+	markerInsertT0   = 23
 )
 
 // dropRequests are the requests of scriptRequests, and then these requests:
-// a drop of t1; a Query of t1 and an insert into t1, which both fail with
-// OBJECT_NOT_FOUND; a drop of t1 with IF EXISTS, which changes nothing; a
-// batch that drops t0 with IF EXISTS, creates it again, and inserts a row
-// into it; and a Query of the new t0.
+// an insert into t1; a drop of t1; a Query of t1 and an insert into t1,
+// which both fail with OBJECT_NOT_FOUND; a drop of t1 with IF EXISTS, which
+// changes nothing; a batch that drops t0 with IF EXISTS and creates it
+// again, followed by an insert into t0; and a Query of the new t0.
 func dropRequests() []txOp {
 	marked := func(m int64, steps ...Step) txOp {
 		marker := Step{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(m)}}
 		return txOp{method: MethodExecuteTx, steps: append(steps, marker)}
 	}
+	ddl := func(m int64, steps ...Step) txOp {
+		return txOp{method: MethodExecuteTx, steps: steps, key: ddlMarkerKey(m)}
+	}
 	insert := func(table string, k int64) Step {
 		return Step{SQL: "INSERT INTO " + table + " " + insertColumns + " VALUES (?, ?, ?, ?)", Params: []Value{Int64Value(k), StringValue("g"), NullValue(), Int64Value(startAmount)}}
 	}
 	return append(scriptRequests(),
-		marked(markerDropC, dropData("t1", false)),
+		marked(markerInsertC, insert("t1", 1)),
+		ddl(markerDropC, dropData("t1", false)),
 		txOp{method: MethodQuery, steps: []Step{selectAll("t1")}},
 		marked(9, insert("t1", 2)),
-		marked(10, dropData("t1", true)),
-		marked(markerRecreateT0, dropData("t0", true), Step{SQL: createData("t0", false)}, insert("t0", 5)),
+		ddl(10, dropData("t1", true)),
+		ddl(markerRecreateT0, dropData("t0", true), Step{SQL: createData("t0", false)}),
+		marked(markerInsertT0, insert("t0", 5)),
 		txOp{method: MethodQuery, steps: []Step{selectAll("t0")}},
 	)
 }
 
 // dropOutcomes are the outcomes of the operations of dropRequests.
-var dropOutcomes = append(slices.Clone(scriptOutcomes), OK, Fail, Fail, OK, OK, OK)
+var dropOutcomes = slices.Concat(scriptOutcomes, []Outcome{OK, OK, Fail, Fail, OK, OK, OK, OK})
 
 // dropScript runs dropRequests on a server, and returns the history, the
 // commits, the state of the server at its stop, and the content of its
@@ -118,7 +125,7 @@ func TestCheckRemovedKeysReportsAKeyOfADroppedTable(t *testing.T) {
 	dropC, recreate := commits[commitOf(t, commits, markerDropC)], commits[commitOf(t, commits, markerRecreateT0)]
 	c, oldT0 := droppedID(t, dropC), droppedID(t, recreate)
 	create := commits[commitOf(t, commits, 4)]
-	rowKey, rowValue := putIn(t, create, access.RowSpan(c))
+	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, markerInsertC)], access.RowSpan(c))
 	descriptor, descriptorValue := putIn(t, create, keySpan(catalog.DescriptorKey(c)))
 	name, nameValue := putIn(t, create, keySpan(catalog.NameKey(catalog.PublicID, "t1")))
 	oldRow, oldRowValue := putIn(t, commits[commitOf(t, commits, 2)], access.RowSpan(oldT0))
@@ -161,7 +168,7 @@ func TestCheckRemovedKeysReportsAKeyOfADroppedTable(t *testing.T) {
 func TestCheckRemovedKeysReadsOnlyTheEntriesUpToTheState(t *testing.T) {
 	_, commits, state, layers := dropScript(t)
 	d := commitOf(t, commits, markerDropC)
-	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, 4)], access.RowSpan(droppedID(t, commits[d])))
+	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, markerInsertC)], access.RowSpan(droppedID(t, commits[d])))
 	m := Model{Tables: maps.Clone(layers.Tables), Streams: layers.Streams}
 	m.Tables[rowKey] = rowValue
 	if vs := CheckRemovedKeys(commits, State{LSN: commits[d].LSN - 1}, m); len(vs) > 0 {
@@ -213,11 +220,11 @@ func TestCheckTransactionsReportsARowOfNoTable(t *testing.T) {
 	ops, commits, _, _ := dropScript(t)
 	dropC := commitOf(t, commits, markerDropC)
 	c := droppedID(t, commits[dropC])
-	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, 4)], access.RowSpan(c))
+	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, markerInsertC)], access.RowSpan(c))
 	never := catalog.ObjectID(1 << 30)
 	neverKey := append(slices.Clone(access.RowSpan(never).Start), 0x80)
-	// The last batch with a marker reads t0 after it creates it again.
-	last := commitOf(t, commits, markerRecreateT0)
+	// The last batch with a marker inserts into t0 after it is recreated.
+	last := commitOf(t, commits, markerInsertT0)
 	for _, tc := range []struct {
 		name string
 		key  []byte
@@ -314,10 +321,9 @@ func TestTheKeptCommitsHoldTheRangeDeletesOfADrop(t *testing.T) {
 		}
 	}
 	// Each of the two drops deletes the four ranges of its table, and the
-	// PURGE TENANT of the script deletes the range of the records of the
-	// idempotency keys of its tenant, which has no table with a tenant
-	// column.
-	if ranges != 9 {
-		t.Errorf("the kept commits hold %d range deletes, want 9", ranges)
+	// PURGE TENANT of the script deletes the ranges of tn0, tn_marker, and the
+	// records of the idempotency keys of its tenant.
+	if ranges != 11 {
+		t.Errorf("the kept commits hold %d range deletes, want 11", ranges)
 	}
 }

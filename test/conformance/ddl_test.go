@@ -51,33 +51,35 @@ func TestABatchCreatesAndDropsTablesAmongItsDML(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			res := cl.batch(t,
+			res := cl.execDDL(t,
 				sqlStep(createNotes),
-				sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a'), (2, 'b')"),
-				sqlStep("SELECT * FROM notes"),
 				sqlStep("DROP TABLE notes"),
 				sqlStep(createTags),
 				sqlStep("CREATE TABLE notes (id INT64, body STRING, PRIMARY KEY (id))"),
+			)
+			for i, r := range res {
+				if r.GetCount() != 0 || r.GetRows() != nil {
+					t.Errorf("the result of the DDL statement %d is %v, want the count 0 and no rows", i, r)
+				}
+			}
+			dml := cl.batch(t,
 				sqlStep("INSERT INTO notes (id, body) VALUES (3, 'c')"),
 				sqlStep("SELECT * FROM notes"),
 			)
-			for _, i := range []int{0, 3, 4, 5} {
-				if res[i].GetCount() != 0 || res[i].GetRows() != nil {
-					t.Errorf("the result of the DDL statement %d is %v, want the count 0 and no rows", i, res[i])
-				}
-			}
-			checkResult(t, "SELECT after the INSERT", res[2], notesColumns, []*osmiav1.Row{note(1, "a"), note(2, "b")}, false)
-			checkResult(t, "SELECT after the drop and the second CREATE TABLE", res[7], notesColumns, []*osmiav1.Row{note(3, "c")}, false)
+			checkResult(t, "SELECT after the second CREATE TABLE and INSERT", dml[1], notesColumns, []*osmiav1.Row{note(3, "c")}, false)
 
-			cl.fails(t, missingTable("notes"), sqlStep("DROP TABLE notes"), sqlStep("SELECT * FROM notes"))
-			cl.fails(t, missingTable("notes"), sqlStep("DROP TABLE notes"), sqlStep("INSERT INTO notes (id, body) VALUES (4, 'd')"))
+			cl.execDDL(t, sqlStep("DROP TABLE notes"))
+			cl.fails(t, missingTable("notes"), sqlStep("SELECT * FROM notes"))
+			cl.fails(t, missingTable("notes"), sqlStep("INSERT INTO notes (id, body) VALUES (4, 'd')"))
+			cl.execDDL(t, sqlStep(createNotes))
+			cl.batch(t, sqlStep("INSERT INTO notes (id, body) VALUES (3, 'c')"))
 			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM gone"})
 			checkFailure(t, "Query of a table that no batch created", got, missingTable("gone"))
 
-			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.notes", "constraint": "_pkey"}},
+			cl.execDDLFails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "table", "objectName": "public.notes"}},
 				sqlStep("CREATE TABLE gone (id INT64, PRIMARY KEY (id))"),
 				sqlStep("DROP TABLE tags"),
-				sqlStep("INSERT INTO notes (id, body) VALUES (3, 'x')"))
+				sqlStep(createNotes))
 			got, _ = cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM gone"})
 			checkFailure(t, "Query of a table that a failed batch created", got, missingTable("gone"))
 
@@ -114,36 +116,36 @@ func TestExistingAndMissingTablesAreReported(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
+			cl.execDDL(t, sqlStep(createNotes))
+			cl.batch(t, sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
 
 			exists := failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "table", "objectName": "public.notes"}}
-			cl.fails(t, exists, sqlStep(createNotes))
-			cl.fails(t, exists, sqlStep("CREATE TABLE public.notes (k BOOL, PRIMARY KEY (k))"))
-			cl.fails(t, exists, sqlStep(createTags), sqlStep("CREATE TABLE notes (k BOOL, PRIMARY KEY (k))"))
-			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "column", "objectName": "pairs.a"}},
+			cl.execDDLFails(t, exists, sqlStep(createNotes))
+			cl.execDDLFails(t, exists, sqlStep("CREATE TABLE public.notes (k BOOL, PRIMARY KEY (k))"))
+			cl.execDDLFails(t, exists, sqlStep(createTags), sqlStep("CREATE TABLE notes (k BOOL, PRIMARY KEY (k))"))
+			cl.execDDLFails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "column", "objectName": "pairs.a"}},
 				sqlStep("CREATE TABLE pairs (a INT64, b STRING, a BOOL, PRIMARY KEY (b))"))
-			cl.fails(t, missingTable("nope"), sqlStep("DROP TABLE nope"))
-			cl.fails(t, missingTable("nope"), sqlStep("DROP TABLE public.nope"))
-			cl.fails(t, missingTable("tags"), sqlStep(createTags), sqlStep("DROP TABLE tags"), sqlStep("DROP TABLE tags"))
+			cl.execDDLFails(t, missingTable("nope"), sqlStep("DROP TABLE nope"))
+			cl.execDDLFails(t, missingTable("nope"), sqlStep("DROP TABLE public.nope"))
+			cl.execDDLFails(t, missingTable("tags"), sqlStep(createTags), sqlStep("DROP TABLE tags"), sqlStep("DROP TABLE tags"))
 
-			res := cl.batch(t,
+			res := cl.execDDL(t,
 				sqlStep("CREATE TABLE IF NOT EXISTS notes (k BOOL, PRIMARY KEY (k))"),
 				sqlStep("CREATE TABLE IF NOT EXISTS notes (k BOOL, k BOOL)"),
 				sqlStep("DROP TABLE IF EXISTS nope"),
 				sqlStep("DROP TABLE IF EXISTS nope CASCADE"),
 				sqlStep("DROP TABLE IF EXISTS other.nope"),
-				sqlStep("SELECT * FROM notes"),
 			)
-			for i, r := range res[:5] {
+			for i, r := range res {
 				if r.GetCount() != 0 || r.GetRows() != nil {
 					t.Errorf("the result of the statement %d with IF NOT EXISTS or IF EXISTS is %v, want the count 0 and no rows", i, r)
 				}
 			}
-			checkResult(t, "SELECT after CREATE TABLE IF NOT EXISTS", res[5], notesColumns, []*osmiav1.Row{note(1, "a")}, false)
 			cl.checkBoth(t, "SELECT * FROM notes", nil, notesColumns, []*osmiav1.Row{note(1, "a")}, false)
 
-			cl.batch(t, sqlStep("CREATE TABLE IF NOT EXISTS tags (name STRING, PRIMARY KEY (name))"), sqlStep("INSERT INTO tags (name) VALUES ('x')"))
-			cl.batch(t, sqlStep("DROP TABLE IF EXISTS tags"))
+			cl.execDDL(t, sqlStep("CREATE TABLE IF NOT EXISTS tags (name STRING, PRIMARY KEY (name))"))
+			cl.batch(t, sqlStep("INSERT INTO tags (name) VALUES ('x')"))
+			cl.execDDL(t, sqlStep("DROP TABLE IF EXISTS tags"))
 			cl.fails(t, missingTable("tags"), sqlStep("SELECT * FROM tags"))
 		},
 	})
@@ -162,18 +164,20 @@ func TestADroppedTableTakesItsRows(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			for _, drop := range []string{"DROP TABLE notes", "DROP TABLE notes CASCADE", "DROP TABLE public.notes"} {
-				cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a'), (2, 'b')"))
-				cl.batch(t, sqlStep(drop))
+				cl.execDDL(t, sqlStep(createNotes))
+				cl.batch(t, sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a'), (2, 'b')"))
+				cl.execDDL(t, sqlStep(drop))
 				cl.fails(t, missingTable("notes"), sqlStep("SELECT * FROM notes"))
-				cl.batch(t, sqlStep(createNotes))
+				cl.execDDL(t, sqlStep(createNotes))
 				cl.checkBoth(t, "SELECT * FROM notes", nil, notesColumns, nil, false)
 				cl.batch(t, sqlStep("INSERT INTO notes (id, body) VALUES (2, 'c')"))
 				cl.checkBoth(t, "SELECT * FROM notes", nil, notesColumns, []*osmiav1.Row{note(2, "c")}, false)
-				cl.batch(t, sqlStep("DROP TABLE notes"))
+				cl.execDDL(t, sqlStep("DROP TABLE notes"))
 			}
 			if c.configuration == configSingleNode {
-				cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
-				cl.batch(t, sqlStep("DROP TABLE notes"), sqlStep(createNotes))
+				cl.execDDL(t, sqlStep(createNotes))
+				cl.batch(t, sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
+				cl.execDDL(t, sqlStep("DROP TABLE notes"), sqlStep(createNotes))
 				s = s.restart(t)
 				cl = newClient(t, s, c.entryPoint)
 				cl.checkBoth(t, "SELECT * FROM notes", nil, notesColumns, nil, false)
@@ -206,28 +210,30 @@ func TestTheDefinitionOfATableIsChecked(t *testing.T) {
 				"CREATE TABLE bad (a INT64, b Nullable(STRING), PRIMARY KEY (a, b))",
 				"CREATE TABLE bad (a INT64, PRIMARY KEY (a, a))",
 			} {
-				cl.fails(t, invalid, sqlStep(sql))
+				cl.execDDLFails(t, invalid, sqlStep(sql))
 			}
-			cl.fails(t, failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "column", "objectName": "bad.c"}},
+			cl.execDDLFails(t, failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "column", "objectName": "bad.c"}},
 				sqlStep("CREATE TABLE bad (a INT64, PRIMARY KEY (a, c))"))
 			for _, ref := range []struct{ sql, at string }{
 				{"CREATE TABLE bad (a INT64 REFERENCES notes (id), PRIMARY KEY (a))", "REFERENCES"},
 				{"CREATE TABLE bad (a INT64, PRIMARY KEY (a), FOREIGN KEY (a) REFERENCES notes (id))", "KEY (a) REFERENCES"},
 			} {
-				got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep(ref.sql)}})
+				res, err := cl.db.ExecuteTx(t.Context(), &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep(ref.sql)}})
+				got := record(t, "ExecuteTx", res, err)
 				if at := strings.Index(ref.sql, ref.at); !isSyntaxError(got, at) {
 					t.Errorf("ExecuteTx of %s = %v, want INVALID_ARGUMENT with SQL_SYNTAX and sqlOffset=%d", ref.sql, got, at)
 				}
 			}
 			cl.fails(t, missingTable("bad"), sqlStep("SELECT * FROM bad"))
 
-			cl.batch(t,
+			cl.execDDL(t,
 				sqlStep("CREATE TABLE pairs (a INT64, b STRING, c BOOL, v Nullable(INT64), PRIMARY KEY (a, b, c))"),
-				sqlStep("INSERT INTO pairs (a, b, c, v) VALUES (1, 'x', TRUE, NULL), (1, 'x', FALSE, 1), (1, 'y', TRUE, 2), (2, 'x', TRUE, 3)"),
+				sqlStep("CREATE TABLE flags (f BOOL, CONSTRAINT flags_key PRIMARY KEY (f))"),
 			)
+			cl.batch(t, sqlStep("INSERT INTO pairs (a, b, c, v) VALUES (1, 'x', TRUE, NULL), (1, 'x', FALSE, 1), (1, 'y', TRUE, 2), (2, 'x', TRUE, 3)"))
 			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.pairs", "constraint": "_pkey"}},
 				sqlStep("INSERT INTO pairs (a, b, c, v) VALUES (1, 'y', TRUE, 4)"))
-			cl.batch(t, sqlStep("CREATE TABLE flags (f BOOL, CONSTRAINT flags_key PRIMARY KEY (f))"), sqlStep("INSERT INTO flags (f) VALUES (TRUE), (FALSE)"))
+			cl.batch(t, sqlStep("INSERT INTO flags (f) VALUES (TRUE), (FALSE)"))
 			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.flags", "constraint": "flags_key"}},
 				sqlStep("INSERT INTO flags (f) VALUES (FALSE)"))
 			cl.fails(t, failure{code: connect.CodeFailedPrecondition, reason: "NOT_NULL_VIOLATION", metadata: map[string]string{"table": "public.pairs", "column": "b"}},
@@ -257,10 +263,12 @@ func TestTheNamesOfObjectsFollowTheRule(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
+			cl.execDDL(t,
 				sqlStep("CREATE TABLE "+long+" ("+long+" INT64, CONSTRAINT "+long+" PRIMARY KEY ("+long+"))"),
-				sqlStep("INSERT INTO "+long+" ("+long+") VALUES (1)"),
 				sqlStep(`CREATE TABLE _t9 (_c INT64, "order" STRING, x_1 BOOL, PRIMARY KEY (_c))`),
+			)
+			cl.batch(t,
+				sqlStep("INSERT INTO "+long+" ("+long+") VALUES (1)"),
 				sqlStep(`INSERT INTO "_t9" ("_c", "order", x_1) VALUES (1, 'a', TRUE)`),
 			)
 			cl.checkBoth(t, "SELECT "+long+" FROM "+long, nil, []*osmiav1.Column{{Name: long, Type: "INT64"}}, []*osmiav1.Row{values(int64Value(1))}, false)
@@ -284,12 +292,12 @@ func TestTheNamesOfObjectsFollowTheRule(t *testing.T) {
 				"CREATE TABLE bad (a INT64, CONSTRAINT _bad PRIMARY KEY (a))",
 				"CREATE TABLE bad (a INT64, CONSTRAINT _pkey PRIMARY KEY (a))",
 			} {
-				cl.fails(t, invalid, sqlStep(sql))
+				cl.execDDLFails(t, invalid, sqlStep(sql))
 			}
 			cl.fails(t, missingTable("Bad"), sqlStep("SELECT * FROM Bad"))
-			cl.batch(t, sqlStep("CREATE TABLE caps (a INT64, PRIMARY KEY (a))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE caps (a INT64, PRIMARY KEY (a))"))
 			cl.fails(t, missingTable("CAPS"), sqlStep("SELECT * FROM CAPS"))
-			cl.fails(t, missingTable("Caps"), sqlStep("DROP TABLE Caps"))
+			cl.execDDLFails(t, missingTable("Caps"), sqlStep("DROP TABLE Caps"))
 		},
 	})
 }
@@ -360,7 +368,7 @@ func TestAPrimaryKeyOverItsLimitFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
+			cl.execDDL(t,
 				sqlStep("CREATE TABLE keys (k STRING, PRIMARY KEY (k))"),
 				sqlStep("CREATE TABLE pairs (k STRING, n INT64, PRIMARY KEY (k, n))"),
 			)

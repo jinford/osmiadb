@@ -2,8 +2,6 @@ package conformance
 
 import (
 	"fmt"
-	"maps"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -71,7 +69,8 @@ func createWideTable(name string, columns int) string {
 // place of its SQL.
 func (c *client) ddl(t *testing.T, what string, steps ...*osmiav1.SqlStep) {
 	t.Helper()
-	if got := c.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: steps}); got.code != 0 {
+	res, err := c.db.ExecuteTx(t.Context(), &osmiav1.ExecuteTxRequest{Statements: steps})
+	if got := record(t, "ExecuteTx", res, err); got.code != 0 {
 		t.Fatalf("%s = %v, want its results", what, got)
 	}
 }
@@ -81,12 +80,8 @@ func (c *client) ddl(t *testing.T, what string, steps ...*osmiav1.SqlStep) {
 // statement. what names the batch in the message, in place of its SQL.
 func (c *client) ddlFails(t *testing.T, what string, want failure, steps ...*osmiav1.SqlStep) {
 	t.Helper()
-	want.metadata = maps.Clone(want.metadata)
-	if want.metadata == nil {
-		want.metadata = map[string]string{}
-	}
-	want.metadata["stepIndex"] = strconv.Itoa(len(steps) - 1)
-	checkFailure(t, what, c.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: steps}), want)
+	res, err := c.db.ExecuteTx(t.Context(), &osmiav1.ExecuteTxRequest{Statements: steps})
+	checkFailure(t, what, record(t, "ExecuteTx", res, err), stepFailure(want, len(steps)))
 }
 
 // The struct tables of the tests: the definition of a table of
@@ -148,7 +143,7 @@ func TestADefinitionHasAtMost1MiB(t *testing.T) {
 			if size <= definitionMaxBytes*3/4 || size > definitionMaxBytes {
 				t.Fatalf("the definition of %d Struct columns has %v bytes, want a size near the limit of %d bytes", smallStructColumns, size, definitionMaxBytes)
 			}
-			cl.batch(t, sqlStep("DROP TABLE big"))
+			cl.execDDL(t, sqlStep("DROP TABLE big"))
 			if got := gauge(t, s, catalogBytes); got != empty {
 				t.Errorf("%s after DROP TABLE = %v, want %v", catalogBytes, got, empty)
 			}
@@ -195,7 +190,7 @@ func TestTheCatalogHasAtMost64MiB(t *testing.T) {
 			cl.ddlFails(t, "CREATE TABLE of one table more than the catalog holds", tooLarge, over)
 			cl.ddlFails(t, "CREATE TABLE of a small table and one table more than the catalog holds", tooLarge,
 				sqlStep("CREATE TABLE small (id INT64, PRIMARY KEY (id))"), over)
-			cl.batch(t, sqlStep("DROP TABLE t0"))
+			cl.execDDL(t, sqlStep("DROP TABLE t0"))
 			if got := gauge(t, s, catalogBytes); got != full-size {
 				t.Errorf("%s after DROP TABLE = %v, want %v", catalogBytes, got, full-size)
 			}

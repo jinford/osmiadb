@@ -55,8 +55,12 @@ type Step struct {
 // commit of the run writes the record, with the response of key.Response.
 func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, fit func([]exec.Result) error, key *Idempotency) ([]exec.Result, error) {
 	parsed := make([]*syntax.Parsed, len(steps))
+	var hasDDL, hasData bool
 	for i, s := range steps {
-		ps, err := parse(s.SQL, len(s.Params), statements.RpcTransaction, tn)
+		ps, err := parse(s.SQL, len(s.Params), statements.RpcExecuteTx, tn)
+		if err == nil {
+			err = exec.CheckBatchMix(ps.Statement.Kind(), &hasDDL, &hasData)
+		}
 		if err != nil {
 			return nil, AtStep(i, err)
 		}
@@ -242,7 +246,7 @@ func run(tx *txn.Tx, b batchRun, lead exec.Leader) ([]exec.Result, error) {
 // can hold a part of the writes of the statement, and must not commit.
 func execute(tx *txn.Tx, i int, parsed *syntax.Parsed, s Step, lead exec.Leader) (exec.Result, error) {
 	acct := tx.Statement(i)
-	p, err := prepare(tx, parsed, s.Params)
+	p, err := prepare(tx, parsed, s.Params, false)
 	if err != nil {
 		return exec.Result{}, err
 	}

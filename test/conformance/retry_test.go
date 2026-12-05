@@ -53,9 +53,8 @@ func startRetryServer(t *testing.T, c combination) *retryServer {
 	t.Helper()
 	s, ask := startAskedIn(t, c.configuration)
 	r := &retryServer{s: s, cl: newClient(t, s, c.entryPoint), ask: ask}
-	if got := r.cl.executeTx(t, sqlBatch("CREATE TABLE w (id INT64, n INT64, PRIMARY KEY (id))", "INSERT INTO w (id, n) VALUES (1, 0)")); got.code != 0 {
-		t.Fatalf("the batch that creates the table = %v, want its results", got)
-	}
+	r.cl.execDDL(t, sqlStep("CREATE TABLE w (id INT64, n INT64, PRIMARY KEY (id))"))
+	r.cl.batch(t, sqlStep("INSERT INTO w (id, n) VALUES (1, 0)"))
 	return r
 }
 

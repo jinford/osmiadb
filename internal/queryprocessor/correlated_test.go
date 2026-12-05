@@ -29,7 +29,7 @@ func runCounted(t *testing.T, tx *txn.Tx, i int, sql string) (rows, reads int) {
 	}
 	before := len(tx.Reads())
 	st := tx.Statement(i)
-	p, err := prepare(tx, parsed, nil)
+	p, err := prepare(tx, parsed, nil, false)
 	if err != nil {
 		t.Fatalf("%s: %v", sql, err)
 	}
@@ -80,6 +80,8 @@ func ordersAndLines(t *testing.T, l *Processor) {
 		step("CREATE TABLE o (id INT64, x INT64, PRIMARY KEY (id))"),
 		step("CREATE TABLE l (oid INT64, n INT64, PRIMARY KEY (oid, n))"),
 		step("CREATE TABLE log (id INT64, PRIMARY KEY (id))"),
+	)
+	batch(t, l,
 		step("INSERT INTO o (id, x) VALUES (1, 1), (2, 0), (3, 1), (4, 0)"),
 		step("INSERT INTO l (oid, n) VALUES (1, 1), (1, 2), (3, 1), (4, 1)"),
 	)
@@ -219,7 +221,7 @@ func TestAQueryWithUnnestCountsTheRowsThatItHolds(t *testing.T) {
 			t.Fatal(err)
 		}
 		st := tx.Statement(i)
-		p, err := prepare(tx, parsed, nil)
+		p, err := prepare(tx, parsed, nil, false)
 		if err != nil {
 			t.Fatalf("%s: %v", c.sql, err)
 		}
@@ -260,7 +262,7 @@ func TestAQueryWithUnnestCountsTheRowsThatItHolds(t *testing.T) {
 			t.Fatal(err)
 		}
 		st := tx.Statement(i)
-		p, err := prepare(tx, parsed, nil)
+		p, err := prepare(tx, parsed, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}

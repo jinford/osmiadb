@@ -30,8 +30,8 @@ const (
 // orderTables creates the tables of this file with their rows.
 func orderTables(t *testing.T, cl *client) {
 	t.Helper()
-	cl.batch(t, sqlStep(createOrders), sqlStep(createLines), sqlStep(createSkus),
-		sqlStep(insertOrders), sqlStep(insertLines), sqlStep(insertSkus))
+	cl.execDDL(t, sqlStep(createOrders), sqlStep(createLines), sqlStep(createSkus))
+	cl.batch(t, sqlStep(insertOrders), sqlStep(insertLines), sqlStep(insertSkus))
 }
 
 // cols returns the columns whose names and types are the pairs of nt: a
@@ -244,15 +244,15 @@ func TestAReadNarrowedByASubqueryConflictsOnItsRanges(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(
-				"CREATE TABLE orders (id INT64, PRIMARY KEY (id))",
-				"CREATE TABLE lines (order_id INT64, n INT64, PRIMARY KEY (order_id, n))",
-				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO orders (id) VALUES (1), (2)",
-				"INSERT INTO lines (order_id, n) VALUES (1, 1), (2, 1), (5, 1)",
-			)); got.code != 0 {
-				t.Fatalf("the batch that creates the tables = %v, want its results", got)
-			}
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE orders (id INT64, PRIMARY KEY (id))"),
+				sqlStep("CREATE TABLE lines (order_id INT64, n INT64, PRIMARY KEY (order_id, n))"),
+				sqlStep("CREATE TABLE log (id INT64, PRIMARY KEY (id))"),
+			)
+			cl.batch(t,
+				sqlStep("INSERT INTO orders (id) VALUES (1), (2)"),
+				sqlStep("INSERT INTO lines (order_id, n) VALUES (1, 1), (2, 1), (5, 1)"),
+			)
 			const (
 				byRow   = "SELECT l.order_id * 10 + l.n FROM lines AS l WHERE l.order_id IN (SELECT o.id FROM orders AS o)"
 				byWhere = "SELECT l.order_id * 10 + l.n FROM lines AS l WHERE l.order_id IN (SELECT o.id FROM orders AS o WHERE o.id = 1)"

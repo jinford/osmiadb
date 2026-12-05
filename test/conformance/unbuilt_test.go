@@ -19,7 +19,7 @@ func TestStructuredAppendsFailWithUnimplemented(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE facts (id INT64, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE facts (id INT64, PRIMARY KEY (id))"))
 			got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{
 				Statements: []*osmiav1.SqlStep{sqlStep("INSERT INTO facts (id) VALUES (1)")},
 				Appends: []*osmiav1.AppendBatch{{
@@ -46,10 +46,10 @@ func TestAppendOnlyTablesAndTheirFunctionsFailWithUnimplemented(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE samples (id INT64, at TIMESTAMP, ms FLOAT64, PRIMARY KEY (id))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE samples (id INT64, at TIMESTAMP, ms FLOAT64, PRIMARY KEY (id))"))
 			want := failure{code: connect.CodeUnimplemented}
+			cl.execDDLFails(t, want, sqlStep("CREATE APPEND ONLY TABLE events (at TIMESTAMP, TIME INDEX (at))"))
 			for _, sql := range []string{
-				"CREATE APPEND ONLY TABLE events (at TIMESTAMP, TIME INDEX (at))",
 				"SELECT date_trunc('day', at) FROM samples",
 				"SELECT date_trunc('day', at, 'Asia/Tokyo') FROM samples",
 				"SELECT time_bucket(INTERVAL '5 minutes', at) FROM samples",

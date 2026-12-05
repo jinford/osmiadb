@@ -158,13 +158,11 @@ func TestAWithConflictsOnTheRangesThatItReads(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(
-				"CREATE TABLE lines (order_id INT64, n INT64, PRIMARY KEY (order_id, n))",
-				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO lines (order_id, n) VALUES (1, 1), (2, 1)",
-			)); got.code != 0 {
-				t.Fatalf("the batch that creates the tables = %v, want its results", got)
-			}
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE lines (order_id INT64, n INT64, PRIMARY KEY (order_id, n))"),
+				sqlStep("CREATE TABLE log (id INT64, PRIMARY KEY (id))"),
+			)
+			cl.batch(t, sqlStep("INSERT INTO lines (order_id, n) VALUES (1, 1), (2, 1)"))
 			const (
 				named  = "WITH one AS (SELECT order_id * 10 + n AS v FROM lines WHERE order_id = 1) SELECT v FROM one"
 				unused = "WITH every AS (SELECT n FROM lines) SELECT 11 AS v"
@@ -234,7 +232,8 @@ func TestUnionJoinsTheRowsOfItsSelects(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			orderTables(t, cl)
-			cl.batch(t, sqlStep(createVals), sqlStep(insertVals))
+			cl.execDDL(t, sqlStep(createVals))
+			cl.batch(t, sqlStep(insertVals))
 			i, str, null, dec := int64Value, stringValue, nullValue(), decimalValue
 			id := cols("id", "INT64")
 			for _, q := range []struct {
@@ -300,7 +299,8 @@ func TestAUnionThatIsNoStatementFails(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			orderTables(t, cl)
-			cl.batch(t, sqlStep(createVals), sqlStep(insertVals))
+			cl.execDDL(t, sqlStep(createVals))
+			cl.batch(t, sqlStep(insertVals))
 			mismatch := func(sql, mark string) failure {
 				return failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: offsetOf(t, sql, mark)}
 			}
@@ -360,7 +360,7 @@ func TestAUnionOverTheWorkingMemoryLimitFails(t *testing.T) {
 			third := strings.Repeat("c", n)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createBlobs))
+			cl.execDDL(t, sqlStep(createBlobs))
 			for id, body := range []string{first, second, third} {
 				cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (?, ?)", int64Value(int64(id+1)), stringValue(body)))
 			}

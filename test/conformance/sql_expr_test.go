@@ -91,8 +91,8 @@ func TestOperatorsGiveTheirValues(t *testing.T) {
 			// The same operators on the values of columns and parameters.
 			tri := []*osmiav1.Value{yes, no, null}
 			var rows []*osmiav1.Row
-			insert := sqlStep("CREATE TABLE logic (id INT64, a Nullable(BOOL), b Nullable(BOOL), PRIMARY KEY (id))")
-			steps := []*osmiav1.SqlStep{insert}
+			cl.execDDL(t, sqlStep("CREATE TABLE logic (id INT64, a Nullable(BOOL), b Nullable(BOOL), PRIMARY KEY (id))"))
+			var steps []*osmiav1.SqlStep
 			id := int64(0)
 			for _, a := range tri {
 				for _, b := range tri {
@@ -165,7 +165,8 @@ func TestAnIntegerOutOfRangeFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createItems), sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', 9223372036854775807), (2, 'b', 0)"))
+			cl.execDDL(t, sqlStep(createItems))
+			cl.batch(t, sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', 9223372036854775807), (2, 'b', 0)"))
 			want := failure{code: connect.CodeOutOfRange, reason: "VALUE_OUT_OF_RANGE"}
 			for _, step := range []*osmiav1.SqlStep{
 				sqlStep("SELECT 9223372036854775808 AS n"),
@@ -200,7 +201,7 @@ func TestAValueOfAnotherTypeIsATypeMismatch(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createItems))
+			cl.execDDL(t, sqlStep(createItems))
 			for _, cs := range []struct {
 				sql string
 				// at is the text at sqlOffset: its first occurrence in the
@@ -242,12 +243,8 @@ func TestConstraintsRefuseTheirViolations(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
-				sqlStep(createItems),
-				sqlStep("CREATE TABLE named (k STRING, CONSTRAINT named_key PRIMARY KEY (k))"),
-				sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', NULL), (2, 'b', 1)"),
-				sqlStep("INSERT INTO named (k) VALUES ('x')"),
-			)
+			cl.execDDL(t, sqlStep(createItems), sqlStep("CREATE TABLE named (k STRING, CONSTRAINT named_key PRIMARY KEY (k))"))
+			cl.batch(t, sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', NULL), (2, 'b', 1)"), sqlStep("INSERT INTO named (k) VALUES ('x')"))
 			notNull := failure{code: connect.CodeFailedPrecondition, reason: "NOT_NULL_VIOLATION", metadata: map[string]string{"table": "public.items", "column": "name"}}
 			for _, step := range []*osmiav1.SqlStep{
 				sqlStep("INSERT INTO items (id) VALUES (3)"),
@@ -284,7 +281,7 @@ func TestAnUnbuiltFormOfAStatementIsUnimplemented(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createItems))
+			cl.execDDL(t, sqlStep(createItems))
 			want := failure{code: connect.CodeUnimplemented}
 			for _, sql := range []string{
 				"SELECT id FROM items ORDER BY 1",

@@ -260,7 +260,7 @@ func (c *txChecker) serialSteps() ([]SerialStep, error) {
 	// commits are the LSNs of the commits of batches, in the commit order.
 	var commits []logentry.LSN
 	for _, lsn := range c.lsns {
-		if _, ok := c.commitOp[lsn]; ok {
+		if _, ok := c.commitOp[lsn]; ok && !c.skipSerial[lsn] {
 			commits = append(commits, lsn)
 		}
 	}

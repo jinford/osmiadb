@@ -93,7 +93,8 @@ func startW(t *testing.T, c *fixedClock, m testMetrics) *Processor {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch(t, l, createW, insertW)
+	batch(t, l, createW)
+	batch(t, l, insertW)
 	return l
 }
 
@@ -197,15 +198,15 @@ func TestALongBatchWhoseTableWasDroppedFailsWithObjectNotFound(t *testing.T) {
 	for i := range others {
 		others[i] = []Step{addTen}
 	}
-	others[concurrentRuns-1] = []Step{step("DROP TABLE w"), createW, insertW}
+	others[concurrentRuns-1] = []Step{step("DROP TABLE w"), createW}
 	clock := &fixedClock{t0}
 	metrics := newRecordedMetrics()
 	l := startW(t, clock, metrics)
 	a := &contender{t: t, l: l, clock: clock, others: others, took: shortBatch}
 	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addOne}, a.fit, nil)
 	wantReason(t, "batch A", err, reasons.ObjectNotFound)
-	if got := nOfW(t, l); !types.Equal(got, i64(0)) {
-		t.Errorf("n = %v in the table w created again, want 0", got)
+	if got := query(t, l, "SELECT n FROM w").Rows; len(got) != 0 {
+		t.Errorf("the table w created again has the rows %v, want none", got)
 	}
 	if metrics.conflicts[kindBatch] != concurrentRuns-1 {
 		t.Errorf("the metrics count the conflicts %v, want %d of %s", metrics.conflicts, concurrentRuns-1, kindBatch)
@@ -244,7 +245,8 @@ func TestARunAfterAConflictWaitsForTheEntryThatItConflictedWith(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		batch(t, l, createW, insertW)
+		batch(t, l, createW)
+		batch(t, l, insertW)
 
 		// A waits in its first run until the entry of B waits for its sync.
 		held, resume := make(chan struct{}), make(chan struct{})

@@ -38,9 +38,7 @@ func TestAssertChecksTheCountOfItsStatement(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: sqlSteps(createAccounts)}); got.code != 0 {
-				t.Fatalf("ExecuteTx of CREATE TABLE = %v, want a response", got)
-			}
+			cl.execDDL(t, sqlStep(createAccounts))
 			// insert returns the step that inserts the row of accounts with
 			// the id id and the condition a.
 			insert := func(id int64, a *osmiav1.Assertion) *osmiav1.SqlStep {
@@ -90,18 +88,27 @@ func TestAssertOnAStatementWithNoCountIsAnInvalidRequest(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			for _, c := range []struct {
+			cl.execDDL(t, sqlStep("CREATE TABLE temp_t (id INT64, PRIMARY KEY (id))"))
+			for _, tc := range []struct {
+				ddl   bool
 				name  string
 				steps []*osmiav1.SqlStep
 			}{
-				{"count_eq 0 on CREATE TABLE", []*osmiav1.SqlStep{{Sql: createAccounts, Assert: countEq(0)}}},
-				{"count_max 0 on CREATE TABLE", []*osmiav1.SqlStep{{Sql: "CREATE TABLE others (id INT64, PRIMARY KEY (id))"}, {Sql: createAccounts, Assert: countMax(0)}}},
-				{"assert with no condition", []*osmiav1.SqlStep{{Sql: "CREATE TABLE others (id INT64, PRIMARY KEY (id))"}, {Sql: createAccounts, Assert: &osmiav1.Assertion{}}}},
-				{"count_eq 0 on TRUNCATE TABLE", []*osmiav1.SqlStep{{Sql: "CREATE TABLE others (id INT64, PRIMARY KEY (id))"}, {Sql: "TRUNCATE TABLE others", Assert: countEq(0)}}},
+				{true, "count_eq 0 on CREATE TABLE", []*osmiav1.SqlStep{{Sql: createAccounts, Assert: countEq(0)}}},
+				{true, "count_max 0 on CREATE TABLE", []*osmiav1.SqlStep{{Sql: "CREATE TABLE others (id INT64, PRIMARY KEY (id))"}, {Sql: createAccounts, Assert: countMax(0)}}},
+				{true, "assert with no condition", []*osmiav1.SqlStep{{Sql: "CREATE TABLE others (id INT64, PRIMARY KEY (id))"}, {Sql: createAccounts, Assert: &osmiav1.Assertion{}}}},
+				{false, "count_eq 0 on TRUNCATE TABLE", []*osmiav1.SqlStep{{Sql: "INSERT INTO temp_t (id) VALUES (1)"}, {Sql: "TRUNCATE TABLE temp_t", Assert: countEq(0)}}},
 			} {
-				got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: c.steps})
-				wantError(t, "ExecuteTx with "+c.name, got, connect.CodeInvalidArgument, "INVALID_REQUEST", map[string]string{"stepIndex": fmt.Sprint(len(c.steps) - 1)})
+				var got outcome
+				if tc.ddl {
+					res, err := cl.db.ExecuteTx(t.Context(), &osmiav1.ExecuteTxRequest{Statements: tc.steps})
+					got = record(t, "ExecuteTx", res, err)
+				} else {
+					got = cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: tc.steps})
+				}
+				wantError(t, "ExecuteTx with "+tc.name, got, connect.CodeInvalidArgument, "INVALID_REQUEST", map[string]string{"stepIndex": fmt.Sprint(len(tc.steps) - 1)})
 			}
+			cl.checkBoth(t, "SELECT * FROM temp_t", nil, []*osmiav1.Column{{Name: "id", Type: "INT64"}}, nil, false)
 			for _, table := range []string{"accounts", "others"} {
 				got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM " + table})
 				wantError(t, "Query of "+table+" after the refused batches", got, connect.CodeNotFound, "OBJECT_NOT_FOUND", map[string]string{"objectType": "table", "objectName": "public." + table})
@@ -124,19 +131,19 @@ func TestAssertOnAStatementThatFailsGivesTheErrorOfTheStatement(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t, sqlStep(createAccounts))
 			const insert = "INSERT INTO accounts (id, owner, active) VALUES (1, '" + markerSQLLiteral + "', NULL)"
-			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: sqlSteps(createAccounts, insert)}); got.code != 0 {
-				t.Fatalf("ExecuteTx of CREATE TABLE and INSERT = %v, want a response", got)
-			}
+			const extraInsert = "INSERT INTO accounts (id, owner, active) VALUES (2, '" + markerSQLLiteral + "', NULL)"
+			cl.batch(t, sqlStep(insert))
 			const createOthers = "CREATE TABLE others (id INT64, PRIMARY KEY (id))"
-			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "table", "objectName": "public.accounts"}},
+			cl.execDDLFails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "table", "objectName": "public.accounts"}},
 				sqlStep(createOthers),
 				&osmiav1.SqlStep{Sql: createAccounts, Assert: countEq(0)})
 			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.accounts", "constraint": "_pkey"}},
-				sqlStep(createOthers),
+				sqlStep(extraInsert),
 				&osmiav1.SqlStep{Sql: insert, Assert: countEq(1)})
 			cl.fails(t, missingTable("gone"),
-				sqlStep(createOthers),
+				sqlStep(extraInsert),
 				&osmiav1.SqlStep{Sql: "SELECT * FROM gone", Assert: countMax(0)})
 			got, rows := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM accounts"})
 			if got.code != 0 || len(rows.GetRows()) != 1 {

@@ -21,9 +21,8 @@ func TestAnInsertNamesTheColumnsThatItWrites(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
-				sqlStep("CREATE TABLE notes (id INT64, body STRING, PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
+			cl.execDDL(t, sqlStep("CREATE TABLE notes (id INT64, body STRING, PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO notes (id, body) VALUES (1, 'a')"))
 			for _, tc := range []struct {
 				sql string
 				at  int

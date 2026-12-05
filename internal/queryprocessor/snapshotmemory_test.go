@@ -20,7 +20,8 @@ func TestASnapshotStaysInTheMemoryOfTheLeader(t *testing.T) {
 	disk := vfs.NewRecording(vfs.NewMem())
 	e := openLife(t, disk)
 	l := e.start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"), step("INSERT INTO t (id, name, ok) VALUES (2, 'b', TRUE)"))
+	batch(t, l, step(createT))
+	batch(t, l, step("INSERT INTO t (id, name, ok) VALUES (1, 'a', NULL)"), step("INSERT INTO t (id, name, ok) VALUES (2, 'b', TRUE)"))
 	want := [][]types.Value{
 		row(i64(1), str("a"), types.Null()),
 		row(i64(2), str("b"), types.BoolValue(true)),

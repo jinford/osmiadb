@@ -31,7 +31,12 @@ func (b *binder) bindExplain(e *syntax.Explain) (Statement, error) {
 		//msgcheck:allow the names of the kind and of its class are constants of the list of the statements, such as CREATE TABLE and DDL
 		return nil, dberr.New(reasons.InvalidRequest, "EXPLAIN takes no "+kind.Name()+", which is a statement of the class "+kind.Class().Title())
 	}
+	prevQuery := b.query
+	if !kind.Class().Sends(statements.RpcQuery) {
+		b.query = false
+	}
 	s, err := b.statement(e.Statement)
+	b.query = prevQuery
 	if err != nil {
 		return nil, err
 	}

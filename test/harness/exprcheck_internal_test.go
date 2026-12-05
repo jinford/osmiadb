@@ -12,7 +12,8 @@ import (
 
 // The operations of exprScriptRequests, by their numbers in the history.
 const (
-	exprOpSetup = iota
+	exprOpDDL = iota
+	exprOpSetup
 	exprOpRead
 	exprOpUpdate
 	exprOpDivision
@@ -24,7 +25,7 @@ const (
 
 // exprScriptOutcomes are the outcomes of the operations of
 // exprScriptRequests.
-var exprScriptOutcomes = []Outcome{OK, OK, OK, Fail, OK, OK, OK, OK}
+var exprScriptOutcomes = []Outcome{OK, OK, OK, OK, Fail, OK, OK, OK, OK}
 
 // exprScriptRequests are requests with expressions that one worker sends
 // one after the other: reads of expressions of the columns of exTable, a
@@ -46,10 +47,12 @@ func exprScriptRequests() []txOp {
 	}
 	read := "SELECT k, i * 2, d / 3, x.st.z.v, m['a'], json_value(j, '$.a[1].b'), CASE WHEN i > 0 THEN d ELSE 0 END FROM ex AS x ORDER BY k"
 	return []txOp{
+		exprOpDDL: {
+			method: MethodExecuteTx,
+			steps:  []Step{{SQL: createMarkerTable}, {SQL: createExTable}, {SQL: createGenTable}},
+			key:    ddlMarkerKey(10),
+		},
 		exprOpSetup: batch(
-			Step{SQL: createMarkerTable},
-			Step{SQL: createExTable},
-			Step{SQL: createGenTable},
 			Step{SQL: "INSERT INTO ex (k, i, d, a, m, st, j) VALUES (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?)", Params: slices.Concat(row(0, 7, "2.5"), row(3, 0, "-1.0001"))},
 			markerStep(1),
 		),
@@ -118,7 +121,7 @@ func TestCheckTransactionsReportsAReadOfAnotherComputedValue(t *testing.T) {
 	}
 	// The quotient rounded half to even, and not half away from 0.
 	ops = withResult(ops, exprOpRead, 0, 2, DecimalValue("0.833333334"))
-	checkReports(t, ops, commits, "TX-4", "the reads of operation 1 see no committed state")
+	checkReports(t, ops, commits, "TX-4", "the reads of operation 2 see no committed state")
 }
 
 // An entry that writes another value than the expressions of its statements
@@ -146,7 +149,7 @@ func TestCheckTransactionsReportsAnEntryWithAnotherComputedValue(t *testing.T) {
 		}
 		return mutations
 	})
-	checkReports(t, ops, commits, "TX-3", "operation 2", `writes the row [{"int64":0}]`, `{"int64":9}`, `{"int64":8}`)
+	checkReports(t, ops, commits, "TX-3", "operation 3", `writes the row [{"int64":0}]`, `{"int64":9}`, `{"int64":8}`)
 }
 
 // An error with a reason that the statements give on no state that the
@@ -157,7 +160,7 @@ func TestCheckTransactionsReportsAnErrorThatNoStateGives(t *testing.T) {
 	op := ops[exprOpDivision]
 	op.Reason = "VALUE_OUT_OF_RANGE"
 	ops[exprOpDivision] = op
-	checkReports(t, ops, commits, "TX-4", "operation 3 failed with VALUE_OUT_OF_RANGE", "they can give DIVISION_BY_ZERO")
+	checkReports(t, ops, commits, "TX-4", "operation 4 failed with VALUE_OUT_OF_RANGE", "they can give DIVISION_BY_ZERO")
 }
 
 // A value of uuidv7() that is not greater than a value of a request that
@@ -165,7 +168,7 @@ func TestCheckTransactionsReportsAnErrorThatNoStateGives(t *testing.T) {
 func TestCheckTransactionsReportsAUUIDv7ThatDoesNotGrow(t *testing.T) {
 	ops, commits, _ := exprScriptRun(t)
 	ops = withResult(ops, exprOpIDQuery, 0, 0, UUIDValue("00000000-0000-7000-8000-000000000000"))
-	checkReports(t, ops, commits, "", "operation 5 started after operation 4 ended", "the values of uuidv7() grow in the order of their generation")
+	checkReports(t, ops, commits, "", "operation 6 started after operation 5 ended", "the values of uuidv7() grow in the order of their generation")
 }
 
 // A request whose outcome is unknown can run after the client gave up on it.
@@ -198,7 +201,7 @@ func TestCheckTransactionsReportsAUUIDOfAnotherVersion(t *testing.T) {
 	}
 	u[6] = u[6]&0x0f | 0x40
 	ops = withResult(ops, exprOpIDQuery, 0, 0, UUIDValue(u.String()))
-	checkReports(t, ops, commits, "", "operation 5 got the value", "which is not a UUID of the version 7")
+	checkReports(t, ops, commits, "", "operation 6 got the value", "which is not a UUID of the version 7")
 }
 
 // A NOW() before the NOW() and the commit time of a request that ended
@@ -206,7 +209,7 @@ func TestCheckTransactionsReportsAUUIDOfAnotherVersion(t *testing.T) {
 func TestCheckTransactionsReportsANowThatGoesBack(t *testing.T) {
 	ops, commits, _ := exprScriptRun(t)
 	ops = withResult(ops, exprOpIDQuery, 0, 1, TimestampValue(0, 0))
-	checkReports(t, ops, commits, "TX-7", "operation 5 started after operation 4 ended", "the time of the leader does not go back")
+	checkReports(t, ops, commits, "TX-7", "operation 6 started after operation 5 ended", "the time of the leader does not go back")
 }
 
 // A transaction writes one value of NOW(), which is not later than its
@@ -241,6 +244,6 @@ func TestCheckTransactionsReportsAnotherNowInOneTransaction(t *testing.T) {
 		}
 		return mutations
 	})
-	checkReports(t, ops, commits, "TX-7", "the transaction of operation 4", "which is the same in one transaction")
-	checkReports(t, ops, commits, "TX-7", "the transaction of operation 4 wrote the value", "which is after its commit time")
+	checkReports(t, ops, commits, "TX-7", "the transaction of operation 5", "which is the same in one transaction")
+	checkReports(t, ops, commits, "TX-7", "the transaction of operation 5 wrote the value", "which is after its commit time")
 }

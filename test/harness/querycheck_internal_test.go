@@ -8,7 +8,8 @@ import (
 
 // The operations of queryRequests, by their numbers in the history.
 const (
-	qSetup = iota
+	qDDL = iota
+	qSetup
 	qPaired
 	qMissing
 	qReads
@@ -63,7 +64,12 @@ func queryRequests() []txOp {
 	}
 	batch := func(steps ...Step) txOp { return txOp{method: MethodExecuteTx, steps: steps} }
 	return []txOp{
-		qSetup: batch(Step{SQL: createMarkerTable}, Step{SQL: createData("t0", false)}, Step{SQL: createData("t1", false)},
+		qDDL: {
+			method: MethodExecuteTx,
+			steps:  []Step{{SQL: createMarkerTable}, {SQL: createData("t0", false)}, {SQL: createData("t1", false)}},
+			key:    ddlMarkerKey(10),
+		},
+		qSetup: batch(
 			insert("t0", row(1, "a", NullValue(), 100), row(2, "b", BoolValue(true), 100), row(3, "c", BoolValue(false), 90)),
 			insert("t1", row(1, "x", BoolValue(true), 100), row(2, "y", NullValue(), 120), row(4, "z", BoolValue(false), 100)),
 			markerStep(1)),
@@ -188,13 +194,13 @@ func TestCheckTransactionsReportsAReadOfTwoTablesWithRowsOfNoState(t *testing.T)
 	ops, commits, _ := queryScript(t)
 	i := Int64Value
 	ops = withRows(ops, qPaired, 0, rowOf(i(1), i(100), i(1), i(100)), rowOf(i(2), i(100), i(2), i(100)))
-	checkReports(t, ops, commits, "TX-4", "the reads of operation 1 see no committed state", "rows of a query of t0, t1")
+	checkReports(t, ops, commits, "TX-4", "the reads of operation 2 see no committed state", "rows of a query of t0, t1")
 }
 
 func TestCheckTransactionsReportsAReadWithoutItsRowOfNoMatch(t *testing.T) {
 	ops, commits, _ := queryScript(t)
 	ops = withRows(ops, qMissing, 0, ops[qMissing].Response.Results[0].Rows[:2]...)
-	checkReports(t, ops, commits, "TX-4", "the reads of operation 2 see no committed state")
+	checkReports(t, ops, commits, "TX-4", "the reads of operation 3 see no committed state")
 }
 
 func TestCheckTransactionsReportsQueriesOfABatchWithRowsOfNoState(t *testing.T) {
@@ -223,7 +229,7 @@ func TestCheckTransactionsReportsQueriesOfABatchWithRowsOfNoState(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			ops, commits, _ := queryScript(t)
 			ops = withRows(ops, qReads, tc.step, tc.rows...)
-			checkReports(t, ops, commits, "TX-4", "the reads of operation 3 see no committed state")
+			checkReports(t, ops, commits, "TX-4", "the reads of operation 4 see no committed state")
 		})
 	}
 }
@@ -256,7 +262,7 @@ func TestCheckTransactionsReportsALimitWithoutOrderByWithARowOfNoState(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			ops, commits, _ := queryScript(t)
 			ops = withRows(ops, qLimit, 0, tc.rows...)
-			checkReports(t, ops, commits, "TX-4", "the reads of operation 4 see no committed state")
+			checkReports(t, ops, commits, "TX-4", "the reads of operation 5 see no committed state")
 		})
 	}
 }
@@ -264,28 +270,28 @@ func TestCheckTransactionsReportsALimitWithoutOrderByWithARowOfNoState(t *testin
 func TestCheckSerialReportsALimitWithoutOrderByWithAnotherNumberOfRows(t *testing.T) {
 	ops, commits, state := queryScript(t)
 	ops = withRows(ops, qReads, qReadLimit, ops[qReads].Response.Results[qReadLimit].Rows[:1]...)
-	serialReports(t, ops, commits, state, "the transaction of operation 3, which only reads", "gives 1 rows for statement 6, with LIMIT and without ORDER BY, and 2 in the serial run")
+	serialReports(t, ops, commits, state, "the transaction of operation 4, which only reads", "gives 1 rows for statement 6, with LIMIT and without ORDER BY, and 2 in the serial run")
 }
 
 func TestCheckTransactionsReportsALimitWithOrderByWithAnotherRow(t *testing.T) {
 	ops, commits, _ := queryScript(t)
 	i := Int64Value
 	ops = withRows(ops, qOrder, 0, rowOf(i(3), NullValue()), rowOf(i(2), i(120)))
-	checkReports(t, ops, commits, "TX-4", "the reads of operation 5 see no committed state")
+	checkReports(t, ops, commits, "TX-4", "the reads of operation 6 see no committed state")
 }
 
 func TestCheckTransactionsReportsALimitWithOrderByOutOfItsOrder(t *testing.T) {
 	ops, commits, _ := queryScript(t)
 	rows := ops[qOrder].Response.Results[0].Rows
 	ops = withRows(ops, qOrder, 0, rows[1], rows[0])
-	checkReports(t, ops, commits, "TX-3", "statement 0 of operation 5 returned its rows out of the order of its ORDER BY")
+	checkReports(t, ops, commits, "TX-3", "statement 0 of operation 6 returned its rows out of the order of its ORDER BY")
 }
 
 func TestCheckTransactionsReportsAReadOfACommittedBatchWithOtherRows(t *testing.T) {
 	ops, commits, _ := queryScript(t)
 	rows := ops[qReadWrite].Response.Results[0].Rows
 	ops = withRows(ops, qReadWrite, 0, rows[:len(rows)-1]...)
-	checkReports(t, ops, commits, "TX-3", "operation 6", "has its read 0, which returned other rows than the state before the entry has")
+	checkReports(t, ops, commits, "TX-3", "operation 7", "has its read 0, which returned other rows than the state before the entry has")
 }
 
 func TestCheckTransactionsReportsOtherRowsOfReturning(t *testing.T) {
@@ -296,9 +302,9 @@ func TestCheckTransactionsReportsOtherRowsOfReturning(t *testing.T) {
 		rows     [][]Value
 		words    string
 	}{
-		{"of an UPDATE", qReadWrite, 1, [][]Value{rowOf(i(2), i(100), StringValue("m2"))}, "operation 6"},
-		{"of INSERT ... SELECT", qInsertSelect, 0, [][]Value{rowOf(i(11), StringValue("m3"), NullValue(), i(100))}, "operation 7"},
-		{"of a DELETE", qTransaction, 2, nil, "operation 8"},
+		{"of an UPDATE", qReadWrite, 1, [][]Value{rowOf(i(2), i(100), StringValue("m2"))}, "operation 7"},
+		{"of INSERT ... SELECT", qInsertSelect, 0, [][]Value{rowOf(i(11), StringValue("m3"), NullValue(), i(100))}, "operation 8"},
+		{"of a DELETE", qTransaction, 2, nil, "operation 9"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ops, commits, _ := queryScript(t)
@@ -321,7 +327,7 @@ func TestCheckTransactionsReportsAnInsertSelectThatWritesOtherRows(t *testing.T)
 	req.Steps[0].Params = params
 	op.Request = &req
 	ops[qInsertSelect] = op
-	checkReports(t, ops, commits, "TX-2", "operation 7", "which no statement of the batch writes")
+	checkReports(t, ops, commits, "TX-2", "operation 8", "which no statement of the batch writes")
 }
 
 // An UPDATE whose EXISTS finds no row writes nothing in the model, and the
@@ -337,7 +343,7 @@ func TestCheckTransactionsReportsAnUpdateWhoseSubqueryFindsOtherRows(t *testing.
 	req.Steps[1].Params = params
 	op.Request = &req
 	ops[qReadWrite] = op
-	checkReports(t, ops, commits, "TX-2", "operation 6", "which no statement of the batch writes")
+	checkReports(t, ops, commits, "TX-2", "operation 7", "which no statement of the batch writes")
 }
 
 // tenantQueryRequests are requests with queries without a tenant ID of the
@@ -350,12 +356,29 @@ func tenantQueryRequests() []txOp {
 	step := func(sql string) Step { return Step{SQL: sql} }
 	query := func(sql string) txOp { return txOp{method: MethodQuery, steps: []Step{step(sql)}} }
 	return []txOp{
-		{method: MethodExecuteTx, steps: []Step{
-			step(createMarkerTable), step(createData("tn0", false)), step(createData("tn1", false)),
-			step("INSERT INTO tn0 (g, k, w, b, n) VALUES ('ta', 1, 'a', NULL, 1), ('tb', 1, 'b', NULL, 2)"),
-			step("INSERT INTO tn1 (g, k, w, b, n) VALUES ('ta', 1, 'x', NULL, 3), ('tb', 2, 'y', NULL, 4)"),
-			markerStep(1),
-		}},
+		{
+			method: MethodExecuteTx,
+			steps:  []Step{step(createMarkerTable), step(createTenantMarkerTable), step(createData("tn0", false)), step(createData("tn1", false))},
+			key:    ddlMarkerKey(1),
+		},
+		{
+			method: MethodExecuteTx,
+			tenant: "ta",
+			steps: []Step{
+				step("INSERT INTO tn0 (k, w, b, n) VALUES (1, 'a', NULL, 1)"),
+				step("INSERT INTO tn1 (k, w, b, n) VALUES (1, 'x', NULL, 3)"),
+				markerStepIn("ta", 2),
+			},
+		},
+		{
+			method: MethodExecuteTx,
+			tenant: "tb",
+			steps: []Step{
+				step("INSERT INTO tn0 (k, w, b, n) VALUES (1, 'b', NULL, 2)"),
+				step("INSERT INTO tn1 (k, w, b, n) VALUES (2, 'y', NULL, 4)"),
+				markerStepIn("tb", 3),
+			},
+		},
 		query("SELECT x.g, x.k AS xk, (SELECT y.n FROM tn1 AS y WHERE y.k = x.k) AS yn FROM tn0 AS x WHERE EXISTS (SELECT 1 FROM tn1 AS y WHERE y.k = x.k)"),
 		query("SELECT x.g, x.k FROM tn0 AS x WHERE x.k IN (SELECT y.k FROM tn1 AS y)"),
 		query("SELECT x.k FROM tn0 AS x UNION SELECT y.k FROM tn1 AS y"),
@@ -377,9 +400,9 @@ func TestTheChecksCompareTheKeysOfTwoTenants(t *testing.T) {
 		op   int
 		want [][]Value
 	}{
-		{1, [][]Value{rowOf(s("ta"), i(1), i(3))}},
-		{2, [][]Value{rowOf(s("ta"), i(1))}},
-		{3, [][]Value{rowOf(i(1)), rowOf(i(1)), rowOf(i(2))}},
+		{3, [][]Value{rowOf(s("ta"), i(1), i(3))}},
+		{4, [][]Value{rowOf(s("ta"), i(1))}},
+		{5, [][]Value{rowOf(i(1)), rowOf(i(1)), rowOf(i(2))}},
 	} {
 		if got, want := rowSet(ops[tc.op].Response.Results[0].Rows), rowSet(tc.want); !slices.Equal(got, want) {
 			t.Errorf("operation %d returned %v, want %v", tc.op, got, want)
@@ -388,6 +411,6 @@ func TestTheChecksCompareTheKeysOfTwoTenants(t *testing.T) {
 	if vs, err := CheckTransactions(ops, commits); err != nil || len(vs) > 0 {
 		t.Fatalf("CheckTransactions = %v, %v; want no violation", vs, err)
 	}
-	ops = withRows(ops, 1, 0, rowOf(s("ta"), i(1), i(3)), rowOf(s("tb"), i(1), i(3)))
-	checkReports(t, ops, commits, "TX-4", "the reads of operation 1 see no committed state")
+	ops = withRows(ops, 3, 0, rowOf(s("ta"), i(1), i(3)), rowOf(s("tb"), i(1), i(3)))
+	checkReports(t, ops, commits, "TX-4", "the reads of operation 3 see no committed state")
 }

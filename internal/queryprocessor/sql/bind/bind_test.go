@@ -172,31 +172,45 @@ func TestDDLOfANameThatIsUsedOrMissingBindsToNothingWithIf(t *testing.T) {
 func TestTheTenantIDOfTruncateAndPurgeIsAStringOrAnInt64(t *testing.T) {
 	tenanted := items(t)
 	tenanted.TenantColumn = 2
+	tn, err := tenant.Parse("tenant_42", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var n int
 	for _, c := range []struct {
 		sql    string
 		table  *catalog.Table
+		tn     tenant.ID
 		params []types.Type
 		want   reasons.Error
 	}{
-		{sql: "TRUNCATE TABLE t FOR TENANT 'tenant_42'", table: tenanted},
-		{sql: "TRUNCATE TABLE t FOR TENANT 42", table: tenanted},
-		{sql: "TRUNCATE TABLE t FOR TENANT ?", table: tenanted, params: []types.Type{{}}},
-		{sql: "TRUNCATE TABLE t FOR TENANT TRUE", table: tenanted, want: reasons.TypeMismatch},
-		{sql: "TRUNCATE TABLE t FOR TENANT ?", table: tenanted, params: []types.Type{types.Of(types.Bool)}, want: reasons.TypeMismatch},
-		{sql: "TRUNCATE TABLE t FOR TENANT name", table: tenanted, want: reasons.ObjectNotFound},
+		{sql: "TRUNCATE TABLE t FOR TENANT 'tenant_42'", table: tenanted, tn: tn},
+		{sql: "TRUNCATE TABLE t FOR TENANT 42", table: tenanted, tn: tn},
+		{sql: "TRUNCATE TABLE t FOR TENANT ?", table: tenanted, tn: tn, params: []types.Type{{}}},
+		{sql: "TRUNCATE TABLE t FOR TENANT TRUE", table: tenanted, tn: tn, want: reasons.TypeMismatch},
+		{sql: "TRUNCATE TABLE t FOR TENANT ?", table: tenanted, tn: tn, params: []types.Type{types.Of(types.Bool)}, want: reasons.TypeMismatch},
+		{sql: "TRUNCATE TABLE t FOR TENANT name", table: tenanted, tn: tn, want: reasons.ObjectNotFound},
 		{sql: "TRUNCATE TABLE t FOR TENANT 'tenant_42'", table: items(t), want: reasons.InvalidRequest},
-		{sql: "TRUNCATE TABLE u FOR TENANT 'tenant_42'", table: tenanted, want: reasons.ObjectNotFound},
+		{sql: "TRUNCATE TABLE t FOR TENANT 'tenant_42'", table: tenanted, want: reasons.InvalidRequest},
+		{sql: "TRUNCATE TABLE u FOR TENANT 'tenant_42'", table: tenanted, tn: tn, want: reasons.ObjectNotFound},
 		{sql: "TRUNCATE TABLE u", table: items(t), want: reasons.ObjectNotFound},
-		{sql: "PURGE TENANT 'tenant_42'", table: items(t)},
-		{sql: "PURGE TENANT 7", table: items(t)},
-		{sql: "PURGE TENANT ?", table: items(t), params: []types.Type{types.Of(types.String)}},
-		{sql: "PURGE TENANT FALSE", table: items(t), want: reasons.TypeMismatch},
+		{sql: "PURGE TENANT 'tenant_42'", table: items(t), tn: tn},
+		{sql: "PURGE TENANT 7", table: items(t), tn: tn},
+		{sql: "PURGE TENANT ?", table: items(t), tn: tn, params: []types.Type{types.Of(types.String)}},
+		{sql: "PURGE TENANT FALSE", table: items(t), tn: tn, want: reasons.TypeMismatch},
+		{sql: "PURGE TENANT 'tenant_42'", table: items(t), want: reasons.InvalidRequest},
 	} {
 		cat := oneTable{t: c.table, reads: &n}
-		s, err := bindIn(t, c.sql, cat, cat, c.params...)
+		p, perr := syntax.Parse(c.sql)
+		if perr != nil {
+			t.Fatalf("parse %q: %v", c.sql, perr)
+		}
+		s, err := Bind(p, Catalog{Uses: cat, Reads: cat}, Request{Params: c.params, Tenant: c.tn})
 		if reasonOf(err) != c.want || (err == nil) != (c.want == reasons.Error{}) {
-			t.Errorf("bind %q: %v, want the reason %v", c.sql, err, c.want)
+			t.Errorf("bind %q (tenant %q): %v, want the reason %v", c.sql, c.tn, err, c.want)
+			continue
+		}
+		if err != nil {
 			continue
 		}
 		switch s := s.(type) {
@@ -208,6 +222,107 @@ func TestTheTenantIDOfTruncateAndPurgeIsAStringOrAnInt64(t *testing.T) {
 			if s.Tenant == nil {
 				t.Errorf("bind %q has no tenant ID", c.sql)
 			}
+		}
+	}
+}
+
+// Single-shard boundaries in bind reject:
+// - tenant transactions and queries accessing shared tables,
+// - no-tenant transactions accessing TENANT BY tables, system.table_tenants,
+//   or PURGE TENANT,
+// - EXPLAIN of DML on TENANT BY tables in no-tenant queries.
+// No-tenant Query reads of TENANT BY tables and system.table_tenants bind.
+func TestSingleShardTableAndViewBoundaries(t *testing.T) {
+	shared := items(t)
+	tenanted := catalog.NewTable(8)
+	for _, c := range []catalog.Column{{Name: "tn", Type: types.Of(types.String)}, {Name: "id", Type: types.Of(types.Int64)}} {
+		if _, err := tenanted.AddColumn(c.Name, c.Type); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tenanted.SetPrimaryKey("_pkey", []catalog.ColumnID{2}); err != nil {
+		t.Fatal(err)
+	}
+	tenanted.TenantColumn = 1
+	cat := tables{"shared": shared, "tn": tenanted}
+	tn, err := tenant.Parse("a", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bindReq := func(sql string, req Request) reasons.Error {
+		p, perr := syntax.Parse(sql)
+		if perr != nil {
+			t.Fatalf("parse %q: %v", sql, perr)
+		}
+		_, err := Bind(p, Catalog{Uses: cat, Reads: cat}, req)
+		return reasonOf(err)
+	}
+
+	for _, sql := range []string{
+		"SELECT * FROM shared",
+		"SELECT * FROM tn WHERE id IN (SELECT id FROM shared)",
+		"WITH s AS (SELECT id FROM shared) SELECT * FROM s",
+		"INSERT INTO shared (id, name) VALUES (1, 'a')",
+		"INSERT INTO tn (id) SELECT id FROM shared",
+		"UPDATE shared SET name = 'b' WHERE id = 1",
+		"DELETE FROM shared WHERE id = 1",
+		"TRUNCATE TABLE shared",
+		"EXPLAIN SELECT * FROM shared",
+		"EXPLAIN INSERT INTO shared (id, name) VALUES (1, 'a')",
+		"SELECT last_insert_value(shared.id)",
+	} {
+		for _, query := range []bool{false, true} {
+			if got := bindReq(sql, Request{Tenant: tn, Query: query}); got != reasons.InvalidRequest {
+				t.Errorf("tenant bind %q (query=%v): reason %v, want INVALID_REQUEST", sql, query, got)
+			}
+		}
+	}
+
+	for _, sql := range []string{
+		"SELECT * FROM tn",
+		"SELECT * FROM system.table_tenants",
+		"SELECT * FROM shared WHERE id IN (SELECT id FROM tn)",
+		"WITH x AS (SELECT id FROM tn) SELECT * FROM x",
+		"INSERT INTO tn (tn, id) VALUES ('a', 1)",
+		"INSERT INTO shared (id, name) SELECT id, tn FROM tn",
+		"UPDATE tn SET id = 2 WHERE id = 1",
+		"DELETE FROM tn WHERE id = 1",
+		"TRUNCATE TABLE tn",
+		"TRUNCATE TABLE tn FOR TENANT 'a'",
+		"PURGE TENANT 'a'",
+		"EXPLAIN SELECT * FROM tn",
+		"EXPLAIN SELECT * FROM system.table_tenants",
+		"EXPLAIN INSERT INTO tn (tn, id) VALUES ('a', 1)",
+		"SELECT last_insert_value(tn.id)",
+	} {
+		if got := bindReq(sql, Request{Query: false}); got != reasons.InvalidRequest {
+			t.Errorf("no-tenant tx bind %q: reason %v, want INVALID_REQUEST", sql, got)
+		}
+	}
+
+	for _, sql := range []string{
+		"SELECT * FROM tn",
+		"SELECT * FROM system.table_tenants",
+		"SELECT * FROM shared WHERE id IN (SELECT id FROM tn)",
+		"EXPLAIN SELECT * FROM tn",
+		"EXPLAIN SELECT * FROM system.table_tenants",
+	} {
+		if got := bindReq(sql, Request{Query: true}); got != (reasons.Error{}) {
+			t.Errorf("no-tenant Query bind %q: reason %v, want success", sql, got)
+		}
+	}
+
+	for _, sql := range []string{
+		"EXPLAIN INSERT INTO tn (tn, id) VALUES ('a', 1)",
+		"EXPLAIN INSERT INTO shared (id, name) SELECT id, tn FROM tn",
+		"EXPLAIN UPDATE tn SET id = 2",
+		"EXPLAIN DELETE FROM tn",
+		"EXPLAIN TRUNCATE TABLE tn",
+		"EXPLAIN PURGE TENANT 'a'",
+	} {
+		if got := bindReq(sql, Request{Query: true}); got != reasons.InvalidRequest {
+			t.Errorf("no-tenant Query bind %q: reason %v, want INVALID_REQUEST", sql, got)
 		}
 	}
 }

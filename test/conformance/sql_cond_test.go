@@ -62,10 +62,8 @@ func TestConditionalExpressionsGiveTheirValues(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
-				sqlStep("CREATE TABLE conds (id INT64, n Nullable(INT64), u UINT64, d Nullable(DATE), s Nullable(STRING), PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO conds (id, n, u, d, s) VALUES (1, 1, 10, DATE '2026-01-15', 'a'), (2, NULL, 20, NULL, NULL), (3, 3, 30, NULL, 'b')"),
-			)
+			cl.execDDL(t, sqlStep("CREATE TABLE conds (id INT64, n Nullable(INT64), u UINT64, d Nullable(DATE), s Nullable(STRING), PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO conds (id, n, u, d, s) VALUES (1, 1, 10, DATE '2026-01-15', 'a'), (2, NULL, 20, NULL, NULL), (3, 3, 30, NULL, 'b')"))
 			i, u, str, null := int64Value, uint64Value, stringValue, nullValue()
 			cl.checkItems(t, " FROM conds ORDER BY id", nil, []selectCase{
 				{"CASE WHEN n = 1 THEN 'one' WHEN n > 1 THEN 'many' END", "Nullable(STRING)", []*osmiav1.Value{str("one"), null, str("many")}},
@@ -151,10 +149,8 @@ func TestPredicatesAndConcatenationGiveTheirValues(t *testing.T) {
 				{"NULL || X'01'", "Nullable(BYTES)", null},
 			})
 			// The same operators on the values of columns and parameters.
-			cl.batch(t,
-				sqlStep("CREATE TABLE preds (id INT64, n Nullable(INT64), s STRING, PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO preds (id, n, s) VALUES (1, 1, 'x_1'), (2, NULL, 'y%2'), (3, 3, 'x%3')"),
-			)
+			cl.execDDL(t, sqlStep("CREATE TABLE preds (id INT64, n Nullable(INT64), s STRING, PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO preds (id, n, s) VALUES (1, 1, 'x_1'), (2, NULL, 'y%2'), (3, 3, 'x%3')"))
 			b := boolValue
 			cl.checkItems(t, " FROM preds ORDER BY id", []*osmiav1.Value{int64Value(3), stringValue("x"), stringValue("\\")}, []selectCase{
 				{"n BETWEEN 1 AND ?", nullableBool, []*osmiav1.Value{b(true), nullValue(), b(true)}},
@@ -188,7 +184,8 @@ func TestPredicatesAndConditionalsRefuseWrongOperands(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createItems), sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', NULL)"))
+			cl.execDDL(t, sqlStep(createItems))
+			cl.batch(t, sqlStep("INSERT INTO items (id, name, qty) VALUES (1, 'a', NULL)"))
 			for _, cs := range []struct {
 				sql, reason string
 				// at is the text at sqlOffset: its last occurrence in the
@@ -249,10 +246,8 @@ func TestAnExpressionThatIsNotEvaluatedCausesNoError(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t,
-				sqlStep("CREATE TABLE ev (id INT64, x INT64, n Nullable(INT64), PRIMARY KEY (id))"),
-				sqlStep("INSERT INTO ev (id, x, n) VALUES (1, 1, 5), (2, 0, NULL), (3, -1, NULL)"),
-			)
+			cl.execDDL(t, sqlStep("CREATE TABLE ev (id INT64, x INT64, n Nullable(INT64), PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("INSERT INTO ev (id, x, n) VALUES (1, 1, 5), (2, 0, NULL), (3, -1, NULL)"))
 			const f = "9223372036854775807 + x"
 			const overflow = "9223372036854775807 + 1"
 			i, b := int64Value, boolValue
@@ -330,7 +325,8 @@ func TestAConcatenationOverTheComputedValueLimitFails(t *testing.T) {
 			body := strings.Repeat("a", half)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createBlobs), sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(body)))
+			cl.execDDL(t, sqlStep(createBlobs))
+			cl.batch(t, sqlStep("INSERT INTO blobs (id, body) VALUES (1, ?)", stringValue(body)))
 			ok := []*osmiav1.Column{{Name: "ok", Type: "BOOL"}}
 			for _, sql := range []string{
 				"SELECT body || body IS NOT NULL AS ok FROM blobs",
@@ -367,13 +363,11 @@ func TestBetweenNarrowsTheRangeThatABatchReads(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			if got := cl.executeTx(t, sqlBatch(
-				"CREATE TABLE t (id INT64, PRIMARY KEY (id))",
-				"CREATE TABLE u (id INT64, PRIMARY KEY (id))",
-				"INSERT INTO t (id) VALUES (10)",
-			)); got.code != 0 {
-				t.Fatalf("the batch that creates the tables = %v, want its results", got)
-			}
+			cl.execDDL(t,
+				sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"),
+				sqlStep("CREATE TABLE u (id INT64, PRIMARY KEY (id))"),
+			)
+			cl.batch(t, sqlStep("INSERT INTO t (id) VALUES (10)"))
 			conflicts := 0.0
 			for _, cc := range []struct {
 				insert   int64

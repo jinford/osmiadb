@@ -122,7 +122,7 @@ const (
 func TestARecordedKeyReplaysTheFirstResponseOfTheSameRequest(t *testing.T) {
 	metrics := newRecordedMetrics()
 	l := startWith(t, metrics)
-	batch(t, l, step(createIDs))
+	batch(t, l, step(createIDs), step("CREATE TABLE u (tn STRING, id INT64, PRIMARY KEY (id)) TENANT BY tn"))
 	first := &keyedRun{key: "order-1", hash: 1, response: "first"}
 	first.ran(t, l, step(insert1))
 
@@ -140,9 +140,9 @@ func TestARecordedKeyReplaysTheFirstResponseOfTheSameRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	ofTenant := &keyedRun{tn: tenantA, key: "order-1", hash: 1, response: "tenant"}
-	ofTenant.ran(t, l, step(insert2))
-	if n := count(t, l); n != 2 {
-		t.Fatalf("after the batch of another tenant ID, t has %d rows, want 2", n)
+	ofTenant.ran(t, l, step("INSERT INTO u (id) VALUES (2)"))
+	if n := len(query(t, l, "SELECT id FROM u").Rows); n != 1 {
+		t.Fatalf("after the batch of another tenant ID, u has %d rows, want 1", n)
 	}
 	if again.responses != 0 || other.responses != 0 {
 		t.Errorf("the batches that did not run asked for their responses %d and %d times, want 0", again.responses, other.responses)
@@ -176,7 +176,8 @@ func TestTheRecordHoldsTheLeaderTimeOfItsEntry(t *testing.T) {
 func TestAKeyedBatchThatFailsRecordsNothing(t *testing.T) {
 	e := newEnv(t, true)
 	l := e.start(t, &fixedClock{t0})
-	batch(t, l, step(createIDs), step(insert1))
+	batch(t, l, step(createIDs))
+	batch(t, l, step(insert1))
 	k := &keyedRun{key: "k", hash: 1, response: "r"}
 	_, err := k.send(t, l, step(insert1))
 	wantReason(t, "a keyed batch that inserts a row that exists", err, reasons.UniqueViolation)

@@ -53,8 +53,8 @@ func TestJSONReadsTheValueAtAPath(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createJSONDocs),
-				sqlStep("INSERT INTO jdocs (id, doc, p) VALUES (1, ?, '$.a.b[1].c'), (2, NULL, NULL)", jsonValue(jsonDoc)))
+			cl.execDDL(t, sqlStep(createJSONDocs))
+			cl.batch(t, sqlStep("INSERT INTO jdocs (id, doc, p) VALUES (1, ?, '$.a.b[1].c'), (2, NULL, NULL)", jsonValue(jsonDoc)))
 			yes, no, null := boolValue(true), boolValue(false), nullValue()
 			const (
 				nJSON   = "Nullable(JSON)"
@@ -159,8 +159,8 @@ func TestJSONBuildsAndChangesDocuments(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createJSONDocs),
-				sqlStep("INSERT INTO jdocs (id, doc, p) VALUES (1, ?, NULL), (2, NULL, NULL)", jsonValue(`{"items":[{"n":1,"sku":"x"},{"sku":"y"}]}`)))
+			cl.execDDL(t, sqlStep(createJSONDocs))
+			cl.batch(t, sqlStep("INSERT INTO jdocs (id, doc, p) VALUES (1, ?, NULL), (2, NULL, NULL)", jsonValue(`{"items":[{"n":1,"sku":"x"},{"sku":"y"}]}`)))
 			yes, no, null := boolValue(true), boolValue(false), nullValue()
 			checkJSONItems(t, cl, "", nil, []jsonItem{
 				// json_object puts the keys in their order, and a NULL value
@@ -244,7 +244,8 @@ func TestJSONErrors(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createJSONDocs), sqlStep(`INSERT INTO jdocs (id, doc, p) VALUES (1, '{"a":[1]}', NULL)`))
+			cl.execDDL(t, sqlStep(createJSONDocs))
+			cl.batch(t, sqlStep(`INSERT INTO jdocs (id, doc, p) VALUES (1, '{"a":[1]}', NULL)`))
 			update := sqlStep("UPDATE jdocs SET p = 'changed'")
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
 			for _, path := range []string{

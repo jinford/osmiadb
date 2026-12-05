@@ -51,8 +51,8 @@ func TestAUniqueConstraintKeepsItsColumnsUnique(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
+			cl.execDDL(t, sqlStep(createUniqueMembers))
 			cl.batch(t,
-				sqlStep(createUniqueMembers),
 				sqlStep("INSERT INTO members (id, email, org, n) VALUES (1, 'a', 'o', 1), (2, NULL, 'o', 2), (3, NULL, 'o', 3)"),
 			)
 			email := wantUniqueViolation("public.members", "_email_key")
@@ -108,13 +108,13 @@ func TestAUniqueConstraintHoldsInEachTenant(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE accounts (tenant_id STRING, id INT64, email STRING, PRIMARY KEY (id), UNIQUE (email)) TENANT BY tenant_id"))
+			cl.execDDL(t, sqlStep("CREATE TABLE accounts (tenant_id STRING, id INT64, email STRING, PRIMARY KEY (id), UNIQUE (email)) TENANT BY tenant_id"))
 			cl.batchIn(t, "t1", sqlStep("INSERT INTO accounts (tenant_id, id, email) VALUES ('t1', 1, 'a')"))
 			cl.batchIn(t, "t2", sqlStep("INSERT INTO accounts (tenant_id, id, email) VALUES ('t2', 2, 'a')"))
 			cl.failsIn(t, "t1", wantUniqueViolation("public.accounts", "_email_key"), sqlStep("INSERT INTO accounts (tenant_id, id, email) VALUES ('t1', 3, 'a')"))
 			cl.batchIn(t, "t1", sqlStep("UPDATE accounts SET email = 'b'"), sqlStep("INSERT INTO accounts (tenant_id, id, email) VALUES ('t1', 3, 'a')"))
 			columns := []*osmiav1.Column{{Name: "tenant_id", Type: "STRING"}, {Name: "id", Type: "INT64"}, {Name: "email", Type: "STRING"}}
-			cl.checkBoth(t, "SELECT * FROM accounts", nil, columns, []*osmiav1.Row{
+			cl.checkQueryIn(t, "", "SELECT * FROM accounts", columns, []*osmiav1.Row{
 				values(stringValue("t1"), int64Value(1), stringValue("b")),
 				values(stringValue("t2"), int64Value(2), stringValue("a")),
 				values(stringValue("t1"), int64Value(3), stringValue("a")),
@@ -142,15 +142,18 @@ func TestCreateTableNamesAndChecksItsUniqueConstraints(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			// The name of UNIQUE (a_b) is _a_b_key, so UNIQUE (a, b) gets
 			// _a_b_key1. A row that breaks only (a, b) shows its name.
-			cl.batch(t, sqlStep("CREATE TABLE ordered (id INT64, a INT64, b INT64, a_b INT64, PRIMARY KEY (id), UNIQUE (a_b), UNIQUE (a, b))"), sqlStep("INSERT INTO ordered (id, a, b, a_b) VALUES (1, 1, 2, 1)"))
+			cl.execDDL(t, sqlStep("CREATE TABLE ordered (id INT64, a INT64, b INT64, a_b INT64, PRIMARY KEY (id), UNIQUE (a_b), UNIQUE (a, b))"))
+			cl.batch(t, sqlStep("INSERT INTO ordered (id, a, b, a_b) VALUES (1, 1, 2, 1)"))
 			cl.fails(t, wantUniqueViolation("public.ordered", "_a_b_key1"), sqlStep("INSERT INTO ordered (id, a, b, a_b) VALUES (2, 1, 2, 2)"))
-			cl.batch(t, sqlStep("CREATE TABLE reversed (id INT64, a INT64, b INT64, PRIMARY KEY (id), UNIQUE (b, a))"), sqlStep("INSERT INTO reversed (id, a, b) VALUES (1, 1, 2)"))
+			cl.execDDL(t, sqlStep("CREATE TABLE reversed (id INT64, a INT64, b INT64, PRIMARY KEY (id), UNIQUE (b, a))"))
+			cl.batch(t, sqlStep("INSERT INTO reversed (id, a, b) VALUES (1, 1, 2)"))
 			cl.fails(t, wantUniqueViolation("public.reversed", "_b_a_key"), sqlStep("INSERT INTO reversed (id, a, b) VALUES (2, 1, 2)"))
 
 			// The name _<58 letters>_key has 63 bytes, and a second
 			// constraint on the column would be _<58 letters>_key1.
 			long := strings.Repeat("c", 58)
-			cl.batch(t, sqlStep(fmt.Sprintf("CREATE TABLE edge (id INT64, %s INT64, PRIMARY KEY (id), UNIQUE (%s))", long, long)), sqlStep("INSERT INTO edge (id, "+long+") VALUES (1, 1)"))
+			cl.execDDL(t, sqlStep(fmt.Sprintf("CREATE TABLE edge (id INT64, %s INT64, PRIMARY KEY (id), UNIQUE (%s))", long, long)))
+			cl.batch(t, sqlStep("INSERT INTO edge (id, "+long+") VALUES (1, 1)"))
 			cl.fails(t, wantUniqueViolation("public.edge", "_"+long+"_key"), sqlStep("INSERT INTO edge (id, "+long+") VALUES (2, 1)"))
 
 			invalidValue := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
@@ -172,13 +175,15 @@ func TestCreateTableNamesAndChecksItsUniqueConstraints(t *testing.T) {
 				{"CREATE TABLE over (" + columns + ", UNIQUE (arr))", invalid},
 				{"CREATE TABLE over (" + columns + ", UNIQUE (st))", invalid},
 			} {
-				cl.fails(t, tc.want, sqlStep(tc.sql))
+				cl.execDDLFails(t, tc.want, sqlStep(tc.sql))
 			}
 			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM over"})
 			checkFailure(t, "Query of a table that the failed batches created", got, missingTable("over"))
 
-			cl.batch(t,
+			cl.execDDL(t,
 				sqlStep(fmt.Sprintf("CREATE TABLE over (id INT64, %s INT64, PRIMARY KEY (id), UNIQUE (%s), CONSTRAINT second UNIQUE (%s))", long, long, long)),
+			)
+			cl.batch(t,
 				sqlStep("INSERT INTO over (id, "+long+") VALUES (1, 1)"),
 			)
 		},
@@ -202,9 +207,10 @@ func TestATableHasAtMost64UniqueConstraints(t *testing.T) {
 				return "CREATE TABLE many (id INT64, n INT64, PRIMARY KEY (id)" + strings.Repeat(", UNIQUE (n)", n) + ")"
 			}
 			invalidValue := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
-			cl.fails(t, invalidValue, sqlStep(create(65)))
-			cl.fails(t, invalidValue, sqlStep(create(64)), sqlStep("CREATE INDEX by_n ON many (n)"))
-			cl.batch(t, sqlStep(create(64)), sqlStep("INSERT INTO many (id, n) VALUES (1, 1)"))
+			cl.execDDLFails(t, invalidValue, sqlStep(create(65)))
+			cl.execDDLFails(t, invalidValue, sqlStep(create(64)), sqlStep("CREATE INDEX by_n ON many (n)"))
+			cl.execDDL(t, sqlStep(create(64)))
+			cl.batch(t, sqlStep("INSERT INTO many (id, n) VALUES (1, 1)"))
 			got := cl.executeTx(t, sqlBatch("INSERT INTO many (id, n) VALUES (2, 1)"))
 			if got.code != connect.CodeAlreadyExists || got.reason != "UNIQUE_VIOLATION" || got.metadata["table"] != "public.many" || !strings.HasPrefix(got.metadata["constraint"], "_n_key") {
 				t.Errorf("an INSERT of a value of n that a row has = %v, want UNIQUE_VIOLATION of a constraint _n_key...", got)
@@ -228,7 +234,7 @@ func TestConcurrentWritesOfOneUniqueValueCommitOnce(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep("CREATE TABLE users (id INT64, email STRING, PRIMARY KEY (id), UNIQUE (email))"))
+			cl.execDDL(t, sqlStep("CREATE TABLE users (id INT64, email STRING, PRIMARY KEY (id), UNIQUE (email))"))
 			before := batchTxCounts(t, s)
 			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO users (id, email) VALUES (1, 'a')"), func() {
 				cl.batch(t, sqlStep("INSERT INTO users (id, email) VALUES (2, 'a')"))
